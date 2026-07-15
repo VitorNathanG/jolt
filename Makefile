@@ -1,0 +1,142 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+
+SOURCE ?= app-src
+
+.PHONY: all build run demo test clean check-java
+
+all: build
+
+check-java:
+	@test -n "$(JAVA_HOME)" || { echo "set JAVA_HOME to a JDK 25 (GraalVM recommended)" >&2; exit 1; }
+	@test -x "$(JAVA_HOME)/bin/javac" || { echo "JAVA_HOME does not contain bin/javac: $(JAVA_HOME)" >&2; exit 1; }
+	@test -x "$(JAVA_HOME)/bin/java" || { echo "JAVA_HOME does not contain bin/java: $(JAVA_HOME)" >&2; exit 1; }
+	@test -x "$(JAVA_HOME)/bin/jar" || { echo "JAVA_HOME does not contain bin/jar: $(JAVA_HOME)" >&2; exit 1; }
+
+# Build the dev loop, agent, and framework API into work/jolt.jar.
+build: check-java
+	@rm -rf work/tool-classes
+	@mkdir -p work/tool-classes
+	@find tool/src -name '*.java' > work/sources.txt
+	@"$(JAVA_HOME)/bin/javac" -d work/tool-classes @work/sources.txt
+	@"$(JAVA_HOME)/bin/jar" cfm work/jolt.jar MANIFEST.MF -C work/tool-classes .
+	@echo "built work/jolt.jar"
+
+# Watch SOURCE and reload it in the running JVM.
+run: build
+	@exec "$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp work/jolt.jar jolt.DevLoop "$(SOURCE)"
+
+# Exercise every reload tier while continuously probing one HTTP listener.
+demo: build
+	@set -euo pipefail; \
+	SCRATCH=work/demo-src; \
+	LOG=work/demo.log; \
+	HTTP_LOG=work/http-demo.log; \
+	FAILURES=work/http-failures.log; \
+	PORT="$${JOLT_HTTP_PORT:-$$((20000 + $$$$ % 20000))}"; \
+	BASE="http://127.0.0.1:$$PORT"; \
+	rm -rf "$$SCRATCH"; \
+	mkdir -p "$$SCRATCH"; \
+	cp -r app-src/. "$$SCRATCH"/; \
+	: > "$$HTTP_LOG"; \
+	: > "$$FAILURES"; \
+	JOLT_HTTP_PORT="$$PORT" "$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp work/jolt.jar \
+	  jolt.DevLoop "$$SCRATCH" > "$$LOG" 2>&1 & \
+	PID=$$!; \
+	LOAD_PID=; \
+	trap 'test -n "$$LOAD_PID" && kill "$$LOAD_PID" 2>/dev/null || true; kill "$$PID" 2>/dev/null || true' EXIT; \
+	wait_http() { \
+	  for _ in $$(seq 1 300); do \
+	    curl -fsS --max-time 1 "$$BASE/health" > /dev/null 2>&1 && return; \
+	    sleep 0.01; \
+	  done; \
+	  echo "HTTP server did not become ready" >&2; \
+	  return 1; \
+	}; \
+	wait_log() { \
+	  local text=$$1; \
+	  for _ in $$(seq 1 500); do \
+	    grep -Fq "$$text" "$$LOG" && return; \
+	    sleep 0.01; \
+	  done; \
+	  echo "timed out waiting for log: $$text" >&2; \
+	  return 1; \
+	}; \
+	request() { \
+	  local label=$$1 path=$$2 body; \
+	  body=$$(curl -fsS --max-time 2 "$$BASE$$path"); \
+	  printf '[http] %s %s\n' "$$label" "$$body" >> "$$HTTP_LOG"; \
+	}; \
+	wait_http; \
+	curl -fsS "$$BASE/" | grep -q 'JOLT/HTTP'; \
+	request baseline-1 '/api/greet?name=Ada'; \
+	request baseline-2 '/api/greet?name=Ada'; \
+	( \
+	  for _ in $$(seq 1 200); do \
+	    curl -fsS --max-time 1 "$$BASE/health" > /dev/null 2>&1 || printf 'request failed\n' >> "$$FAILURES"; \
+	    sleep 0.01; \
+	  done; \
+	) & \
+	LOAD_PID=$$!; \
+	cp steps/1_greeting_body/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	wait_log 'tier 1: hot-swapped [greeting.GreetingService]'; \
+	request tier1 '/api/greet?name=Ada'; \
+	cp steps/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	wait_log 'tier 2: API change in [greeting]'; \
+	request tier2 '/api/greet?name=Ada'; \
+	cp steps/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	wait_log 'dropped=[state, greeting, web]'; \
+	request state-reset '/api/greet?name=Ada'; \
+	cp steps/4_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	wait_log 'dependency cycle:'; \
+	request cycle-survives '/api/greet?name=Ada'; \
+	wait "$$LOAD_PID"; \
+	LOAD_PID=; \
+	kill "$$PID" 2>/dev/null || true; \
+	wait "$$PID" 2>/dev/null || true; \
+	trap - EXIT; \
+	cat "$$HTTP_LOG" >> "$$LOG"; \
+	cat "$$LOG"
+
+# Run the demo and assert reload behavior, state durability, and availability.
+test:
+	@$(MAKE) --no-print-directory demo > /dev/null
+	@set -euo pipefail; \
+	LOG=work/demo.log; \
+	FAIL=0; \
+	pass() { echo "PASS  $$1"; }; \
+	fail() { echo "FAIL  $$1"; FAIL=1; }; \
+	check() { if eval "$$1" > /dev/null 2>&1; then pass "$$2"; else fail "$$2"; fi; }; \
+	line() { grep "^\[http\] $$1 " "$$LOG" | tail -1; }; \
+	num() { sed -E "s/.*\"$$2\":([0-9]+).*/\1/" <<< "$$1"; }; \
+	id() { sed -E "s/.*\"$$2\":\"([0-9a-f]{4})\".*/\1/" <<< "$$1"; }; \
+	B1=$$(line baseline-1); \
+	B2=$$(line baseline-2); \
+	T1=$$(line tier1); \
+	T2=$$(line tier2); \
+	RESET=$$(line state-reset); \
+	CYCLE=$$(line cycle-survives); \
+	check "grep -q 'HTTP ready at http://127.0.0.1:' '$$LOG'" "stable HTTP listener starts"; \
+	check "grep -q 'initial build complete' '$$LOG'" "initial DAG build succeeds"; \
+	check 'grep -q "\"version\":\"v1\"" <<< "$$B1"' "baseline endpoint serves v1 rules"; \
+	check '[ "$$(num "$$B2" requests)" = 2 ] && [ "$$(num "$$B2" score)" = 2 ]' "state store accumulates HTTP request state"; \
+	check "grep -Fq 'tier 1: hot-swapped [greeting.GreetingService]' '$$LOG'" "body edit takes Tier 1"; \
+	check 'grep -q "\"version\":\"v2\"" <<< "$$T1" && [ "$$(num "$$T1" score)" = 7 ]' "hot-swapped +5 rule runs immediately"; \
+	check '[ "$$(id "$$B2" web)" = "$$(id "$$T1" web)" ] && [ "$$(id "$$B2" greeting)" = "$$(id "$$T1" greeting)" ] && [ "$$(id "$$B2" state)" = "$$(id "$$T1" state)" ]' "Tier 1 preserves every instance"; \
+	check "grep -Fq 'dropped=[greeting, web]' '$$LOG'" "greeting API edit rebuilds upper layers"; \
+	check 'grep -q "\"version\":\"v3-api\"" <<< "$$T2" && [ "$$(num "$$T2" score)" = 17 ]' "new greeting API and +10 rule are live"; \
+	check '[ "$$(id "$$T1" state)" = "$$(id "$$T2" state)" ]' "greeting API edit preserves durable state"; \
+	check '[ "$$(id "$$T1" greeting)" != "$$(id "$$T2" greeting)" ] && [ "$$(id "$$T1" web)" != "$$(id "$$T2" web)" ]' "greeting and web instances are replaced"; \
+	check "grep -Fq 'dropped=[state, greeting, web]' '$$LOG'" "state API edit rebuilds the full DAG"; \
+	check '[ "$$(num "$$RESET" requests)" = 1 ] && [ "$$(num "$$RESET" score)" = 10 ]' "state rebuild visibly resets durable state"; \
+	check '[ "$$(id "$$T2" state)" != "$$(id "$$RESET" state)" ]' "state instance is replaced"; \
+	check "grep -q 'dependency cycle:' '$$LOG'" "dependency cycle is rejected"; \
+	check '[ "$$(num "$$CYCLE" requests)" = 2 ] && [ "$$(id "$$RESET" state)" = "$$(id "$$CYCLE" state)" ]' "old HTTP code and state keep serving after rejection"; \
+	check "[ ! -s work/http-failures.log ]" "health traffic has zero failures across reloads"; \
+	check "grep -q 'profile: tier-1' '$$LOG' && grep -q 'profile: tier-2' '$$LOG'" "reload phase profiles are emitted"; \
+	check "! grep -q 'HTTP request failed' '$$LOG' && ! grep -q 'ERROR during reload' '$$LOG'" "no unexpected runtime errors"; \
+	echo; \
+	if [ "$$FAIL" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
+
+clean:
+	@rm -rf work

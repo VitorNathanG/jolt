@@ -453,11 +453,11 @@ The dominant cost is compiler work, not file detection or handler activation.
 Measurements are made in the already-running VM; they do not include JVM
 startup. OS caches, JIT state, source size, and hardware still affect results.
 
-## 13. Scripted proof
+## 13. Deterministic proof
 
-[`demo.sh`](demo.sh) builds Jolt, copies `app-src` to a scratch tree, chooses a
-temporary local port, starts the stable server, and sends 200 health probes
-while applying four fixtures.
+The [`Makefile`](Makefile) `demo` target builds Jolt, copies `app-src` to a
+scratch tree, chooses a temporary local port, starts the stable server, and
+sends 200 health probes while applying four fixtures.
 
 1. [`steps/1_greeting_body`](steps/1_greeting_body) changes only behavior and
    takes Tier 1. All three instance IDs survive.
@@ -468,7 +468,7 @@ while applying four fixtures.
 4. [`steps/4_cycle`](steps/4_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
-[`test.sh`](test.sh) asserts those behaviors, identity transitions, profiles,
+The `test` target asserts those behaviors, identity transitions, profiles,
 cycle rejection, and zero health failures.
 
 ## 14. Framework source responsibilities

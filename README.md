@@ -70,7 +70,7 @@ imports identify module edges. The graph must be acyclic.
 ## Requirements
 
 - JDK 25 with `javac`, `javap`, and JVM class redefinition support
-- Bash
+- GNU Make and Bash
 - `curl` for the demo and integration tests
 
 Set `JAVA_HOME` to a JDK installation:
@@ -82,13 +82,19 @@ export JAVA_HOME=/path/to/jdk-25
 ## Run it
 
 ```bash
-./run.sh
+make run
 ```
 
 Open <http://127.0.0.1:8080>. Use a different port with:
 
 ```bash
-JOLT_HTTP_PORT=9090 ./run.sh
+JOLT_HTTP_PORT=9090 make run
+```
+
+To watch another source tree, pass it as a Make variable:
+
+```bash
+make run SOURCE=/path/to/app-src
 ```
 
 Jolt watches `app-src/` every 5 ms. The dashboard deliberately requests live
@@ -224,13 +230,13 @@ The governing rule is:
 Jolt does not serialize or migrate state. It preserves state by leaving valid
 lower layers untouched.
 
-## Scripted demonstration
+## Deterministic demonstration
 
 ```bash
-./demo.sh
+make demo
 ```
 
-The script copies `app-src/` to `work/demo-src`, keeps traffic flowing through
+The target copies `app-src/` to `work/demo-src`, keeps traffic flowing through
 one HTTP socket, and applies these fixtures:
 
 | Step | Edit | Expected result |
@@ -254,12 +260,15 @@ spawned.
 ## Tests
 
 ```bash
-./test.sh
+make test
 ```
 
 The integration suite verifies the stable listener, generated wiring, both
 reload tiers, instance and state preservation, cycle rejection, phase
 profiles, and zero failed health requests during reloads.
+
+The Makefile also provides `make build` to create `work/jolt.jar` without
+starting Jolt and `make clean` to remove generated artifacts and logs.
 
 ## Repository layout
 
@@ -288,10 +297,7 @@ tool/src/jolt/
   api/                         application annotations and HTTP values
   spi/                         generated-code/runtime contracts
 steps/                         scripted reload fixtures
-build.sh                       builds work/jolt.jar
-run.sh                         interactive development loop
-demo.sh                        deterministic live HTTP demonstration
-test.sh                        integration assertions
+Makefile                       build, run, demo, test, and clean targets
 ```
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.
