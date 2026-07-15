@@ -1,0 +1,73 @@
+package jolt;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * One classloader per module; delegation edges mirror the compile-time
+ * import DAG exactly.
+ *
+ * Resolution rule for class name {@code top.Rest}:
+ *   - own package        -> define from this module's output dir
+ *   - imported package   -> delegate to that module's loader
+ *   - anything else      -> parent (framework classes + JDK)
+ *
+ * A module's classes can therefore only ever resolve types from layers at
+ * or below itself — the runtime enforces the same acyclicity the compiler
+ * checked, and dropping a layer means dropping its loader (and with it,
+ * every class identity and instance of that layer).
+ */
+final class ModuleLoader extends ClassLoader {
+
+    private final String module;
+    private final Path outDir;
+    private final Map<String, ModuleLoader> imports;
+    private final Map<String, Class<?>> defined = new LinkedHashMap<>();
+
+    ModuleLoader(String module, Path outDir, Map<String, ModuleLoader> imports, ClassLoader parent) {
+        super("jolt-" + module, parent);
+        this.module = module;
+        this.outDir = outDir;
+        this.imports = Map.copyOf(imports);
+    }
+
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        int dot = name.indexOf('.');
+        String top = dot < 0 ? name : name.substring(0, dot);
+        if (top.equals(module)) {
+            Class<?> c = own(name);
+            if (resolve) resolveClass(c);
+            return c;
+        }
+        ModuleLoader dep = imports.get(top);
+        if (dep != null) return dep.loadClass(name, resolve);
+        return super.loadClass(name, resolve);
+    }
+
+    private synchronized Class<?> own(String name) throws ClassNotFoundException {
+        Class<?> c = defined.get(name);
+        if (c != null) return c;
+        Path file = outDir.resolve(name.replace('.', '/') + ".class");
+        byte[] bytes;
+        try {
+            bytes = Files.readAllBytes(file);
+        } catch (IOException e) {
+            throw new ClassNotFoundException(name, e);
+        }
+        c = defineClass(name, bytes, 0, bytes.length);
+        defined.put(name, c);
+        return c;
+    }
+
+    /** Class object previously defined by this loader (for Tier-1 redefinition). */
+    Class<?> loaded(String name) { return defined.get(name); }
+
+    Collection<Class<?>> allDefined() { return defined.values(); }
+
+    String module() { return module; }
+}

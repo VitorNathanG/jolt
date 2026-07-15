@@ -1,0 +1,3 @@
+Main-Class: jolt.DevLoop
+Premain-Class: jolt.Agent
+Can-Redefine-Classes: true
