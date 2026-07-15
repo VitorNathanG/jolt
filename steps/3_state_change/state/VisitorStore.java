@@ -1,15 +1,14 @@
-package core;
+package state;
 
-import jolt.api.Component;
 import jolt.api.Ids;
-import app.*;
+import jolt.api.Service;
 
 import java.util.HashMap;
 import java.util.Map;
 
-public class Main implements Component {
+@Service
+public final class VisitorStore {
     public record Snapshot(long requests, int visits, int score, int visitors, long uptimeMs) {}
-
     private final String id = Ids.shortId(this);
     private final long startedAt = System.nanoTime();
     private final Map<String, Integer> visits = new HashMap<>();
@@ -28,7 +27,7 @@ public class Main implements Component {
                 visits.size(), (System.nanoTime() - startedAt) / 1_000_000);
     }
 
-    public String generation() { return "core-v2"; }
-
-    public String coreId() { return id; }
+    /** New state API forces the full dependent graph to rebuild. */
+    public String generation() { return "state-v2"; }
+    public String instanceId() { return id; }
 }

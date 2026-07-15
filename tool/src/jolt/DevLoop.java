@@ -1,9 +1,8 @@
 package jolt;
 
-import jolt.api.Component;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
-import jolt.api.Registry;
+import jolt.spi.ModuleBootstrap;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -18,20 +17,19 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.lang.instrument.ClassDefinition;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,8 +37,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -67,9 +63,6 @@ import java.util.stream.Stream;
  */
 public final class DevLoop {
 
-    private record Module(String name, Path dir, List<Path> sources, Set<String> imports) {}
-
-    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+([A-Za-z_][A-Za-z0-9_]*)\\.");
     private static final long WATCH_INTERVAL_MS = 5;
 
     private final Path srcRoot;
@@ -77,13 +70,12 @@ public final class DevLoop {
     private final Path tmpRoot;
     private final Path joltJar;
     private final Object lock = new Object();
-    private final Registry registry = new Registry();
+    private final RuntimeApplication application = new RuntimeApplication();
     private HttpServer httpServer;
 
-    private Map<String, Module> modules = new TreeMap<>();
+    private Map<String, SourceModule> modules = new TreeMap<>();
     private List<String> topo = List.of();
     private final Map<String, ModuleLoader> loaders = new HashMap<>();
-    private final Map<String, Component> components = new HashMap<>();
     private final Map<String, Map<String, String>> apiHashes = new HashMap<>();
     private Map<Path, FileStamp> snapshot = Map.of();
 
@@ -152,10 +144,7 @@ public final class DevLoop {
                     parseQuery(exchange.getRequestURI().getRawQuery()),
                     new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             synchronized (lock) {
-                Component top = topo.isEmpty() ? null : components.get(topo.getLast());
-                response = top == null
-                        ? HttpResponse.text(503, "application unavailable during reload\n")
-                        : top.handle(request);
+                response = application.dispatch(request);
             }
         } catch (Exception e) {
             log("HTTP request failed: " + e);
@@ -186,103 +175,27 @@ public final class DevLoop {
 
     // ------------------------------------------------------------------ graph
 
-    private static final class CycleException extends RuntimeException {
-        CycleException(String msg) { super(msg); }
-    }
+    private Map<String, SourceModule> scan() throws IOException { return SourceGraph.scan(srcRoot); }
 
-    private Map<String, Module> scan() throws IOException {
-        Map<String, Module> found = new TreeMap<>();
-        try (Stream<Path> dirs = Files.list(srcRoot)) {
-            for (Path d : dirs.filter(Files::isDirectory).sorted().toList()) {
-                List<Path> sources;
-                try (Stream<Path> w = Files.walk(d)) {
-                    sources = w.filter(p -> p.toString().endsWith(".java")).sorted().toList();
-                }
-                if (!sources.isEmpty())
-                    found.put(d.getFileName().toString(),
-                            new Module(d.getFileName().toString(), d, sources, new TreeSet<>()));
-            }
-        }
-        for (Module m : found.values())
-            for (Path s : m.sources())
-                for (String line : Files.readAllLines(s, StandardCharsets.UTF_8)) {
-                    Matcher mt = IMPORT.matcher(line);
-                    if (mt.find()) {
-                        String dep = mt.group(1);
-                        if (found.containsKey(dep) && !dep.equals(m.name())) m.imports().add(dep);
-                    }
-                }
-        return found;
-    }
-
-    /** Topological order (dependencies first); throws CycleException on a cycle. */
-    private static List<String> topoSort(Map<String, Module> mods) {
-        Map<String, Integer> state = new HashMap<>();   // 1 = visiting, 2 = done
-        List<String> order = new ArrayList<>();
-        Deque<String> path = new ArrayDeque<>();
-        for (String m : mods.keySet()) dfs(m, mods, state, order, path);
-        return List.copyOf(order);
-    }
-
-    private static void dfs(String m, Map<String, Module> mods, Map<String, Integer> state,
-                            List<String> order, Deque<String> path) {
-        Integer st = state.get(m);
-        if (st != null && st == 2) return;
-        if (st != null && st == 1) {
-            List<String> p = new ArrayList<>(path);
-            p = p.subList(p.indexOf(m), p.size());
-            throw new CycleException("dependency cycle: " + String.join(" -> ", p) + " -> " + m);
-        }
-        state.put(m, 1);
-        path.addLast(m);
-        for (String d : new TreeSet<>(mods.get(m).imports())) dfs(d, mods, state, order, path);
-        path.removeLast();
-        state.put(m, 2);
-        order.add(m);
-    }
-
-    private void adoptGraph(Map<String, Module> fresh) {
-        this.topo = topoSort(fresh);   // throws before mutating on cycle
+    private void adoptGraph(Map<String, SourceModule> fresh) {
+        this.topo = SourceGraph.topologicalOrder(fresh);
         this.modules = fresh;
     }
 
-    private Set<String> closure(String module) {
-        Set<String> out = new LinkedHashSet<>();
-        Deque<String> stack = new ArrayDeque<>(modules.get(module).imports());
-        while (!stack.isEmpty()) {
-            String d = stack.pop();
-            if (out.add(d)) stack.addAll(modules.get(d).imports());
-        }
-        return out;
-    }
+    private Set<String> closure(String module) { return SourceGraph.dependenciesOf(modules, module); }
 
     private Set<String> dependentsOf(Set<String> seeds) {
-        Set<String> out = new TreeSet<>();
-        boolean grew = true;
-        while (grew) {
-            grew = false;
-            for (Module m : modules.values())
-                if (!seeds.contains(m.name()) && !out.contains(m.name()))
-                    for (String imp : m.imports())
-                        if (seeds.contains(imp) || out.contains(imp)) {
-                            out.add(m.name());
-                            grew = true;
-                            break;
-                        }
-        }
-        return out;
+        return SourceGraph.dependentsOf(modules, seeds);
     }
 
     private String describeGraph() {
-        return modules.values().stream()
-                .map(m -> m.name() + (m.imports().isEmpty() ? "" : " -> " + m.imports()))
-                .collect(Collectors.joining(", "));
+        return SourceGraph.describe(modules);
     }
 
     // ---------------------------------------------------------------- compile
 
     /** @return compile errors (empty on success) */
-    private List<String> compile(Module m, Path outDir, Map<String, Path> depOut) {
+    private List<String> compile(SourceModule m, Path outDir, Map<String, Path> depOut) {
         JavaCompiler javac = javax.tools.ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> diags = new DiagnosticCollector<>();
         String cp = Stream.concat(Stream.of(joltJar), closure(m.name()).stream().map(depOut::get))
@@ -291,7 +204,8 @@ public final class DevLoop {
         try (var fm = javac.getStandardFileManager(diags, null, StandardCharsets.UTF_8)) {
             Files.createDirectories(outDir);
             var units = fm.getJavaFileObjectsFromPaths(m.sources());
-            var opts = List.of("-cp", cp, "-d", outDir.toString(), "-proc:none", "-nowarn");
+            var opts = List.of("-cp", cp, "-d", outDir.toString(), "-nowarn",
+                    "-processor", "jolt.processor.JoltProcessor", "-Ajolt.module=" + m.name());
             boolean ok = javac.getTask(null, fm, diags, opts, null, units).call();
             if (ok) return List.of();
             return diags.getDiagnostics().stream()
@@ -342,7 +256,7 @@ public final class DevLoop {
 
     // ----------------------------------------------------------------- layers
 
-    /** Build the classloader layer for module m and instantiate its component. */
+    /** Build a module layer and invoke its compile-time-generated bootstrap. */
     private void buildLayer(String m) throws Exception {
         Map<String, ModuleLoader> deps = new HashMap<>();
         for (String imp : closure(m)) deps.put(imp, loaders.get(imp));
@@ -350,22 +264,20 @@ public final class DevLoop {
         for (Path f : classFiles(outRoot.resolve(m))) loader.loadClass(classNameOf(outRoot.resolve(m), f));
         loaders.put(m, loader);
 
-        Class<?> main;
+        Class<?> generated = loader.loadClass(m + ".JoltModuleBootstrap");
+        MethodHandle create = MethodHandles.publicLookup().findStatic(generated, "create",
+                MethodType.methodType(ModuleBootstrap.class));
+        ModuleBootstrap bootstrap;
         try {
-            main = loader.loadClass(m + ".Main");
-        } catch (ClassNotFoundException e) {
-            return; // pure library module, no component
+            bootstrap = (ModuleBootstrap) create.invokeExact();
+        } catch (Throwable e) {
+            throw new IllegalStateException("cannot create generated bootstrap for " + m, e);
         }
-        if (!Component.class.isAssignableFrom(main)) return;
-        Component c = (Component) main.getDeclaredConstructor().newInstance();
-        components.put(m, c);
-        registry.put(m, c);
-        c.init(registry);
+        bootstrap.initialize(application.contextFor(m));
     }
 
     private void dropLayer(String m) {
-        registry.evict(m);            // rendezvous-point eviction: survivors can no longer reach it
-        components.remove(m);
+        application.evict(m);
         loaders.remove(m);            // last strong refs to the layer's classes and instances
         apiHashes.remove(m);
     }
@@ -399,12 +311,12 @@ public final class DevLoop {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
             try {
-                Map<String, Module> fresh;
+                Map<String, SourceModule> fresh;
                 long phase = System.nanoTime();
                 try {
                     fresh = scan();
-                    topoSort(fresh);                   // cycle check before adopting
-                } catch (CycleException e) {
+                    SourceGraph.topologicalOrder(fresh); // cycle check before adopting
+                } catch (SourceGraph.CycleException e) {
                     profile.outcome = "cycle-rejected";
                     log("ERROR " + e.getMessage() + " — reload rejected, previous code keeps running");
                     return;
@@ -421,8 +333,8 @@ public final class DevLoop {
                 adoptGraph(fresh);
 
                 Set<String> changedMods = modules.values().stream()
-                        .filter(m -> changed.stream().anyMatch(p -> p.startsWith(m.dir())))
-                        .map(Module::name)
+                        .filter(m -> changed.stream().anyMatch(p -> p.startsWith(m.directory())))
+                        .map(SourceModule::name)
                         .collect(Collectors.toCollection(TreeSet::new));
                 if (changedMods.isEmpty()) { profile.outcome = "no-module-change"; return; }
 

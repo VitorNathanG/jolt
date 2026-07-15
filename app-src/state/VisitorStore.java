@@ -1,13 +1,14 @@
-package core;
+package state;
 
-import jolt.api.Component;
 import jolt.api.Ids;
+import jolt.api.Service;
 
 import java.util.HashMap;
 import java.util.Map;
 
-/** Durable bottom layer: visitor state survives every reload above core. */
-public class Main implements Component {
+/** Durable application state; this instance survives reloads of modules above it. */
+@Service
+public final class VisitorStore {
     public record Snapshot(long requests, int visits, int score, int visitors, long uptimeMs) {}
 
     private final String id = Ids.shortId(this);
@@ -28,5 +29,5 @@ public class Main implements Component {
                 visits.size(), (System.nanoTime() - startedAt) / 1_000_000);
     }
 
-    public String coreId() { return id; }
+    public String instanceId() { return id; }
 }

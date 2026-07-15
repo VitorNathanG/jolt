@@ -61,19 +61,19 @@ request baseline-2 '/api/greet?name=Ada'
 ) &
 LOAD_PID=$!
 
-cp steps/1_service_body/service/Main.java "$SCRATCH/service/Main.java"
-wait_log 'tier 1: hot-swapped [service.Main]'
+cp steps/1_greeting_body/greeting/GreetingService.java "$SCRATCH/greeting/GreetingService.java"
+wait_log 'tier 1: hot-swapped [greeting.GreetingService]'
 request tier1 '/api/greet?name=Ada'
 
-cp steps/2_service_api/service/Main.java "$SCRATCH/service/Main.java"
-wait_log 'tier 2: API change in [service]'
+cp steps/2_greeting_api/greeting/GreetingService.java "$SCRATCH/greeting/GreetingService.java"
+wait_log 'tier 2: API change in [greeting]'
 request tier2 '/api/greet?name=Ada'
 
-cp steps/3_core_change/core/Main.java "$SCRATCH/core/Main.java"
-wait_log 'dropped=[core, service, app]'
-request core-reset '/api/greet?name=Ada'
+cp steps/3_state_change/state/VisitorStore.java "$SCRATCH/state/VisitorStore.java"
+wait_log 'dropped=[state, greeting, web]'
+request state-reset '/api/greet?name=Ada'
 
-cp steps/4_cycle/core/Main.java "$SCRATCH/core/Main.java"
+cp steps/4_cycle/state/VisitorStore.java "$SCRATCH/state/VisitorStore.java"
 wait_log 'dependency cycle:'
 request cycle-survives '/api/greet?name=Ada'
 
