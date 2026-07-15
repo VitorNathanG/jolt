@@ -1,7 +1,12 @@
 package jolt;
 
 import jolt.api.Component;
+import jolt.api.HttpRequest;
+import jolt.api.HttpResponse;
 import jolt.api.Registry;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -13,6 +18,8 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.lang.instrument.ClassDefinition;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +37,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -61,7 +70,7 @@ public final class DevLoop {
     private record Module(String name, Path dir, List<Path> sources, Set<String> imports) {}
 
     private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+([A-Za-z_][A-Za-z0-9_]*)\\.");
-    private static final long TICK_MS = 500, POLL_MS = 250, DEBOUNCE_MS = 250;
+    private static final long WATCH_INTERVAL_MS = 5;
 
     private final Path srcRoot;
     private final Path outRoot;
@@ -69,13 +78,16 @@ public final class DevLoop {
     private final Path joltJar;
     private final Object lock = new Object();
     private final Registry registry = new Registry();
+    private HttpServer httpServer;
 
     private Map<String, Module> modules = new TreeMap<>();
     private List<String> topo = List.of();
     private final Map<String, ModuleLoader> loaders = new HashMap<>();
     private final Map<String, Component> components = new HashMap<>();
     private final Map<String, Map<String, String>> apiHashes = new HashMap<>();
-    private Map<Path, Long> snapshot = Map.of();
+    private Map<Path, FileStamp> snapshot = Map.of();
+
+    private record FileStamp(long modifiedNanos, long size) {}
 
     public static void main(String[] args) throws Exception {
         Path src = Path.of(args.length > 0 ? args[0] : "app-src").toAbsolutePath().normalize();
@@ -112,12 +124,64 @@ public final class DevLoop {
             log("initial build complete — layers (bottom→top): " + topo);
         }
         snapshot = snapshotFiles();
-
-        Thread ticker = new Thread(this::tickLoop, "jolt-ticker");
-        ticker.setDaemon(true);
-        ticker.start();
-
+        startHttpServer();
         watchLoop();
+    }
+
+    private void startHttpServer() throws IOException {
+        String configured = System.getenv().getOrDefault("JOLT_HTTP_PORT", "8080");
+        int port;
+        try {
+            port = Integer.parseInt(configured);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid JOLT_HTTP_PORT: " + configured, e);
+        }
+        httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        httpServer.createContext("/", this::handleHttp);
+        httpServer.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        httpServer.start();
+        log("HTTP ready at http://127.0.0.1:" + httpServer.getAddress().getPort());
+    }
+
+    private void handleHttp(HttpExchange exchange) throws IOException {
+        HttpResponse response;
+        try {
+            HttpRequest request = new HttpRequest(
+                    exchange.getRequestMethod(),
+                    exchange.getRequestURI().getPath(),
+                    parseQuery(exchange.getRequestURI().getRawQuery()),
+                    new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            synchronized (lock) {
+                Component top = topo.isEmpty() ? null : components.get(topo.getLast());
+                response = top == null
+                        ? HttpResponse.text(503, "application unavailable during reload\n")
+                        : top.handle(request);
+            }
+        } catch (Exception e) {
+            log("HTTP request failed: " + e);
+            response = HttpResponse.text(500, "internal server error\n");
+        }
+
+        byte[] body = response.body();
+        exchange.getResponseHeaders().set("Content-Type", response.contentType());
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set("X-Powered-By", "jolt");
+        boolean head = exchange.getRequestMethod().equalsIgnoreCase("HEAD");
+        exchange.sendResponseHeaders(response.status(), head ? -1 : body.length);
+        if (!head) exchange.getResponseBody().write(body);
+        exchange.close();
+    }
+
+    private static Map<String, String> parseQuery(String raw) {
+        if (raw == null || raw.isEmpty()) return Map.of();
+        Map<String, String> query = new LinkedHashMap<>();
+        for (String pair : raw.split("&")) {
+            String[] parts = pair.split("=", 2);
+            String name = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+            String value = parts.length == 1 ? "" : URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+            query.put(name, value);
+        }
+        return query;
     }
 
     // ------------------------------------------------------------------ graph
@@ -314,55 +378,98 @@ public final class DevLoop {
 
     // ----------------------------------------------------------------- reload
 
+    private static final class ReloadProfile {
+        String outcome = "reload";
+        long scanNanos, compileNanos, hashNanos, applyNanos;
+    }
+
+    private record Tier1Attempt(boolean handled, Path staged, Map<String, String> hashes) {}
+
+    private static double millis(long nanos) { return nanos / 1_000_000.0; }
+
+    private void logProfile(ReloadProfile p, long started) {
+        log(String.format(java.util.Locale.ROOT,
+                "profile: %s scan=%.2fms compile=%.2fms api-hash=%.2fms apply=%.2fms total=%.2fms",
+                p.outcome, millis(p.scanNanos), millis(p.compileNanos), millis(p.hashNanos),
+                millis(p.applyNanos), millis(System.nanoTime() - started)));
+    }
+
     private void onChange(Set<Path> changed) {
+        long started = System.nanoTime();
+        ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
-            Map<String, Module> fresh;
             try {
-                fresh = scan();
-                topoSort(fresh);                       // cycle check before adopting
-            } catch (CycleException e) {
-                log("ERROR " + e.getMessage() + " — reload rejected, previous code keeps running");
-                return;
-            } catch (IOException e) {
-                log("ERROR scanning sources: " + e);
-                return;
-            }
+                Map<String, Module> fresh;
+                long phase = System.nanoTime();
+                try {
+                    fresh = scan();
+                    topoSort(fresh);                   // cycle check before adopting
+                } catch (CycleException e) {
+                    profile.outcome = "cycle-rejected";
+                    log("ERROR " + e.getMessage() + " — reload rejected, previous code keeps running");
+                    return;
+                } catch (IOException e) {
+                    profile.outcome = "scan-error";
+                    log("ERROR scanning sources: " + e);
+                    return;
+                } finally {
+                    profile.scanNanos += System.nanoTime() - phase;
+                }
 
-            boolean graphSame = fresh.keySet().equals(modules.keySet())
-                    && fresh.values().stream().allMatch(m -> m.imports().equals(modules.get(m.name()).imports()));
-            adoptGraph(fresh);
+                boolean graphSame = fresh.keySet().equals(modules.keySet())
+                        && fresh.values().stream().allMatch(m -> m.imports().equals(modules.get(m.name()).imports()));
+                adoptGraph(fresh);
 
-            Set<String> changedMods = modules.values().stream()
-                    .filter(m -> changed.stream().anyMatch(p -> p.startsWith(m.dir())))
-                    .map(Module::name)
-                    .collect(Collectors.toCollection(TreeSet::new));
-            if (changedMods.isEmpty()) return;
+                Set<String> changedMods = modules.values().stream()
+                        .filter(m -> changed.stream().anyMatch(p -> p.startsWith(m.dir())))
+                        .map(Module::name)
+                        .collect(Collectors.toCollection(TreeSet::new));
+                if (changedMods.isEmpty()) { profile.outcome = "no-module-change"; return; }
 
-            try {
-                if (changedMods.size() == 1 && graphSame && tryTier1(changedMods.iterator().next())) return;
-                tier2(changedMods);
-            } catch (Exception e) {
-                log("ERROR during reload: " + e);
+                try {
+                    if (changedMods.size() == 1 && graphSame) {
+                        String changedModule = changedMods.iterator().next();
+                        Tier1Attempt attempt = tryTier1(changedModule, profile);
+                        if (attempt.handled()) return;
+                        tier2(changedMods, profile,
+                                Map.of(changedModule, attempt.staged()),
+                                Map.of(changedModule, attempt.hashes()));
+                    } else {
+                        tier2(changedMods, profile, Map.of(), Map.of());
+                    }
+                } catch (Exception e) {
+                    profile.outcome = "reload-error";
+                    log("ERROR during reload: " + e);
+                }
+            } finally {
+                logProfile(profile, started);
             }
         }
     }
 
-    /** @return true if the change was fully handled (hot-swapped, or aborted on compile error). */
-    private boolean tryTier1(String m) throws Exception {
+    /** Compile once to classify the edit; Tier 2 reuses the staged output when needed. */
+    private Tier1Attempt tryTier1(String m, ReloadProfile profile) throws Exception {
         Path staged = freshDir(tmpRoot.resolve(m + "-" + System.nanoTime()));
+        long phase = System.nanoTime();
         List<String> errs = compile(modules.get(m), staged, currentOutView());
+        profile.compileNanos += System.nanoTime() - phase;
         if (!errs.isEmpty()) {
+            profile.outcome = "compile-error";
             errs.forEach(this::log);
             log("reload aborted — previous code keeps running");
-            return true;
+            return new Tier1Attempt(true, null, Map.of());
         }
+        phase = System.nanoTime();
         Map<String, String> fresh = apiHashesOf(staged);
-        if (!fresh.equals(apiHashes.get(m))) return false;           // API changed -> Tier 2
+        profile.hashNanos += System.nanoTime() - phase;
+        if (!fresh.equals(apiHashes.get(m)))
+            return new Tier1Attempt(false, staged, fresh);           // API changed -> Tier 2
         if (!Agent.available()) {
             log("body-only change but agent unavailable — falling back to tier 2");
-            return false;
+            return new Tier1Attempt(false, staged, fresh);
         }
 
+        phase = System.nanoTime();
         ModuleLoader loader = loaders.get(m);
         List<ClassDefinition> defs = new ArrayList<>();
         for (Path f : classFiles(staged)) {
@@ -373,12 +480,16 @@ public final class DevLoop {
         }
         if (!defs.isEmpty()) Agent.redefine(defs);
         replaceDir(outRoot.resolve(m), staged);
+        profile.applyNanos += System.nanoTime() - phase;
+        profile.outcome = "tier-1";
         log("tier 1: hot-swapped " + defs.stream().map(d -> d.getDefinitionClass().getName()).sorted().toList()
                 + " in-place (API unchanged) — nothing dropped, all instances and state survive");
-        return true;
+        return new Tier1Attempt(true, null, Map.of());
     }
 
-    private void tier2(Set<String> changedMods) throws Exception {
+    private void tier2(Set<String> changedMods, ReloadProfile profile,
+                       Map<String, Path> precompiled,
+                       Map<String, Map<String, String>> precomputedHashes) throws Exception {
         Set<String> affected = new TreeSet<>(changedMods);
         affected.addAll(dependentsOf(changedMods));
         List<String> order = topo.stream().filter(affected::contains).toList();
@@ -388,78 +499,81 @@ public final class DevLoop {
         Map<String, Path> depView = currentOutView();
         Map<String, Path> staged = new LinkedHashMap<>();
         for (String m : order) {
-            Path dir = freshDir(tmpRoot.resolve(m + "-" + System.nanoTime()));
-            List<String> errs = compile(modules.get(m), dir, depView);
-            if (!errs.isEmpty()) {
-                errs.forEach(this::log);
-                log("reload aborted — previous code keeps running");
-                return;
+            Path dir = precompiled.get(m);
+            if (dir == null) {
+                dir = freshDir(tmpRoot.resolve(m + "-" + System.nanoTime()));
+                long phase = System.nanoTime();
+                List<String> errs = compile(modules.get(m), dir, depView);
+                profile.compileNanos += System.nanoTime() - phase;
+                if (!errs.isEmpty()) {
+                    profile.outcome = "compile-error";
+                    errs.forEach(this::log);
+                    log("reload aborted — previous code keeps running");
+                    return;
+                }
             }
             staged.put(m, dir);
             depView.put(m, dir);
         }
 
         // Commit: drop affected layers top-down, then rebuild bottom-up.
+        long phase = System.nanoTime();
+        long hashInApply = 0;
         for (String m : order.reversed()) dropLayer(m);
         for (String m : order) {
             replaceDir(outRoot.resolve(m), staged.get(m));
-            apiHashes.put(m, apiHashesOf(outRoot.resolve(m)));
+            long hashElapsed = 0;
+            Map<String, String> knownHashes = precomputedHashes.get(m);
+            if (knownHashes != null) {
+                apiHashes.put(m, knownHashes);
+            } else {
+                long hashStarted = System.nanoTime();
+                apiHashes.put(m, apiHashesOf(outRoot.resolve(m)));
+                hashElapsed = System.nanoTime() - hashStarted;
+            }
+            profile.hashNanos += hashElapsed;
+            hashInApply += hashElapsed;
             buildLayer(m);
         }
+        profile.applyNanos += System.nanoTime() - phase - hashInApply;
+        profile.outcome = "tier-2";
         log("tier 2: API change in " + changedMods + " — dropped=" + order + " (loaders, instances, state)"
                 + ", preserved=" + preserved + (preserved.isEmpty() ? "" : " (their state survives untouched)"));
     }
 
-    // -------------------------------------------------------------- run loops
-
-    private void tickLoop() {
-        while (true) {
-            try {
-                Thread.sleep(TICK_MS);
-                String line = null;
-                synchronized (lock) {
-                    if (!topo.isEmpty()) {
-                        Component top = components.get(topo.getLast());
-                        if (top != null) line = top.tick(registry);
-                    }
-                }
-                if (line != null) System.out.println(line);
-            } catch (InterruptedException e) {
-                return;
-            } catch (Exception e) {
-                log("tick failed: " + e);
-            }
-        }
-    }
+    // --------------------------------------------------------------- watcher
 
     private void watchLoop() throws Exception {
         while (true) {
-            Thread.sleep(POLL_MS);
-            Map<Path, Long> now = snapshotFiles();
+            Thread.sleep(WATCH_INTERVAL_MS);
+            Map<Path, FileStamp> now = snapshotFiles();
             if (now.equals(snapshot)) continue;
-            Thread.sleep(DEBOUNCE_MS);                 // let editors finish writing
-            now = snapshotFiles();
+
             Set<Path> changed = new TreeSet<>(Comparator.comparing(Path::toString));
-            for (var e : now.entrySet())
-                if (!e.getValue().equals(snapshot.get(e.getKey()))) changed.add(e.getKey());
+            for (var entry : now.entrySet())
+                if (!entry.getValue().equals(snapshot.get(entry.getKey()))) changed.add(entry.getKey());
             for (Path gone : snapshot.keySet())
                 if (!now.containsKey(gone)) changed.add(gone);
             snapshot = now;
+
             log("change detected: " + changed.stream().map(p -> srcRoot.relativize(p).toString()).toList());
             onChange(changed);
         }
     }
 
-    private Map<Path, Long> snapshotFiles() throws IOException {
-        try (Stream<Path> w = Files.walk(srcRoot)) {
-            return w.filter(p -> p.toString().endsWith(".java"))
+    private Map<Path, FileStamp> snapshotFiles() throws IOException {
+        try (Stream<Path> files = Files.walk(srcRoot)) {
+            return files.filter(p -> p.toString().endsWith(".java"))
                     .collect(Collectors.toMap(p -> p, p -> {
                         try {
-                            return Files.getLastModifiedTime(p).toMillis() * 31 + Files.size(p);
+                            return new FileStamp(
+                                    Files.getLastModifiedTime(p).to(TimeUnit.NANOSECONDS), Files.size(p));
                         } catch (IOException e) {
                             throw new UncheckedIOException(e);
                         }
                     }));
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
         }
     }
 

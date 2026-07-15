@@ -18,9 +18,8 @@ public interface Component {
     /** Called once after construction; look up lower-layer components here. */
     default void init(Registry registry) {}
 
-    /**
-     * Called periodically on the top-most module (the sink of the DAG).
-     * Return a line to print, or null for silence.
-     */
-    default String tick(Registry registry) { return null; }
+    /** Handle an HTTP request when this is the top-most application component. */
+    default HttpResponse handle(HttpRequest request) {
+        return HttpResponse.text(404, "not found\n");
+    }
 }

@@ -12,12 +12,40 @@ public class Main implements Component {
     @Override
     public void init(Registry r) { core = (core.Main) r.get("core"); }
 
-    public String greet(String who) {
-        return "Greetings, " + shout(who) + " (greeter v3, new API) tick#" + core.next();
+    public String greetJson(String visitor, String appId) {
+        String name = visitor.isBlank() ? "world" : visitor.strip();
+        core.Main.Snapshot state = core.visit(name, 10);
+        return payload(name, "🚀 " + name.toUpperCase() + " JUST HIT THE LIVE API", "rocket +10", mode(), appId, state);
     }
 
-    /** New public method: the module's API surface changed. */
-    public String shout(String who) { return who.toUpperCase() + "!"; }
+    public String statsJson(String visitor, String appId) {
+        String name = visitor.isBlank() ? "world" : visitor.strip();
+        return payload(name, "Current live state", "rocket +10", mode(), appId, core.snapshot(name));
+    }
+
+    /** New public API forces service + app to rebuild while core survives. */
+    public String mode() { return "v3-api"; }
 
     public String svcId() { return id; }
+
+    private String payload(String visitor, String message, String rule, String version,
+                           String appId, core.Main.Snapshot state) {
+        return "{" +
+                "\"message\":" + json(message) + "," +
+                "\"rule\":" + json(rule) + "," +
+                "\"version\":" + json(version) + "," +
+                "\"visitor\":" + json(visitor) + "," +
+                "\"requests\":" + state.requests() + "," +
+                "\"visits\":" + state.visits() + "," +
+                "\"score\":" + state.score() + "," +
+                "\"visitors\":" + state.visitors() + "," +
+                "\"uptime_ms\":" + state.uptimeMs() + "," +
+                "\"instances\":{\"app\":" + json(appId) + ",\"service\":" + json(id) +
+                ",\"core\":" + json(core.coreId()) + "}}";
+    }
+
+    private static String json(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n") + "\"";
+    }
 }
