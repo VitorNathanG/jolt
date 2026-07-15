@@ -269,11 +269,22 @@ app-src/
   greeting/GreetingService.java
   web/DashboardController.java
 tool/src/jolt/
-  DevLoop.java                 orchestration and reload transaction
+  DevLoop.java                 process composition root
+  ReloadEngine.java            reload transaction coordination
+  ModuleCompiler.java          isolated in-process javac tasks
+  ApiHasher.java               compiled API classification
+  ClassRedefiner.java          Tier 1 bytecode activation
+  ModuleLayers.java            active classloaders and bootstraps
+  HttpHost.java                stable HTTP transport adapter
+  SourceWatcher.java           5 ms metadata change detection
   SourceGraph.java             source discovery and DAG operations
   ModuleLoader.java            one classloader per source module
   RuntimeApplication.java      stable typed beans and direct route table
-  processor/JoltProcessor.java compile-time DI and route generator
+  processor/
+    JoltProcessor.java         processing lifecycle coordinator
+    ApplicationModelReader.java model validation
+    BeanOrderer.java           constructor dependency ordering
+    BootstrapGenerator.java    direct wiring source generation
   api/                         application annotations and HTTP values
   spi/                         generated-code/runtime contracts
 steps/                         scripted reload fixtures
@@ -292,7 +303,8 @@ Generated artifacts and logs live under `work/`, which is ignored by Git.
 - Only singleton services and exact-type constructor injection are supported.
 - Only exact-path `GET` routes are implemented.
 - Tier 1 is limited by JVM class-redefinition rules.
-- Requests briefly serialize with reload commit through one runtime lock.
+- Requests serialize with the complete reload transaction through one runtime
+  lock, including compilation and activation.
 - No graceful shutdown, production configuration, persistence, security,
   observability integration, or state migration is provided.
 

@@ -165,13 +165,13 @@ discovery occurs during compilation.
 
 ### 4.1 Where the processor runs
 
-[`DevLoop.compile`](tool/src/jolt/DevLoop.java) obtains the compiler with:
+[`ModuleCompiler`](tool/src/jolt/ModuleCompiler.java) obtains the compiler with:
 
 ```java
 JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 ```
 
-It creates one JSR 199 compilation task per module and supplies:
+It creates one isolated JSR 199 compilation task per module and supplies:
 
 ```text
 -processor jolt.processor.JoltProcessor
@@ -185,8 +185,11 @@ and no preliminary build phase are involved.
 
 ### 4.2 Processor validation
 
-[`JoltProcessor.java`](tool/src/jolt/processor/JoltProcessor.java) validates at
-compile time that:
+[`JoltProcessor.java`](tool/src/jolt/processor/JoltProcessor.java) owns only the
+annotation-processing lifecycle. It delegates source-model reading and
+validation to
+[`ApplicationModelReader`](tool/src/jolt/processor/ApplicationModelReader.java),
+which verifies at compile time that:
 
 - beans are public concrete classes;
 - each bean has an implicit no-arg constructor or exactly one public explicit
@@ -198,12 +201,16 @@ compile time that:
 - route methods return `HttpResponse`;
 - route methods accept zero arguments or one `HttpRequest`.
 
-This moves mistakes out of startup and request handling into normal compiler
+[`BeanOrderer`](tool/src/jolt/processor/BeanOrderer.java) validates same-module
+constructor ordering and cycles. [`ProcessorDiagnostics`](tool/src/jolt/processor/ProcessorDiagnostics.java)
+collects errors and prevents source generation after an invalid model. These
+checks move mistakes out of startup and request handling into normal compiler
 diagnostics.
 
 ### 4.3 Generated bootstrap
 
-For each module the processor creates
+For each module,
+[`BootstrapGenerator`](tool/src/jolt/processor/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`. Generated code contains direct operations:
 
 ```java
@@ -337,9 +344,10 @@ search.
 
 ## 9. HTTP host
 
-`DevLoop` creates one JDK `HttpServer` bound to `127.0.0.1`. The port defaults
-to 8080 and can be set with `JOLT_HTTP_PORT`. The server uses a virtual-thread
-executor.
+[`HttpHost`](tool/src/jolt/HttpHost.java) creates one JDK `HttpServer` bound to
+`127.0.0.1`. The port defaults to 8080 and can be set with `JOLT_HTTP_PORT`.
+The server uses a virtual-thread executor and owns exchange/request/response
+adaptation.
 
 The socket belongs to the stable layer, never to `DashboardController`. An
 application reload changes route handlers in `RuntimeApplication`; it does not
@@ -358,14 +366,17 @@ HttpExchange
   -> write exchange
 ```
 
-The lock makes route/bean replacement atomic relative to requests. This is
-simple and safe, though it briefly serializes requests during reload commit.
+The lock in [`ReloadEngine`](tool/src/jolt/ReloadEngine.java) makes the complete
+reload transaction atomic relative to requests. This is simple and safe,
+though requests can wait while source scanning, compilation, hashing, and
+activation run.
 
 ## 10. Change detection
 
-The watcher scans Java file metadata every 5 ms. A stamp contains nanosecond
-mtime and size. It compares the current map with the previous snapshot and
-reports created, changed, or removed `.java` paths.
+[`SourceWatcher`](tool/src/jolt/SourceWatcher.java) scans Java file metadata
+every 5 ms. A stamp contains nanosecond mtime and size. It compares the current
+map with the previous snapshot and reports created, changed, or removed
+`.java` paths.
 
 This is deliberate. macOS `WatchService` latency measured poorly for the PoC,
 while metadata scanning of this tiny source tree is sub-millisecond and
@@ -464,20 +475,28 @@ cycle rejection, and zero health failures.
 
 | Source | Responsibility |
 |---|---|
-| `DevLoop` | Lifecycle orchestration, stable HTTP adapter, reload transaction, profiling |
+| `DevLoop` | Composition root and process configuration |
+| `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
+| `ModuleCompiler` | Isolated in-process compilation of one source module |
+| `ApiHasher` / `ClassRedefiner` | Schema classification and Tier 1 activation |
+| `ModuleLayers` | Active loaders, API hashes, and generated bootstrap linking |
+| `HttpHost` | Stable HTTP transport and value adaptation |
+| `SourceWatcher` | Low-latency source metadata change detection |
+| `ApplicationGraph` | One validated, immutable module-graph snapshot |
 | `SourceGraph` / `SourceModule` | Source discovery, cycle detection, dependency closures |
 | `ModuleLoader` | Enforce the module graph through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
-| `JoltProcessor` | Compile-time validation and bootstrap generation |
+| `JoltProcessor` | Annotation-processing lifecycle coordination |
+| `ApplicationModelReader` / `BeanOrderer` | Compile-time model validation and dependency order |
+| `BootstrapGenerator` | Deterministic direct-wiring source generation |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
 | `jolt.api` | Source annotations and stable HTTP value types |
 | `jolt.spi` | Minimal generated-code/runtime contracts |
 
-`DevLoop` is the largest orchestration unit because the reload
-transaction must coordinate graph state, staged compilation, active outputs,
-loaders, API hashes, and request locking. Graph algorithms and runtime
-application concerns are separated so those invariants are not mixed into the
-HTTP or DI implementation.
+`DevLoop` constructs these collaborators and connects the watcher and HTTP host
+to `ReloadEngine`. `ReloadEngine` owns the reload use case: it coordinates graph
+state, staged compilation, active outputs, layers, API hashes, profiling, and
+request locking without implementing those mechanisms itself.
 
 ## 15. Invariants
 
@@ -506,18 +525,16 @@ shutdown, or security.
 
 The most valuable next engineering steps would be:
 
-1. Move compiler and API hashing responsibilities out of `DevLoop` behind a
-   staged-compilation abstraction.
-2. Make module metadata explicit or derive it from compiler symbols rather than
+1. Make module metadata explicit or derive it from compiler symbols rather than
    scanning import text.
-3. Make container installation transactional so bootstrap failure can roll
+2. Make container installation transactional so bootstrap failure can roll
    back without reconstructing the previous layer.
-4. Add compile-testing coverage for processor diagnostics and generated source.
-5. Replace the exact-path router with a generated trie while keeping direct
+3. Add compile-testing coverage for processor diagnostics and generated source.
+4. Replace the exact-path router with a generated trie while keeping direct
    handler calls.
-6. Measure compiler phase costs with JFR and investigate reusable compiler
+5. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
-7. Replace the global request/reload lock with an atomic immutable application
+6. Replace the global request/reload lock with an atomic immutable application
    snapshot if concurrency becomes part of the experiment.
 
 The application model follows the compile-time framework pattern: named domain
