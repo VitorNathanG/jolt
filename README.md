@@ -302,6 +302,10 @@ Makefile                       build, run, demo, test, and clean targets
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.
 
+## License
+
+Jolt is available under the [MIT License](LICENSE).
+
 ## Current limitations
 
 - Source modules and top-level packages are intentionally coupled.
