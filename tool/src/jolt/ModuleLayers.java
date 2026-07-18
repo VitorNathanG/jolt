@@ -23,7 +23,7 @@ final class ModuleLayers {
 
     ModuleLayers(Path outputRoot) { this.outputRoot = outputRoot; }
 
-    HttpResponse dispatch(HttpRequest request) { return application.dispatch(request); }
+    HttpResponse<byte[]> dispatch(HttpRequest request) { return application.dispatch(request); }
     Path outputOf(String module) { return outputRoot.resolve(module); }
     ModuleLoader loaderOf(String module) { return loaders.get(module); }
     Map<String, String> apiHashesOf(String module) { return apiHashes.get(module); }

@@ -67,8 +67,31 @@ demo: build
 	  body=$$(curl -fsS --max-time 2 "$$BASE$$path"); \
 	  printf '[http] %s %s\n' "$$label" "$$body" >> "$$HTTP_LOG"; \
 	}; \
+	case_request() { \
+	  local label=$$1 method=$$2 path=$$3 content_type=$$4 accept=$$5 data=$$6; \
+	  local headers=work/http-case-headers.tmp body_file=work/http-case-body.tmp code allow echo_headers body; \
+	  code=$$(curl -sS --max-time 2 -X "$$method" -H "Content-Type: $$content_type" -H "Accept: $$accept" \
+	    --data "$$data" -D "$$headers" -o "$$body_file" -w '%{http_code}' "$$BASE$$path"); \
+	  allow=$$(tr -d '\r' < "$$headers" | sed -n -E 's/^[Aa][Ll][Ll][Oo][Ww]:[[:space:]]*//p'); \
+	  allow=$${allow// /}; \
+	  echo_headers=$$(grep -ic '^X-Jolt-Echo:' "$$headers" || true); \
+	  body=$$(<"$$body_file"); \
+	  printf '[case] %s status=%s allow=%s echo_headers=%s body=%s\n' \
+	    "$$label" "$$code" "$$allow" "$$echo_headers" "$$body" >> "$$HTTP_LOG"; \
+	}; \
 	wait_http; \
 	curl -fsS "$$BASE/" | grep -q 'JOLT/HTTP'; \
+	case_request unsupported-type POST /api/echo text/plain application/json '{"message":"Ada"}'; \
+	case_request not-acceptable POST /api/echo application/json text/plain '{"message":"Ada"}'; \
+	case_request rejected-specific POST /api/echo application/json 'application/json;q=0, */*;q=1' '{"message":"Ada"}'; \
+	case_request malformed-body POST /api/echo application/json application/json 'not-json'; \
+	case_request method-not-allowed GET /api/echo-alias application/json application/json ''; \
+	case_request implicit-head-allow POST /health application/json application/json ''; \
+	case_request typed-post POST /api/echo application/json application/json '{"message":"Ada"}'; \
+	case_request typed-put PUT /api/echo application/json application/json '{"message":"Ada"}'; \
+	case_request typed-patch PATCH /api/echo application/json application/json '{"message":"Ada"}'; \
+	case_request typed-delete DELETE /api/echo application/json application/json '{"message":"Ada"}'; \
+	case_request typed-alias POST /api/echo-alias application/json application/json '{"message":"Ada"}'; \
 	request baseline-1 '/api/greet?name=Ada'; \
 	request baseline-2 '/api/greet?name=Ada'; \
 	( \
@@ -108,6 +131,7 @@ test:
 	fail() { echo "FAIL  $$1"; FAIL=1; }; \
 	check() { if eval "$$1" > /dev/null 2>&1; then pass "$$2"; else fail "$$2"; fi; }; \
 	line() { grep "^\[http\] $$1 " "$$LOG" | tail -1; }; \
+	case_line() { grep "^\[case\] $$1 " "$$LOG" | tail -1; }; \
 	num() { sed -E "s/.*\"$$2\":([0-9]+).*/\1/" <<< "$$1"; }; \
 	id() { sed -E "s/.*\"$$2\":\"([0-9a-f]{4})\".*/\1/" <<< "$$1"; }; \
 	B1=$$(line baseline-1); \
@@ -116,8 +140,23 @@ test:
 	T2=$$(line tier2); \
 	RESET=$$(line state-reset); \
 	CYCLE=$$(line cycle-survives); \
+	UNSUPPORTED=$$(case_line unsupported-type); \
+	UNACCEPTABLE=$$(case_line not-acceptable); \
+	REJECTED_SPECIFIC=$$(case_line rejected-specific); \
+	MALFORMED=$$(case_line malformed-body); \
+	METHOD=$$(case_line method-not-allowed); \
+	HEAD_ALLOW=$$(case_line implicit-head-allow); \
 	check "grep -q 'HTTP ready at http://127.0.0.1:' '$$LOG'" "stable HTTP listener starts"; \
 	check "grep -q 'initial build complete' '$$LOG'" "initial DAG build succeeds"; \
+	check "grep '^\[case\] typed-post ' '$$LOG' | grep -q 'status=201' && grep '^\[case\] typed-post ' '$$LOG' | grep -Fq '\"method\":\"POST\"' && grep '^\[case\] typed-post ' '$$LOG' | grep -Fq '\"message\":\"Ada\"' && grep '^\[case\] typed-post ' '$$LOG' | grep -Fq '\"calls\":1' && grep '^\[case\] typed-post ' '$$LOG' | grep -q 'echo_headers=2'" "negotiation runs before typed POST decode, invocation, and encode"; \
+	check "grep '^\[case\] typed-put ' '$$LOG' | grep -Fq '\"method\":\"PUT\"' && grep '^\[case\] typed-patch ' '$$LOG' | grep -Fq '\"method\":\"PATCH\"' && grep '^\[case\] typed-delete ' '$$LOG' | grep -Fq '\"method\":\"DELETE\"'" "PUT, PATCH, and DELETE share one generated handler"; \
+	check "grep '^\[case\] typed-alias ' '$$LOG' | grep -q 'status=201' && grep '^\[case\] typed-alias ' '$$LOG' | grep -Fq '\"method\":\"POST\"'" "repeatable route annotation registers an alias"; \
+	check "grep -q 'status=415' <<< \"$$UNSUPPORTED\"" "Content-Type mismatch returns 415"; \
+	check "grep -q 'status=406' <<< \"$$UNACCEPTABLE\"" "unacceptable response format returns 406"; \
+	check "grep -q 'status=406' <<< \"$$REJECTED_SPECIFIC\"" "specific Accept rejection overrides wildcard"; \
+	check "grep -q 'status=400' <<< \"$$MALFORMED\"" "codec decode failure returns 400"; \
+	check "grep -q 'status=405' <<< \"$$METHOD\" && grep -q 'allow=POST' <<< \"$$METHOD\"" "known path method mismatch returns 405 with Allow"; \
+	check "grep -q 'status=405' <<< \"$$HEAD_ALLOW\" && grep -q 'allow=GET,HEAD' <<< \"$$HEAD_ALLOW\"" "Allow advertises implicit HEAD fallback"; \
 	check 'grep -q "\"version\":\"v1\"" <<< "$$B1"' "baseline endpoint serves v1 rules"; \
 	check '[ "$$(num "$$B2" requests)" = 2 ] && [ "$$(num "$$B2" score)" = 2 ]' "state store accumulates HTTP request state"; \
 	check "grep -Fq 'tier 1: hot-swapped [greeting.GreetingService]' '$$LOG'" "body edit takes Tier 1"; \

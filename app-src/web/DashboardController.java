@@ -1,15 +1,29 @@
 package web;
 
 import greeting.GreetingService;
+import jolt.api.Body;
+import jolt.api.Consumes;
 import jolt.api.Controller;
+import jolt.api.Delete;
 import jolt.api.Get;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
 import jolt.api.Ids;
+import jolt.api.Patch;
+import jolt.api.Post;
+import jolt.api.Produces;
+import jolt.api.Put;
 
-/** HTTP routes; the processor turns these annotations into direct method references. */
+import java.util.List;
+
+/** HTTP routes; the processor turns these annotations into direct generated handlers. */
 @Controller
+@Consumes(DemoJsonCodec.class)
+@Produces(DemoJsonCodec.class)
 public final class DashboardController {
+    public record EchoInput(String message) {}
+    public record EchoOutput(String method, String message, int bytes, int calls) {}
+
     private static final String DASHBOARD = """
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -34,22 +48,37 @@ public final class DashboardController {
 
     private final String id = Ids.shortId(this);
     private final GreetingService greetings;
+    private int echoCalls;
 
     public DashboardController(GreetingService greetings) { this.greetings = greetings; }
 
     @Get("/")
-    public HttpResponse dashboard() { return HttpResponse.html(DASHBOARD); }
+    public HttpResponse<byte[]> dashboard() { return HttpResponse.html(DASHBOARD); }
 
     @Get("/api/greet")
-    public HttpResponse greet(HttpRequest request) {
+    public HttpResponse<byte[]> greet(HttpRequest request) {
         return HttpResponse.json(greetings.greetJson(request.query("name", "world"), id));
     }
 
     @Get("/api/stats")
-    public HttpResponse stats(HttpRequest request) {
+    public HttpResponse<byte[]> stats(HttpRequest request) {
         return HttpResponse.json(greetings.statsJson(request.query("name", "world"), id));
     }
 
+    @Post("/api/echo")
+    @Post("/api/echo-alias")
+    @Put("/api/echo")
+    @Patch("/api/echo")
+    @Delete("/api/echo")
+    public synchronized HttpResponse<List<EchoOutput>> echo(HttpRequest request, @Body EchoInput input) {
+        echoCalls++;
+        return HttpResponse.ok(List.of(new EchoOutput(
+                        request.method(), input.message(), request.body().length, echoCalls)))
+                .status(request.method().equals("POST") ? 201 : 200)
+                .header("X-Jolt-Echo", "set")
+                .addHeader("X-Jolt-Echo", "add");
+    }
+
     @Get("/health")
-    public HttpResponse health() { return HttpResponse.json("{\"status\":\"up\"}"); }
+    public HttpResponse<byte[]> health() { return HttpResponse.json("{\"status\":\"up\"}"); }
 }

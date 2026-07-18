@@ -57,12 +57,14 @@ lower object cannot reference upward without creating a rejected graph cycle.
 
 ## 3. Application programming model
 
-Application source consists of ordinary named Java classes whose roles and
-routes are described by three source-retained annotations:
+Application source consists of ordinary named Java classes whose roles, routes,
+and body formats are described by source-retained annotations:
 
 - `@Service` marks an application singleton.
 - `@Controller` marks an HTTP endpoint singleton.
-- `@Get("/path")` maps a controller method.
+- Repeatable `@Get`, `@Post`, `@Put`, `@Patch`, and `@Delete` map controller methods.
+- `@Body` marks a typed request-body parameter.
+- `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 
 Dependencies are public constructor parameters. The annotation processor
 orders same-module construction, generates typed access to dependencies from
@@ -135,13 +137,16 @@ public final class DashboardController {
     public DashboardController(GreetingService greetings) { ... }
 
     @Get("/api/greet")
-    public HttpResponse greet(HttpRequest request) { ... }
+    public HttpResponse<byte[]> greet(HttpRequest request) { ... }
 }
 ```
 
-The four routes are `/`, `/api/greet`, `/api/stats`, and `/health`. The root
-response embeds the HTML, CSS, and JavaScript dashboard so the PoC needs no
-static-resource subsystem or frontend build.
+The controller also maps `POST`, `PUT`, `PATCH`, and `DELETE /api/echo` plus a
+repeatable `POST /api/echo-alias`. These routes use the application-local
+`DemoJsonCodec` to exercise typed input, parameterized output, content
+negotiation, and lazy request-body reuse without adding a serializer dependency.
+The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
+needs no static-resource subsystem or frontend build.
 
 The browser calls `/api/stats` on a requested 1 ms interval. Browsers can clamp
 that timer, and fetches can overlap. This setting intentionally keeps pressure
@@ -154,9 +159,10 @@ on the stable listener while code changes; it is not a recommended UI design.
 system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
-`HttpRequest` contains method, path, decoded query values, and body.
-`HttpResponse` contains status, content type, and immutable body bytes, with
-factory methods for text, HTML, and JSON.
+`HttpRequest` contains method, path, decoded query values, immutable headers,
+and a body stream that is read and cached only on first access. `HttpResponse<T>`
+is an immutable fluent value containing status, multi-value headers, and a typed
+body. Raw byte, text, HTML, and JSON factories bypass codec conversion.
 
 ## 4. Compile-time dependency injection and routing
 
@@ -195,11 +201,13 @@ which verifies at compile time that:
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
 - constructor dependencies inside a module are acyclic;
-- `@Get` belongs to a controller;
+- route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
-- route methods return `HttpResponse`;
-- route methods accept zero arguments or one `HttpRequest`.
+- each method/path pair is unique within a compilation module;
+- route methods return `HttpResponse<T>`;
+- route methods accept at most one `HttpRequest` and one `@Body` parameter;
+- typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
 [`BeanOrderer`](tool/src/jolt/processor/BeanOrderer.java) validates same-module
 constructor ordering and cycles. [`ProcessorDiagnostics`](tool/src/jolt/processor/ProcessorDiagnostics.java)
@@ -225,11 +233,15 @@ GreetingService bean0 = new GreetingService(
         context.require(VisitorStore.class));
 ```
 
-For a route:
+For a raw route:
 
 ```java
-context.get("/api/greet", bean0::greet);
+context.route("GET", "/api/greet", request -> bean0.greet(request));
 ```
+
+Typed routes add generated calls to `context.decode` and `context.encode` around
+the direct controller invocation. Codec instances come from the same generated
+bean wiring, and a generated `TypeRef` preserves parameterized payload types.
 
 Consequently, runtime initialization uses normal constructors and the request
 path calls an `HttpHandler` method reference. It never scans runtime
@@ -281,7 +293,10 @@ objects.
 
 `RuntimeApplication.dispatch` performs one map lookup and one interface call.
 `HEAD` falls back to the corresponding `GET` handler; the HTTP adapter omits
-the response body.
+the response body. A known path with an unsupported method returns `405` and an
+`Allow` header that includes implicit `HEAD`. The runtime validates request
+`Content-Type` and response `Accept` before codec calls, producing `415`, `406`,
+or `400` without invoking the controller when conversion cannot proceed.
 
 ## 6. Source graph
 
@@ -468,8 +483,9 @@ sends 200 health probes while applying four fixtures.
 4. [`steps/4_cycle`](steps/4_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
-The `test` target asserts those behaviors, identity transitions, profiles,
-cycle rejection, and zero health failures.
+The `test` target also asserts generated method routing, route aliases, typed
+codec input/output, content negotiation failures, identity transitions,
+profiles, cycle rejection, and zero health failures.
 
 ## 14. Framework source responsibilities
 
@@ -518,10 +534,10 @@ state preservation, or listener downtime.
 
 ## 16. Deliberate limitations and next steps
 
-The PoC does not yet provide qualifiers, scopes, optional dependencies,
-collections of beans, lifecycle hooks, path parameters, middleware, exception
-mappers, JSON integration, configuration binding, persistence, production
-shutdown, or security.
+The PoC does not yet provide qualifiers, scopes, collections of beans, lifecycle
+hooks, path parameters, middleware, exception mappers, a bundled general JSON
+or XML codec, configuration binding, persistence, production shutdown, or
+security. Optional constructor dependencies are intentionally excluded.
 
 The most valuable next engineering steps would be:
 

@@ -48,6 +48,8 @@ final class BootstrapGenerator {
         Map<String, String> variables = new HashMap<>();
         for (int index = 0; index < beans.size(); index++)
             appendBean(source, beans.get(index), "bean" + index, variables);
+        for (BeanModel bean : beans)
+            bean.routes().forEach(route -> appendRoute(source, route, variables.get(bean.typeName()), variables));
 
         source.append("    };\n")
                 .append("  }\n")
@@ -67,15 +69,41 @@ final class BootstrapGenerator {
                 .append("      context.export(").append(bean.typeName()).append(".class, ")
                 .append(variable).append(");\n");
         variables.put(bean.typeName(), variable);
-        bean.routes().forEach(route -> appendRoute(source, route, variable));
     }
 
-    private static void appendRoute(StringBuilder source, RouteModel route, String variable) {
-        String handler = route.takesRequest()
-                ? variable + "::" + route.method()
-                : "request -> " + variable + "." + route.method() + "()";
-        source.append("      context.get(\"").append(escape(route.path())).append("\", ")
-                .append(handler).append(");\n");
+    private static void appendRoute(StringBuilder source, RouteModel route, String variable,
+                                    Map<String, String> variables) {
+        String arguments = route.parameters().stream()
+                .map(parameter -> routeArgument(parameter, route, variables))
+                .collect(Collectors.joining(", "));
+        String invocation = variable + "." + route.method() + "(" + arguments + ")";
+        String response = route.responseBodyType() == null ? invocation
+                : "context.encode(request, () -> " + invocation + ", "
+                + beanReference(route.producesCodec(), variables) + ", "
+                + typeExpression(route.responseBodyType()) + ")";
+        source.append("      context.route(\"").append(route.httpMethod()).append("\", \"")
+                .append(escape(route.path())).append("\", request -> ").append(response).append(");\n");
+    }
+
+    private static String routeArgument(ParameterModel parameter, RouteModel route,
+                                        Map<String, String> variables) {
+        return switch (parameter.kind()) {
+            case REQUEST -> "request";
+            case RAW_BYTES -> "request.body()";
+            case RAW_STRING -> "request.bodyText()";
+            case TYPED_BODY -> "(" + parameter.type() + ") context.decode(request, "
+                    + beanReference(route.consumesCodec(), variables) + ", "
+                    + typeExpression(parameter.type()) + ")";
+        };
+    }
+
+    private static String beanReference(String type, Map<String, String> variables) {
+        return variables.getOrDefault(type, "context.require(" + type + ".class)");
+    }
+
+    private static String typeExpression(String type) {
+        if (!type.contains("<") && !type.contains("?") && !type.contains(" ")) return type + ".class";
+        return "new jolt.api.TypeRef<" + type + ">() {}.type()";
     }
 
     private static String modelHash(List<BeanModel> beans) {

@@ -54,7 +54,7 @@ final class ReloadEngine {
         graph = discovered;
     }
 
-    HttpResponse dispatch(HttpRequest request) {
+    HttpResponse<byte[]> dispatch(HttpRequest request) {
         synchronized (lock) {
             return layers.dispatch(request);
         }

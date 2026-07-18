@@ -26,7 +26,7 @@ public final class DashboardController {
     }
 
     @Get("/api/greet")
-    public HttpResponse greet(HttpRequest request) {
+    public HttpResponse<byte[]> greet(HttpRequest request) {
         return HttpResponse.json(
                 greetings.greetJson(request.query("name", "world"), id));
     }
@@ -108,6 +108,8 @@ overlap. This is a continuity stressor, not a production polling pattern.
 | `GET /` | Embedded live dashboard |
 | `GET /api/greet?name=Ada` | Apply the active scoring rule and return state |
 | `GET /api/stats?name=Ada` | Read state without mutating it |
+| `POST`, `PUT`, `PATCH`, `DELETE /api/echo` | Exercise typed body conversion and method routing |
+| `POST /api/echo-alias` | Repeatable-route alias for the typed echo handler |
 | `GET /health` | Stable listener health check |
 
 Example:
@@ -160,18 +162,34 @@ Constructor cycles are compile errors.
 ### Controllers and routes
 
 Annotate a public concrete class with `@Controller`. It follows the same
-constructor rules as a service. A public `@Get` method must return
-`HttpResponse` and accept either no parameters or one `HttpRequest`:
+constructor rules as a service. Repeatable `@Get`, `@Post`, `@Put`, `@Patch`,
+and `@Delete` annotations map public methods by method and exact path. A route
+accepts at most one `HttpRequest` and one `@Body` parameter, in either order:
 
 ```java
-@Get("/health")
-public HttpResponse health() {
-    return HttpResponse.json("{\"status\":\"up\"}");
+@Post("/users")
+@Consumes(JsonCodec.class)
+@Produces(JsonCodec.class)
+public HttpResponse<User> create(HttpRequest request, @Body CreateUser input) {
+    return HttpResponse.ok(new User(input.name()))
+            .status(201)
+            .header("Location", "/users/" + input.name());
 }
 ```
 
-The processor turns this into a direct `HttpHandler`; requests do not pass
-through `Method.invoke` or an annotation scanner.
+`@Consumes` and `@Produces` may also be controller defaults. Their codec class
+must be a DI-managed service implementing `BodyCodec`. Generated wiring passes
+the codec raw bytes, the media type, and the complete `java.lang.reflect.Type`,
+so parameterized payloads such as `HttpResponse<List<User>>` retain their type
+arguments. Content negotiation failures produce `415` or `406`, and a
+`BodyDecodeException` produces `400`.
+
+`HttpResponse<T>` is immutable and fluent. Existing `text`, `json`, `html`, and
+raw-byte helpers remain available when the application has already encoded the
+body. `HttpRequest` exposes case-insensitive multi-value headers and lazily
+caches raw body bytes. The processor turns routes and conversion into a direct
+`HttpHandler`; requests do not pass through `Method.invoke` or an annotation
+scanner.
 
 ### Generated code
 
@@ -202,7 +220,7 @@ return context -> {
     DashboardController controller = new DashboardController(
             context.require(GreetingService.class));
     context.export(DashboardController.class, controller);
-    context.get("/api/greet", controller::greet);
+    context.route("GET", "/api/greet", request -> controller.greet(request));
 };
 ```
 
@@ -263,9 +281,10 @@ spawned.
 make test
 ```
 
-The integration suite verifies the stable listener, generated wiring, both
-reload tiers, instance and state preservation, cycle rejection, phase
-profiles, and zero failed health requests during reloads.
+The integration suite verifies the stable listener, generated wiring, typed
+body codecs, all supported HTTP methods, aliases, negotiation failures, both
+reload tiers, state preservation, cycle rejection, phase profiles, and zero
+failed health requests during reloads.
 
 The Makefile also provides `make build` to create `work/jolt.jar` without
 starting Jolt and `make clean` to remove generated artifacts and logs.
@@ -277,6 +296,7 @@ app-src/
   state/VisitorStore.java
   greeting/GreetingService.java
   web/DashboardController.java
+  web/DemoJsonCodec.java
 tool/src/jolt/
   DevLoop.java                 process composition root
   ReloadEngine.java            reload transaction coordination
@@ -311,7 +331,8 @@ Jolt is available under the [MIT License](LICENSE).
 - Source modules and top-level packages are intentionally coupled.
 - Dependency discovery is a small import parser, not a full Java frontend.
 - Only singleton services and exact-type constructor injection are supported.
-- Only exact-path `GET` routes are implemented.
+- Routing supports exact paths only; path parameters are not implemented.
+- Core provides a codec SPI but no general JSON or XML implementation.
 - Tier 1 is limited by JVM class-redefinition rules.
 - Requests serialize with the complete reload transaction through one runtime
   lock, including compilation and activation.

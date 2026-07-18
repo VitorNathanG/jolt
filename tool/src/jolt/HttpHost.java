@@ -2,13 +2,14 @@ package jolt;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import jolt.api.HttpHeaders;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -18,10 +19,10 @@ import java.util.function.Function;
 /** Stable HTTP transport adapter around the reloadable application dispatcher. */
 final class HttpHost {
     private final HttpServer server;
-    private final Function<HttpRequest, HttpResponse> dispatcher;
+    private final Function<HttpRequest, HttpResponse<byte[]>> dispatcher;
     private final Consumer<String> log;
 
-    HttpHost(int port, Function<HttpRequest, HttpResponse> dispatcher, Consumer<String> log) throws IOException {
+    HttpHost(int port, Function<HttpRequest, HttpResponse<byte[]>> dispatcher, Consumer<String> log) throws IOException {
         this.dispatcher = dispatcher;
         this.log = log;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -35,7 +36,7 @@ final class HttpHost {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        HttpResponse response;
+        HttpResponse<byte[]> response;
         try {
             response = dispatcher.apply(toRequest(exchange));
         } catch (Exception e) {
@@ -45,23 +46,35 @@ final class HttpHost {
         write(exchange, response);
     }
 
-    private static HttpRequest toRequest(HttpExchange exchange) throws IOException {
+    private static HttpRequest toRequest(HttpExchange exchange) {
         return new HttpRequest(
                 exchange.getRequestMethod(),
                 exchange.getRequestURI().getPath(),
                 parseQuery(exchange.getRequestURI().getRawQuery()),
-                new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                HttpHeaders.copyOf(exchange.getRequestHeaders()),
+                exchange.getRequestBody());
     }
 
-    private static void write(HttpExchange exchange, HttpResponse response) throws IOException {
-        byte[] body = response.body();
-        exchange.getResponseHeaders().set("Content-Type", response.contentType());
-        exchange.getResponseHeaders().set("Cache-Control", "no-store");
-        exchange.getResponseHeaders().set("X-Powered-By", "jolt");
-        boolean head = exchange.getRequestMethod().equalsIgnoreCase("HEAD");
-        exchange.sendResponseHeaders(response.status(), head ? -1 : body.length);
-        if (!head) exchange.getResponseBody().write(body);
-        exchange.close();
+    private static void write(HttpExchange exchange, HttpResponse<byte[]> response) throws IOException {
+        try {
+            byte[] body = response.body();
+            if (body == null) throw new IllegalStateException("raw HTTP response body must not be null");
+            response.headers().asMap().forEach((name, values) ->
+                    exchange.getResponseHeaders().put(name, new ArrayList<>(values)));
+            if (!exchange.getResponseHeaders().containsKey("Content-Type"))
+                exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
+            if (!exchange.getResponseHeaders().containsKey("Cache-Control"))
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            if (!exchange.getResponseHeaders().containsKey("X-Powered-By"))
+                exchange.getResponseHeaders().set("X-Powered-By", "jolt");
+            int status = response.status();
+            boolean noBody = exchange.getRequestMethod().equalsIgnoreCase("HEAD")
+                    || status < 200 || status == 204 || status == 205 || status == 304;
+            exchange.sendResponseHeaders(status, noBody ? -1 : body.length);
+            if (!noBody) exchange.getResponseBody().write(body);
+        } finally {
+            exchange.close();
+        }
     }
 
     private static Map<String, String> parseQuery(String rawQuery) {
@@ -69,8 +82,8 @@ final class HttpHost {
         Map<String, String> query = new LinkedHashMap<>();
         for (String pair : rawQuery.split("&")) {
             String[] parts = pair.split("=", 2);
-            String name = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
-            String value = parts.length == 1 ? "" : URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+            String name = URLDecoder.decode(parts[0], java.nio.charset.StandardCharsets.UTF_8);
+            String value = parts.length == 1 ? "" : URLDecoder.decode(parts[1], java.nio.charset.StandardCharsets.UTF_8);
             query.put(name, value);
         }
         return Map.copyOf(query);

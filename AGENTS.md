@@ -1,0 +1,26 @@
+# Repository Guide
+
+## Toolchain and Commands
+
+- Set `JAVA_HOME` to JDK 25. Jolt needs that JDK's `java`, `javac`, `jar`, in-process compiler, and `javap`; the integration suite also needs GNU Make, Bash, and `curl`.
+- `make build` compiles only `tool/src/` into ignored `work/jolt.jar`; it does not compile `app-src/`.
+- `make run` builds the JAR, compiles `app-src/` in the running JVM, starts HTTP on `127.0.0.1:8080`, and watches indefinitely. Override with `SOURCE=/path/to/src make run` and/or `JOLT_HTTP_PORT=9090 make run`.
+- `make test` is the only automated suite. It runs the complete reload demo on a temporary port and writes `work/demo.log`, `work/http-demo.log`, and `work/http-failures.log`. There are no unit, single-test, lint, formatter, or separate typecheck commands.
+- Use `make build` for a focused framework/processor compile check; use `make test` whenever application wiring, reload behavior, HTTP output, or fixtures may be affected. `make clean` removes all generated files under `work/`.
+
+## Architecture Boundaries
+
+- `tool/src/jolt/` is the stable, system-classloader layer. `DevLoop` is the composition root; `ReloadEngine` coordinates transactions; `SourceGraph`, `ModuleCompiler`, `ModuleLayers`, and `RuntimeApplication` implement discovery, compilation, classloading, and dispatch. Read `ARCHITECTURE.md` before changing these boundaries or reload invariants.
+- `app-src/` is reloadable application code. Each nonempty top-level directory is one module and must match its top-level Java package. Modules build bottom-up as `state`, `greeting`, `web` (`web -> greeting -> state`).
+- Module edges are inferred by a small line-based import scanner: only an `import` whose first package segment names another discovered module creates an edge. Fully qualified cross-module references without such an import will not wire the compile/classloader DAG correctly; cycles are rejected.
+- The annotation processor generates `<module>.JoltModuleBootstrap` during each module compilation. Runtime DI and routes use this generated direct wiring, not reflection. Generated classes belong in `work/out/` or `work/tmp/`; never edit or commit `work/`.
+
+## Reload and Test Contracts
+
+- A method-body-only edit with unchanged `javap -p` signatures uses Tier 1 and preserves every object. Any class-schema signature, constructor, bean annotation, or route-model change forces Tier 2 for the changed module and all transitive dependents. State survives only while its owning module classloader survives.
+- `steps/1_greeting_body` through `steps/4_cycle` are complete replacement source fixtures copied in sequence by `make demo`. `Makefile` assertions depend on their versions, JSON fields, instance IDs, scores, module drop order, and exact reload log fragments; update fixtures and assertions together with related baseline or logging changes.
+- Initial and reload-time application compilation happens through `ModuleCompiler` inside `DevLoop`. A successful `make build` therefore cannot detect errors in `app-src/` or generated application wiring.
+
+## Roadmap Decisions
+
+- `ROADMAP.md` records accepted, deferred, and excluded programming-model directions. Before implementing any roadmap item, use the question flow to agree its API and semantics with the user; roadmap examples are not finalized designs.
