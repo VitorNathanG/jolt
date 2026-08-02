@@ -72,33 +72,41 @@ final class BootstrapGenerator {
     }
 
     private static void appendRoute(StringBuilder source, RouteModel route, String variable,
-                                    Map<String, String> variables) {
+                                     Map<String, String> variables) {
+        String consumes = route.consumesCodec() == null ? null
+                : beanReference(source, route.consumesCodec(), variables);
+        String produces = route.producesCodec() == null ? null
+                : beanReference(source, route.producesCodec(), variables);
         String arguments = route.parameters().stream()
-                .map(parameter -> routeArgument(parameter, route, variables))
+                .map(parameter -> routeArgument(parameter, consumes))
                 .collect(Collectors.joining(", "));
         String invocation = variable + "." + route.method() + "(" + arguments + ")";
         String response = route.responseBodyType() == null ? invocation
                 : "context.encode(request, () -> " + invocation + ", "
-                + beanReference(route.producesCodec(), variables) + ", "
+                + produces + ", "
                 + typeExpression(route.responseBodyType()) + ")";
         source.append("      context.route(\"").append(route.httpMethod()).append("\", \"")
                 .append(escape(route.path())).append("\", request -> ").append(response).append(");\n");
     }
 
-    private static String routeArgument(ParameterModel parameter, RouteModel route,
-                                        Map<String, String> variables) {
+    private static String routeArgument(ParameterModel parameter, String consumes) {
         return switch (parameter.kind()) {
             case REQUEST -> "request";
             case RAW_BYTES -> "request.body()";
             case RAW_STRING -> "request.bodyText()";
             case TYPED_BODY -> "(" + parameter.type() + ") context.decode(request, "
-                    + beanReference(route.consumesCodec(), variables) + ", "
-                    + typeExpression(parameter.type()) + ")";
+                    + consumes + ", " + typeExpression(parameter.type()) + ")";
         };
     }
 
-    private static String beanReference(String type, Map<String, String> variables) {
-        return variables.getOrDefault(type, "context.require(" + type + ".class)");
+    private static String beanReference(StringBuilder source, String type, Map<String, String> variables) {
+        String existing = variables.get(type);
+        if (existing != null) return existing;
+        String variable = "bean" + variables.size();
+        source.append("      ").append(type).append(' ').append(variable)
+                .append(" = context.require(").append(type).append(".class);\n");
+        variables.put(type, variable);
+        return variable;
     }
 
     private static String typeExpression(String type) {

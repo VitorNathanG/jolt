@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.stream.Stream;
 
-/** Filesystem operations used to stage and atomically promote compilation output. */
+/** Filesystem operations for staged and versioned compilation output. */
 final class Directories {
     private Directories() {}
 
@@ -15,13 +15,13 @@ final class Directories {
         return Files.createDirectories(directory);
     }
 
-    static void replace(Path target, Path staged) throws IOException {
-        delete(target);
+    static Path move(Path staged, Path target) throws IOException {
+        if (Files.exists(target)) throw new IOException("output already exists: " + target);
         Files.createDirectories(target.getParent());
-        Files.move(staged, target);
+        return Files.move(staged, target);
     }
 
-    private static void delete(Path path) throws IOException {
+    static void delete(Path path) throws IOException {
         if (!Files.exists(path)) return;
         try (Stream<Path> entries = Files.walk(path)) {
             for (Path entry : entries.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);

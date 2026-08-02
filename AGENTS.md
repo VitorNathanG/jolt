@@ -10,7 +10,7 @@
 
 ## Architecture Boundaries
 
-- `tool/src/jolt/` is the stable, system-classloader layer. `DevLoop` is the composition root; `ReloadEngine` coordinates transactions; `SourceGraph`, `ModuleCompiler`, `ModuleLayers`, and `RuntimeApplication` implement discovery, compilation, classloading, and dispatch. Read `ARCHITECTURE.md` before changing these boundaries or reload invariants.
+- `tool/src/jolt/` is the stable, system-classloader layer. `DevLoop` is the composition root; `ReloadEngine` builds and atomically publishes `ActiveState` snapshots; `SourceGraph`, `ModuleCompiler`, `ModuleLayers`, and `RuntimeApplication` implement discovery, compilation, classloading, and dispatch. Read `ARCHITECTURE.md` before changing these boundaries or reload invariants.
 - `app-src/` is reloadable application code. Each nonempty top-level directory is one module and must match its top-level Java package. Modules build bottom-up as `state`, `greeting`, `web` (`web -> greeting -> state`).
 - Module edges are inferred by a small line-based import scanner: only an `import` whose first package segment names another discovered module creates an edge. Fully qualified cross-module references without such an import will not wire the compile/classloader DAG correctly; cycles are rejected.
 - The annotation processor generates `<module>.JoltModuleBootstrap` during each module compilation. Runtime DI and routes use this generated direct wiring, not reflection. Generated classes belong in `work/out/` or `work/tmp/`; never edit or commit `work/`.
@@ -18,7 +18,7 @@
 ## Reload and Test Contracts
 
 - A method-body-only edit with unchanged `javap -p` signatures uses Tier 1 and preserves every object. Any class-schema signature, constructor, bean annotation, or route-model change forces Tier 2 for the changed module and all transitive dependents. State survives only while its owning module classloader survives.
-- `steps/1_greeting_body` through `steps/4_cycle` are complete replacement source fixtures copied in sequence by `make demo`. `Makefile` assertions depend on their versions, JSON fields, instance IDs, scores, module drop order, and exact reload log fragments; update fixtures and assertions together with related baseline or logging changes.
+- `steps/1_greeting_body` through `steps/5_cycle` are complete replacement source fixtures copied in sequence by `make demo`. Step 4 intentionally fails during candidate bootstrap and must leave the previous `ActiveState` untouched. `Makefile` assertions depend on fixture versions, JSON fields, instance IDs, scores, module drop order, and exact reload log fragments; update fixtures and assertions together with related baseline or logging changes.
 - Initial and reload-time application compilation happens through `ModuleCompiler` inside `DevLoop`. A successful `make build` therefore cannot detect errors in `app-src/` or generated application wiring.
 
 ## Roadmap Decisions

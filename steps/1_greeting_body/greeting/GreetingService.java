@@ -22,6 +22,8 @@ public final class GreetingService {
         return payload(name, "Current live state", "turbo +5", "v2", webId, visitors.snapshot(name));
     }
 
+    public boolean bootstrapAllowed() { return true; }
+
     private static String normalized(String visitor) { return visitor.isBlank() ? "world" : visitor.strip(); }
 
     private String payload(String visitor, String message, String rule, String version,

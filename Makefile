@@ -110,7 +110,13 @@ demo: build
 	cp steps/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dropped=[state, greeting, web]'; \
 	request state-reset '/api/greet?name=Ada'; \
-	cp steps/4_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	cp steps/4_bootstrap_failure/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	wait_log 'intentional bootstrap failure'; \
+	request bootstrap-survives '/api/greet?name=Ada'; \
+	cp steps/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	wait_log 'tier 1: hot-swapped []'; \
+	request bootstrap-recovery '/api/greet?name=Ada'; \
+	cp steps/5_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dependency cycle:'; \
 	request cycle-survives '/api/greet?name=Ada'; \
 	wait "$$LOAD_PID"; \
@@ -139,6 +145,8 @@ test:
 	T1=$$(line tier1); \
 	T2=$$(line tier2); \
 	RESET=$$(line state-reset); \
+	BOOTSTRAP=$$(line bootstrap-survives); \
+	RECOVERY=$$(line bootstrap-recovery); \
 	CYCLE=$$(line cycle-survives); \
 	UNSUPPORTED=$$(case_line unsupported-type); \
 	UNACCEPTABLE=$$(case_line not-acceptable); \
@@ -169,11 +177,15 @@ test:
 	check "grep -Fq 'dropped=[state, greeting, web]' '$$LOG'" "state API edit rebuilds the full DAG"; \
 	check '[ "$$(num "$$RESET" requests)" = 1 ] && [ "$$(num "$$RESET" score)" = 10 ]' "state rebuild visibly resets durable state"; \
 	check '[ "$$(id "$$T2" state)" != "$$(id "$$RESET" state)" ]' "state instance is replaced"; \
+	check "grep -q 'intentional bootstrap failure' '$$LOG' && grep -q 'reload rejected, previous code keeps running' '$$LOG'" "bootstrap failure rejects the candidate application"; \
+	check '[ "$$(num "$$BOOTSTRAP" requests)" = 2 ] && [ "$$(num "$$BOOTSTRAP" score)" = 20 ] && [ "$$(id "$$RESET" web)" = "$$(id "$$BOOTSTRAP" web)" ] && [ "$$(id "$$RESET" greeting)" = "$$(id "$$BOOTSTRAP" greeting)" ] && [ "$$(id "$$RESET" state)" = "$$(id "$$BOOTSTRAP" state)" ]' "bootstrap failure preserves routes, instances, and state"; \
+	check "grep -Fq 'tier 1: hot-swapped []' '$$LOG'" "reload recovers after bootstrap failure with active hashes intact"; \
+	check '[ "$$(num "$$RECOVERY" requests)" = 3 ] && [ "$$(num "$$RECOVERY" score)" = 30 ] && [ "$$(id "$$BOOTSTRAP" web)" = "$$(id "$$RECOVERY" web)" ] && [ "$$(id "$$BOOTSTRAP" greeting)" = "$$(id "$$RECOVERY" greeting)" ] && [ "$$(id "$$BOOTSTRAP" state)" = "$$(id "$$RECOVERY" state)" ]' "recovery keeps the published application consistent"; \
 	check "grep -q 'dependency cycle:' '$$LOG'" "dependency cycle is rejected"; \
-	check '[ "$$(num "$$CYCLE" requests)" = 2 ] && [ "$$(id "$$RESET" state)" = "$$(id "$$CYCLE" state)" ]' "old HTTP code and state keep serving after rejection"; \
+	check '[ "$$(num "$$CYCLE" requests)" = 4 ] && [ "$$(num "$$CYCLE" score)" = 40 ] && [ "$$(id "$$RECOVERY" state)" = "$$(id "$$CYCLE" state)" ]' "old HTTP code and state keep serving after rejection"; \
 	check "[ ! -s work/http-failures.log ]" "health traffic has zero failures across reloads"; \
 	check "grep -q 'profile: tier-1' '$$LOG' && grep -q 'profile: tier-2' '$$LOG'" "reload phase profiles are emitted"; \
-	check "! grep -q 'HTTP request failed' '$$LOG' && ! grep -q 'ERROR during reload' '$$LOG'" "no unexpected runtime errors"; \
+	check "! grep -q 'HTTP request failed' '$$LOG' && ! grep 'ERROR during reload:' '$$LOG' | grep -v 'intentional bootstrap failure'" "no unexpected runtime errors"; \
 	echo; \
 	if [ "$$FAIL" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 

@@ -25,8 +25,35 @@ final class RuntimeApplication {
     private final Map<String, Object> beans = new HashMap<>();
     private final Map<String, Set<String>> beansByModule = new HashMap<>();
     private final Map<RouteKey, RegisteredRoute> routes = new LinkedHashMap<>();
+    private boolean sealed;
 
-    ModuleContext contextFor(String module) { return new Context(module); }
+    RuntimeApplication retaining(Set<String> modules) {
+        if (!sealed) throw new IllegalStateException("cannot copy an application before it is sealed");
+        RuntimeApplication retained = new RuntimeApplication();
+        for (String module : modules) {
+            Set<String> types = beansByModule.get(module);
+            if (types == null) continue;
+            Set<String> retainedTypes = new LinkedHashSet<>(types);
+            retained.beansByModule.put(module, retainedTypes);
+            retainedTypes.forEach(type -> retained.beans.put(type, beans.get(type)));
+        }
+        routes.forEach((key, route) -> {
+            if (modules.contains(route.module())) retained.routes.put(key, route);
+        });
+        return retained;
+    }
+
+    void initialize(String module, jolt.spi.ModuleBootstrap bootstrap) {
+        requireMutable();
+        Context context = new Context(this, module);
+        try {
+            bootstrap.initialize(context);
+        } finally {
+            context.detach();
+        }
+    }
+
+    void seal() { sealed = true; }
 
     HttpResponse<byte[]> dispatch(HttpRequest request) {
         String method = request.method().toUpperCase(Locale.ROOT);
@@ -47,12 +74,6 @@ final class RuntimeApplication {
         } catch (RequestFailure failure) {
             return failure.response();
         }
-    }
-
-    void evict(String module) {
-        for (String type : beansByModule.getOrDefault(module, Set.of())) beans.remove(type);
-        beansByModule.remove(module);
-        routes.entrySet().removeIf(entry -> entry.getValue().module().equals(module));
     }
 
     private Set<String> allowedMethods(String path) {
@@ -132,14 +153,30 @@ final class RuntimeApplication {
                 ? value.substring(1, value.length() - 1) : value;
     }
 
-    private final class Context implements ModuleContext {
+    private void requireMutable() {
+        if (sealed) throw new IllegalStateException("application is already sealed");
+    }
+
+    private static final class Context implements ModuleContext {
+        private RuntimeApplication application;
         private final String module;
 
-        private Context(String module) { this.module = module; }
+        private Context(RuntimeApplication application, String module) {
+            this.application = application;
+            this.module = module;
+        }
+
+        private RuntimeApplication application() {
+            if (application == null)
+                throw new IllegalStateException("module context is no longer available after bootstrap");
+            return application;
+        }
+
+        private void detach() { application = null; }
 
         @Override
         public <T> T require(Class<T> type) {
-            Object bean = beans.get(type.getName());
+            Object bean = application().beans.get(type.getName());
             if (bean == null)
                 throw new IllegalStateException("no bean of type " + type.getName() + " required by " + module);
             return type.cast(bean);
@@ -147,17 +184,21 @@ final class RuntimeApplication {
 
         @Override
         public <T> T export(Class<T> type, T instance) {
-            Object previous = beans.putIfAbsent(type.getName(), instance);
+            RuntimeApplication application = application();
+            application.requireMutable();
+            Object previous = application.beans.putIfAbsent(type.getName(), instance);
             if (previous != null)
                 throw new IllegalStateException("duplicate bean type " + type.getName());
-            beansByModule.computeIfAbsent(module, ignored -> new LinkedHashSet<>()).add(type.getName());
+            application.beansByModule.computeIfAbsent(module, ignored -> new LinkedHashSet<>()).add(type.getName());
             return instance;
         }
 
         @Override
         public void route(String method, String path, HttpHandler handler) {
+            RuntimeApplication application = application();
+            application.requireMutable();
             RouteKey key = new RouteKey(method.toUpperCase(Locale.ROOT), path);
-            RegisteredRoute previous = routes.putIfAbsent(key, new RegisteredRoute(module, handler));
+            RegisteredRoute previous = application.routes.putIfAbsent(key, new RegisteredRoute(module, handler));
             if (previous != null)
                 throw new IllegalStateException("duplicate route " + key.method() + " " + path + " in "
                         + previous.module() + " and " + module);

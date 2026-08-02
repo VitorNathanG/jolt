@@ -97,9 +97,10 @@ To watch another source tree, pass it as a Make variable:
 make run SOURCE=/path/to/app-src
 ```
 
-Jolt watches `app-src/` every 5 ms. The dashboard deliberately requests live
-stats on a 1 ms JavaScript interval; browsers may clamp timers and requests may
-overlap. This is a continuity stressor, not a production polling pattern.
+Jolt watches `app-src/` every 5 ms. The dashboard requests live stats again 1 ms
+after each previous request completes. Browsers may clamp the timer, but the
+frontend never overlaps its requests. This is a development demo, not a
+production polling pattern.
 
 ## HTTP API
 
@@ -237,6 +238,7 @@ reflective application discovery or invocation.
 | Public API, constructor wiring, annotation, or route | Tier 2: replace changed module and transitive dependents | Lower unaffected layers survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error | Discard staged output | Last good application continues serving |
+| Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
 
 Generated wiring includes a model hash in the bootstrap ABI. Consequently,
 changing a route or constructor cannot be misclassified as a body-only edit.
@@ -263,6 +265,7 @@ one HTTP socket, and applies these fixtures:
 | Greeting body | Switch to `turbo +5` | Tier 1; all instances survive; score becomes 7 |
 | Greeting API | Add `mode()`, switch to `rocket +10` | Greeting and web rebuild; state survives; score becomes 17 |
 | State API | Add `generation()` | Full application DAG rebuild; state resets |
+| Bootstrap failure | Make rebuilt web reject the new greeting instance | Candidate is discarded; routes, instances, and state survive |
 | Cycle | Make state import web | Reload rejected; last good code keeps serving |
 
 Each accepted reload emits a profile:
@@ -283,8 +286,8 @@ make test
 
 The integration suite verifies the stable listener, generated wiring, typed
 body codecs, all supported HTTP methods, aliases, negotiation failures, both
-reload tiers, state preservation, cycle rejection, phase profiles, and zero
-failed health requests during reloads.
+reload tiers, state preservation, failed-bootstrap rollback, cycle rejection,
+phase profiles, and zero failed health requests during reloads.
 
 The Makefile also provides `make build` to create `work/jolt.jar` without
 starting Jolt and `make clean` to remove generated artifacts and logs.
@@ -299,6 +302,7 @@ app-src/
   web/DemoJsonCodec.java
 tool/src/jolt/
   DevLoop.java                 process composition root
+  ActiveState.java             atomically published application snapshot
   ReloadEngine.java            reload transaction coordination
   ModuleCompiler.java          isolated in-process javac tasks
   ApiHasher.java               compiled API classification

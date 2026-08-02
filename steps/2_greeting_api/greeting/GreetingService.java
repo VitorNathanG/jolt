@@ -25,6 +25,8 @@ public final class GreetingService {
     /** New public API forces greeting + web to rebuild while state survives. */
     public String mode() { return "v3-api"; }
 
+    public boolean bootstrapAllowed() { return true; }
+
     private static String normalized(String visitor) { return visitor.isBlank() ? "world" : visitor.strip(); }
 
     private String payload(String visitor, String message, String rule, String version,

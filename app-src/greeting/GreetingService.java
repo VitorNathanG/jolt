@@ -24,6 +24,8 @@ public final class GreetingService {
                 visitors.snapshot(name));
     }
 
+    public boolean bootstrapAllowed() { return true; }
+
     private static String normalized(String visitor) {
         return visitor.isBlank() ? "world" : visitor.strip();
     }

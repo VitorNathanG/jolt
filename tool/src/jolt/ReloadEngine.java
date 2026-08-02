@@ -5,58 +5,66 @@ import jolt.api.HttpResponse;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** Coordinates initial activation and atomic DAG-scoped reload transactions. */
 final class ReloadEngine {
     private final Path sourceRoot;
+    private final Path outputRoot;
     private final Path stagingRoot;
     private final Object lock = new Object();
     private final ModuleCompiler compiler;
     private final ApiHasher apiHasher;
     private final ClassRedefiner redefiner;
-    private final ModuleLayers layers;
     private final Consumer<String> log;
-    private ApplicationGraph graph = ApplicationGraph.empty();
+    private final AtomicReference<ActiveState> active;
 
     ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
                  Consumer<String> log) {
         this.sourceRoot = sourceRoot;
+        this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
         this.compiler = new ModuleCompiler(frameworkJar);
         this.apiHasher = new ApiHasher();
         this.redefiner = new ClassRedefiner();
-        this.layers = new ModuleLayers(outputRoot);
         this.log = log;
+        ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
+        emptyLayers.seal();
+        this.active = new AtomicReference<>(new ActiveState(ApplicationGraph.empty(), emptyLayers));
     }
 
     boolean hotSwapAvailable() { return redefiner.available(); }
-    String graphDescription() { return graph.description(); }
-    List<String> moduleOrder() { return graph.order(); }
+    String graphDescription() { return active.get().graphDescription(); }
+    List<String> moduleOrder() { return active.get().moduleOrder(); }
 
     void initialize() throws Exception {
         ApplicationGraph discovered = ApplicationGraph.scan(sourceRoot);
+        ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
             SourceModule module = discovered.module(moduleName);
-            Path output = Directories.recreate(layers.outputOf(moduleName));
+            Path output = Directories.recreate(initialLayers.initialOutputOf(moduleName));
+            initialLayers.recordOutput(moduleName, output);
             ModuleCompiler.CompilationResult result = compiler.compile(module, output,
-                    dependencyOutputs(discovered, moduleName, layers.outputView(discovered.names())));
+                    dependencyOutputs(discovered, moduleName, initialLayers.outputView(discovered.names())));
             requireSuccessful(result);
-            layers.recordApiHashes(moduleName, apiHasher.hashesUnder(output));
-            layers.activate(moduleName, discovered.dependenciesOf(moduleName));
+            initialLayers.recordApiHashes(moduleName, apiHasher.hashesUnder(output));
+            initialLayers.activate(moduleName, discovered.dependenciesOf(moduleName));
         }
-        graph = discovered;
+        initialLayers.seal();
+        active.set(new ActiveState(discovered, initialLayers));
     }
 
     HttpResponse<byte[]> dispatch(HttpRequest request) {
         synchronized (lock) {
-            return layers.dispatch(request);
+            return active.get().dispatch(request);
         }
     }
 
@@ -64,6 +72,7 @@ final class ReloadEngine {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
             try {
+                ActiveState current = active.get();
                 ApplicationGraph candidate = scanCandidate(profile);
                 if (candidate == null) return;
                 Set<String> changedModules = candidate.changedModules(changedPaths);
@@ -72,21 +81,24 @@ final class ReloadEngine {
                     return;
                 }
 
-                boolean tierOneCandidate = changedModules.size() == 1 && candidate.sameStructureAs(graph);
+                boolean tierOneCandidate = changedModules.size() == 1
+                        && candidate.sameStructureAs(current.graph());
                 if (tierOneCandidate) {
                     String changedModule = changedModules.iterator().next();
-                    TierOneResult result = tryTierOne(candidate, changedModule, profile);
-                    if (result.status() == TierOneStatus.APPLIED) graph = candidate;
+                    TierOneResult result = tryTierOne(current, candidate, changedModule, profile);
                     if (result.status() != TierOneStatus.STRUCTURAL) return;
-                    if (applyTierTwo(candidate, changedModules,
+                    applyTierTwo(current, candidate, changedModules,
                             Map.of(changedModule, result.stagedOutput()),
-                            Map.of(changedModule, result.apiHashes()), profile)) graph = candidate;
-                } else if (applyTierTwo(candidate, changedModules, Map.of(), Map.of(), profile)) {
-                    graph = candidate;
+                            Map.of(changedModule, result.apiHashes()), profile);
+                } else {
+                    applyTierTwo(current, candidate, changedModules, Map.of(), Map.of(), profile);
                 }
-            } catch (Exception e) {
+            } catch (VirtualMachineError fatal) {
+                throw fatal;
+            } catch (Throwable e) {
                 profile.outcome("reload-error");
-                log.accept("ERROR during reload: " + e);
+                log.accept("ERROR during reload: " + e
+                        + " — reload rejected, previous code keeps running");
             } finally {
                 log.accept(profile.summary());
             }
@@ -110,12 +122,12 @@ final class ReloadEngine {
         }
     }
 
-    private TierOneResult tryTierOne(ApplicationGraph candidate, String moduleName,
+    private TierOneResult tryTierOne(ActiveState current, ApplicationGraph candidate, String moduleName,
                                      ReloadProfile profile) throws Exception {
         Path staged = newStagingDirectory(moduleName);
         ModuleCompiler.CompilationResult compilation = timedCompile(
                 candidate.module(moduleName), staged,
-                dependencyOutputs(candidate, moduleName, layers.outputView(candidate.names())), profile);
+                dependencyOutputs(candidate, moduleName, current.layers().outputView(candidate.names())), profile);
         if (!compilation.successful()) {
             rejectCompilation(compilation, profile);
             return TierOneResult.rejected();
@@ -124,16 +136,26 @@ final class ReloadEngine {
         long phase = System.nanoTime();
         Map<String, String> freshHashes = apiHasher.hashesUnder(staged);
         profile.hashedSince(phase);
-        if (!freshHashes.equals(layers.apiHashesOf(moduleName)) || !redefiner.available()) {
+        if (!freshHashes.equals(current.layers().apiHashesOf(moduleName)) || !redefiner.available()) {
             if (!redefiner.available())
                 log.accept("body-only change but agent unavailable — falling back to tier 2");
             return TierOneResult.structural(staged, freshHashes);
         }
 
         phase = System.nanoTime();
-        List<String> redefined = redefiner.redefine(layers.loaderOf(moduleName),
-                layers.outputOf(moduleName), staged);
-        Directories.replace(layers.outputOf(moduleName), staged);
+        Path output = promote(staged, moduleName);
+        ModuleLayers updatedLayers = current.layers().withOutput(moduleName, output);
+        ActiveState updated = new ActiveState(candidate, updatedLayers);
+        List<String> redefined;
+        boolean committed = false;
+        try {
+            redefined = redefiner.redefine(current.layers().loaderOf(moduleName),
+                    current.layers().outputOf(moduleName), output);
+            active.set(updated);
+            committed = true;
+        } finally {
+            if (!committed) deleteFailedOutput(output);
+        }
         profile.appliedSince(phase);
         profile.outcome("tier-1");
         log.accept("tier 1: hot-swapped " + redefined
@@ -141,16 +163,16 @@ final class ReloadEngine {
         return TierOneResult.applied();
     }
 
-    private boolean applyTierTwo(ApplicationGraph candidate, Set<String> changedModules,
-                                 Map<String, Path> precompiled,
-                                 Map<String, Map<String, String>> precomputedHashes,
-                                 ReloadProfile profile) throws Exception {
+    private boolean applyTierTwo(ActiveState current, ApplicationGraph candidate, Set<String> changedModules,
+                                  Map<String, Path> precompiled,
+                                  Map<String, Map<String, String>> precomputedHashes,
+                                  ReloadProfile profile) throws Exception {
         Set<String> affected = new TreeSet<>(changedModules);
         affected.addAll(candidate.dependentsOf(changedModules));
         List<String> rebuildOrder = candidate.order().stream().filter(affected::contains).toList();
         List<String> preserved = candidate.order().stream().filter(module -> !affected.contains(module)).toList();
 
-        Map<String, Path> dependencyView = layers.outputView(candidate.names());
+        Map<String, Path> dependencyView = current.layers().outputView(candidate.names());
         Map<String, Path> stagedOutputs = new LinkedHashMap<>();
         Map<String, Map<String, String>> stagedHashes = new LinkedHashMap<>();
         for (String moduleName : rebuildOrder) {
@@ -177,11 +199,25 @@ final class ReloadEngine {
         }
 
         long phase = System.nanoTime();
-        for (String moduleName : rebuildOrder.reversed()) layers.deactivate(moduleName);
-        for (String moduleName : rebuildOrder) {
-            Directories.replace(layers.outputOf(moduleName), stagedOutputs.get(moduleName));
-            layers.recordApiHashes(moduleName, stagedHashes.get(moduleName));
-            layers.activate(moduleName, candidate.dependenciesOf(moduleName));
+        ModuleLayers candidateLayers = current.layers().retaining(Set.copyOf(preserved));
+        List<Path> promoted = new ArrayList<>();
+        boolean committed = false;
+        try {
+            for (String moduleName : rebuildOrder) {
+                Path output = promote(stagedOutputs.get(moduleName), moduleName);
+                promoted.add(output);
+                candidateLayers.recordOutput(moduleName, output);
+                candidateLayers.recordApiHashes(moduleName, stagedHashes.get(moduleName));
+            }
+            for (String moduleName : rebuildOrder)
+                candidateLayers.activate(moduleName, candidate.dependenciesOf(moduleName));
+            candidateLayers.seal();
+            active.set(new ActiveState(candidate, candidateLayers));
+            committed = true;
+        } finally {
+            if (!committed) {
+                for (Path output : promoted) deleteFailedOutput(output);
+            }
         }
         profile.appliedSince(phase);
         profile.outcome("tier-2");
@@ -202,6 +238,19 @@ final class ReloadEngine {
 
     private Path newStagingDirectory(String module) throws IOException {
         return Directories.recreate(stagingRoot.resolve(module + "-" + System.nanoTime()));
+    }
+
+    private Path promote(Path staged, String module) throws IOException {
+        Path output = outputRoot.resolve(".versions").resolve(module + "-" + System.nanoTime());
+        return Directories.move(staged, output);
+    }
+
+    private void deleteFailedOutput(Path output) {
+        try {
+            Directories.delete(output);
+        } catch (IOException cleanupFailure) {
+            log.accept("ERROR cleaning failed candidate output " + output + ": " + cleanupFailure);
+        }
     }
 
     private static Collection<Path> dependencyOutputs(ApplicationGraph graph, String module,

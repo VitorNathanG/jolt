@@ -1,0 +1,17 @@
+package jolt;
+
+import jolt.api.HttpRequest;
+import jolt.api.HttpResponse;
+
+import java.util.List;
+
+/** Complete application state published as one atomic reload unit. */
+record ActiveState(ApplicationGraph graph, ModuleLayers layers) {
+    ActiveState {
+        if (!layers.sealed()) throw new IllegalArgumentException("active module layers must be sealed");
+    }
+
+    HttpResponse<byte[]> dispatch(HttpRequest request) { return layers.dispatch(request); }
+    String graphDescription() { return graph.description(); }
+    List<String> moduleOrder() { return graph.order(); }
+}

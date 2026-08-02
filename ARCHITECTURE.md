@@ -45,6 +45,11 @@ The stable layer owns infrastructure that must survive application reloads.
 Each source module owns its class identities and singleton instances. Loader
 delegation edges mirror source imports.
 
+The complete active graph, loaders, API hashes, beans, routes, and versioned
+output paths are reachable through one `ActiveState`. Reload builds a separate
+candidate and publishes it with one atomic reference update only after every
+new module has loaded and bootstrapped successfully.
+
 The demo graph is:
 
 ```text
@@ -148,9 +153,10 @@ negotiation, and lazy request-body reuse without adding a serializer dependency.
 The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
 needs no static-resource subsystem or frontend build.
 
-The browser calls `/api/stats` on a requested 1 ms interval. Browsers can clamp
-that timer, and fetches can overlap. This setting intentionally keeps pressure
-on the stable listener while code changes; it is not a recommended UI design.
+The browser schedules `/api/stats` again 1 ms after each response completes.
+Browsers can clamp that timer, but one serialized promise chain prevents polling
+and button requests from overlapping. This is not a recommended production
+polling design.
 
 ### 3.4 Stable HTTP values
 
@@ -288,8 +294,10 @@ and class identities change when a layer is rebuilt.
 
 Routes are immutable pairs of method and exact path associated with a direct
 `HttpHandler`. The container also records which module exported each bean and
-route so a dropped layer can be evicted without inspecting application
-objects.
+route. A candidate container copies registrations and object references from
+preserved modules, then adds rebuilt modules without mutating the active
+container. Bootstrap contexts detach from the container after initialization,
+so retained handlers do not keep an obsolete complete application reachable.
 
 `RuntimeApplication.dispatch` performs one map lookup and one interface call.
 `HEAD` falls back to the corresponding `GET` handler; the HTTP adapter omits
@@ -416,9 +424,11 @@ For a body-only change:
 
 1. Compile the changed module once into staging.
 2. Verify that API hashes are unchanged.
-3. Build `ClassDefinition` values for changed bytecode.
-4. Call `Instrumentation.redefineClasses` through [`Agent.java`](tool/src/jolt/Agent.java).
-5. Promote staged output to the active output directory.
+3. Move staged output to a unique versioned output directory.
+4. Prepare a new snapshot that points at that output version.
+5. Build `ClassDefinition` values and call `Instrumentation.redefineClasses`
+   through [`Agent.java`](tool/src/jolt/Agent.java).
+6. Atomically publish the updated snapshot.
 
 No loaders, objects, handlers, or state are replaced. Existing method
 references invoke the redefined method bodies because the underlying class
@@ -431,9 +441,11 @@ For a structural change:
 1. Compute changed modules plus all transitive dependents.
 2. Compile every affected module, dependencies-first, into staging.
 3. Abort without mutation if any compilation fails.
-4. Evict affected routes and beans and drop affected loaders, top-down.
-5. Promote staged outputs.
-6. Create loaders and run generated bootstraps, bottom-up.
+4. Copy preserved loaders, instances, handlers, hashes, and outputs into a
+   candidate snapshot.
+5. Move staged outputs to unique versioned output directories.
+6. Create candidate loaders and run generated bootstraps, bottom-up.
+7. Seal the candidate container and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -444,8 +456,14 @@ Jolt does not compile it twice.
 ### 11.3 Rejected reloads
 
 Graph cycles are detected before Jolt adopts the new graph. Compilation errors
-occur against staging directories. In either case, active output, loaders,
-instances, handlers, and state keep serving.
+occur against staging directories. Class loading, constructor, generated
+bootstrap, bean, route, codec, and output-promotion failures occur against a
+separate candidate. In each case the active snapshot keeps serving. Failed
+candidate output versions are deleted.
+
+Application constructors can still cause arbitrary external side effects or
+mutate preserved lower-module objects. Jolt can make publication transactional,
+but it cannot roll back user code side effects.
 
 ## 12. Profiling
 
@@ -472,7 +490,7 @@ startup. OS caches, JIT state, source size, and hardware still affect results.
 
 The [`Makefile`](Makefile) `demo` target builds Jolt, copies `app-src` to a
 scratch tree, chooses a temporary local port, starts the stable server, and
-sends 200 health probes while applying four fixtures.
+sends 200 health probes while applying five fixtures.
 
 1. [`steps/1_greeting_body`](steps/1_greeting_body) changes only behavior and
    takes Tier 1. All three instance IDs survive.
@@ -480,7 +498,11 @@ sends 200 health probes while applying four fixtures.
    web rebuild; state identity and accumulated score survive.
 3. [`steps/3_state_change`](steps/3_state_change) adds `generation()`. The full
    application DAG rebuilds and counters reset.
-4. [`steps/4_cycle`](steps/4_cycle) imports `web` from `state`. The cycle is
+4. [`steps/4_bootstrap_failure`](steps/4_bootstrap_failure) makes the rebuilt
+   web constructor reject its new greeting dependency. Candidate activation
+   fails after greeting activation, and the previous routes, instances, and
+   state keep serving. Restoring the source then verifies reload recovery.
+5. [`steps/5_cycle`](steps/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
 The `test` target also asserts generated method routing, route aliases, typed
@@ -492,6 +514,7 @@ profiles, cycle rejection, and zero health failures.
 | Source | Responsibility |
 |---|---|
 | `DevLoop` | Composition root and process configuration |
+| `ActiveState` | One atomically published graph, layer, container, hash, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` | Isolated in-process compilation of one source module |
 | `ApiHasher` / `ClassRedefiner` | Schema classification and Tier 1 activation |
@@ -511,8 +534,9 @@ profiles, cycle rejection, and zero health failures.
 
 `DevLoop` constructs these collaborators and connects the watcher and HTTP host
 to `ReloadEngine`. `ReloadEngine` owns the reload use case: it coordinates graph
-state, staged compilation, active outputs, layers, API hashes, profiling, and
-request locking without implementing those mechanisms itself.
+state, staged compilation, versioned outputs, candidate layers, atomic
+`ActiveState` publication, profiling, and request locking without implementing
+those mechanisms itself.
 
 ## 15. Invariants
 
@@ -543,15 +567,13 @@ The most valuable next engineering steps would be:
 
 1. Make module metadata explicit or derive it from compiler symbols rather than
    scanning import text.
-2. Make container installation transactional so bootstrap failure can roll
-   back without reconstructing the previous layer.
-3. Add compile-testing coverage for processor diagnostics and generated source.
-4. Replace the exact-path router with a generated trie while keeping direct
+2. Add compile-testing coverage for processor diagnostics and generated source.
+3. Replace the exact-path router with a generated trie while keeping direct
    handler calls.
-5. Measure compiler phase costs with JFR and investigate reusable compiler
+4. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
-6. Replace the global request/reload lock with an atomic immutable application
-   snapshot if concurrency becomes part of the experiment.
+5. Remove the global request/reload lock by having each request retain the
+   immutable `ActiveState` snapshot it starts with.
 
 The application model follows the compile-time framework pattern: named domain
 classes, typed constructor injection, declarative routes, compile-time

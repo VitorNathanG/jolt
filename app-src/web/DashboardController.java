@@ -40,9 +40,9 @@ public final class DashboardController {
             <div class="controls"><input id="name" value="Ada" aria-label="visitor"><button id="hit">SEND REQUEST</button></div>
             <div id="message">Ready.</div><div class="grid" id="grid"></div><div class="ids" id="ids"></div>
             <script>
-              const name=document.querySelector('#name'), message=document.querySelector('#message'), grid=document.querySelector('#grid'), ids=document.querySelector('#ids');
-              async function load(hit=false){const path=hit?'/api/greet':'/api/stats';const r=await fetch(path+'?name='+encodeURIComponent(name.value));const d=await r.json();message.textContent=d.message+'  ['+d.rule+']';grid.innerHTML=['version','requests','visits','score','visitors','uptime_ms'].map(k=>`<div class="card"><div>${k}</div><div class="value">${d[k]}</div></div>`).join('');ids.textContent=`web@${d.instances.web}  greeting@${d.instances.greeting}  state@${d.instances.state}`}
-              document.querySelector('#hit').onclick=()=>load(true); setInterval(()=>load(false),1); load(false);
+              const name=document.querySelector('#name'), message=document.querySelector('#message'), grid=document.querySelector('#grid'), ids=document.querySelector('#ids'); let requests=Promise.resolve();
+              function load(hit=false){requests=requests.then(async()=>{const path=hit?'/api/greet':'/api/stats';const r=await fetch(path+'?name='+encodeURIComponent(name.value));const d=await r.json();message.textContent=d.message+'  ['+d.rule+']';grid.innerHTML=['version','requests','visits','score','visitors','uptime_ms'].map(k=>`<div class="card"><div>${k}</div><div class="value">${d[k]}</div></div>`).join('');ids.textContent=`web@${d.instances.web}  greeting@${d.instances.greeting}  state@${d.instances.state}`}).catch(error=>{message.textContent='Request failed: '+error});return requests}
+              async function poll(){await load(false);setTimeout(poll,1)} document.querySelector('#hit').onclick=()=>load(true); poll();
             </script></body></html>
             """;
 
@@ -50,7 +50,10 @@ public final class DashboardController {
     private final GreetingService greetings;
     private int echoCalls;
 
-    public DashboardController(GreetingService greetings) { this.greetings = greetings; }
+    public DashboardController(GreetingService greetings) {
+        if (!greetings.bootstrapAllowed()) throw new AssertionError("intentional bootstrap failure");
+        this.greetings = greetings;
+    }
 
     @Get("/")
     public HttpResponse<byte[]> dashboard() { return HttpResponse.html(DASHBOARD); }
