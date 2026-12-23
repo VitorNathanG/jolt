@@ -36,7 +36,6 @@ Done when no known issue stops or blocks an application, and every change is
 tested on Linux and macOS.
 
 - [ ] Fix the defects in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
-- [ ] Add CI for supported JDK 25 environments on Linux and macOS.
 
 ## Module Model And Core
 
