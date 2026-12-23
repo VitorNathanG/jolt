@@ -147,7 +147,9 @@ public final class MailNotifier implements Notifier { ... }
 - The constructors of a reload that has not been published yet can call surviving
   objects. Those still use the old implementation.
 
-Some interfaces cannot be a parameter, and the compiler reports the reason:
+These rules about references do not apply to [`@Direct`](#direct-parameters).
+
+No reference is possible to some interfaces, and the compiler reports the reason:
 
 - sealed interfaces and those that declare `finalize()`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
@@ -155,6 +157,32 @@ Some interfaces cannot be a parameter, and the compiler reports the reason:
 - interfaces that use types to which the package of the module has no access;
 - interfaces whose methods cannot be written with the given type arguments, for
   example because two overloads conflict.
+
+### Direct parameters
+
+With `@Direct`, a parameter receives the implementation itself instead of a
+reference:
+
+```java
+import jolt.api.Direct;
+
+@Service
+public final class Orders {
+    public Orders(@Direct Notifier notifier) { ... }
+}
+```
+
+- Use it when the code depends on the class or identity of the implementation, or
+  when no reference to the interface is possible.
+- It costs state. When the implementation is recreated, the module of the consumer
+  and all modules that import it are recreated too, and so on for the objects that
+  others use directly. The log names the modules that were recreated only for this
+  reason.
+- The implementation is selected as for a reference. The interface can be sealed,
+  can declare `finalize()`, and its methods can have any signature. The other
+  restrictions remain.
+- `@Direct` is an error on a class, whose object is always passed itself, and on a
+  list.
 
 ### Lists of implementations
 
@@ -325,10 +353,12 @@ Jolt chooses the smallest safe reload for each source change.
   static constant that only methods use.
 - A change to any other constant, a field or static initializer, a constructor,
   a class member, an annotation kept in the class file, a route, or the imports
-  between modules rebuilds the changed module and modules that depend on it. Their in-memory state is lost.
+  between modules rebuilds the changed module and the modules that depend on it.
+  It also recreates the modules that use one of their objects through `@Direct`,
+  and the modules that import those.
+  The in-memory state of all of them is lost.
 - Edits to several modules detected together update the existing classes only if
-  every edit allows it. Otherwise all edited modules and the modules that depend
-  on them are rebuilt.
+  every edit allows it. Otherwise the previous rule applies to all edited modules.
 - Some method-body edits also rebuild the module, because the JVM cannot apply
   them to existing classes or would not rerun the initialization they need. For
   example: adding or removing a lambda or anonymous class, changing which

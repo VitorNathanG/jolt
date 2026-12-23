@@ -58,16 +58,19 @@ final class ObjectGraph {
                 if (!nodes.containsKey(type.getName()))
                     throw new IllegalStateException("no bean of type " + type.getName() + " required by " + consumer);
             }
-            case Dependency.OnInterface(String type) -> {
-                List<String> found = implementationsOf(type);
-                if (found.isEmpty())
-                    throw new IllegalStateException("no bean implements " + type + " required by " + consumer);
-                if (found.size() > 1)
-                    throw new IllegalStateException("several beans implement " + type + " required by " + consumer
-                            + ": " + String.join(", ", found));
-            }
+            case Dependency.OnInterface(String type) -> requireOne(type, consumer);
+            case Dependency.OnDirect(String type) -> requireOne(type, consumer);
             case Dependency.OnAll all -> {}
         }
+    }
+
+    private void requireOne(String type, String consumer) {
+        List<String> found = implementationsOf(type);
+        if (found.isEmpty())
+            throw new IllegalStateException("no bean implements " + type + " required by " + consumer);
+        if (found.size() > 1)
+            throw new IllegalStateException("several beans implement " + type + " required by " + consumer
+                    + ": " + String.join(", ", found));
     }
 
     private void visit(Node object, SequencedSet<String> path) {
@@ -87,6 +90,7 @@ final class ObjectGraph {
         return switch (dependency) {
             case Dependency.OnClass(Class<?> type) -> List.of(type.getName());
             case Dependency.OnInterface(String type) -> List.of(implementationOf(type));
+            case Dependency.OnDirect(String type) -> List.of(implementationOf(type));
             case Dependency.OnAll(String type) -> implementationsOf(type);
         };
     }

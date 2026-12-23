@@ -57,7 +57,7 @@ final class ReferenceReader {
 
     /** Returns null after reporting at the parameter why no reference to the interface can be generated. */
     ReferenceModel read(VariableElement parameter, TypeMirror requested) {
-        String problem = problemWith(requested);
+        String problem = isSealed(requested) ? "a sealed interface cannot be injected" : problemWith(requested);
         if (problem != null) return rejected(parameter, problem);
 
         DeclaredType type = (DeclaredType) requested;
@@ -89,6 +89,18 @@ final class ReferenceReader {
         return new ReferenceModel(rules.nameOf(type), methods);
     }
 
+    /** Returns the name of the interface, or null after reporting at the parameter why no object can be selected for it. */
+    String readDirect(VariableElement parameter) {
+        String problem = problemWith(parameter.asType());
+        if (problem == null) return rules.nameOf(parameter.asType());
+        diagnostics.error(parameter, problem);
+        return null;
+    }
+
+    private static boolean isSealed(TypeMirror type) {
+        return type instanceof DeclaredType declared && declared.asElement().getModifiers().contains(Modifier.SEALED);
+    }
+
     private ReferenceModel rejected(VariableElement parameter, String problem) {
         diagnostics.error(parameter, problem);
         return null;
@@ -97,7 +109,6 @@ final class ReferenceReader {
     private String problemWith(TypeMirror type) {
         if (!(type instanceof DeclaredType declared)) return "an injected interface must not be a type variable";
         TypeElement element = (TypeElement) declared.asElement();
-        if (element.getModifiers().contains(Modifier.SEALED)) return "a sealed interface cannot be injected";
         if (declared.getTypeArguments().isEmpty() && !element.getTypeParameters().isEmpty())
             return "an injected generic interface needs type arguments";
         if (declared.getTypeArguments().stream().anyMatch(argument -> argument.getKind() == TypeKind.WILDCARD))

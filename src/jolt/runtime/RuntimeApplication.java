@@ -14,6 +14,7 @@ import jolt.spi.ObjectFactory;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +58,24 @@ final class RuntimeApplication {
         Context context = new Context(this, module);
         contexts.add(context);
         bootstrap.initialize(context);
+    }
+
+    /**
+     * For each module with direct parameters, the modules whose objects they receive. Creates no objects, and fails if a
+     * dependency cannot be satisfied.
+     */
+    Map<String, Set<String>> directDependencies(List<String> moduleOrder) {
+        Map<String, String> owners = new HashMap<>();
+        moduleOrder.forEach(module -> nodesOf(module).forEach(node -> owners.put(node.type(), module)));
+        List<ObjectGraph.Node> listed = moduleOrder.stream().flatMap(this::nodesOf).toList();
+        ObjectGraph graph = new ObjectGraph(listed);
+        Map<String, Set<String>> direct = new HashMap<>();
+        for (ObjectGraph.Node node : listed)
+            for (Dependency dependency : node.dependencies())
+                if (dependency instanceof Dependency.OnDirect(String type))
+                    direct.computeIfAbsent(owners.get(node.type()), ignored -> new HashSet<>())
+                            .add(owners.get(graph.implementationOf(type)));
+        return direct;
     }
 
     /**
@@ -127,6 +146,10 @@ final class RuntimeApplication {
                 references.add(reference);
                 return (Supplier<T>) reference;
             }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> T implementation(String type) { return (T) implementationOf(type, graph); }
 
             @Override
             public <T> List<T> references(String type, Function<Supplier<T>, T> factory) {

@@ -93,6 +93,11 @@ public final class ModuleLayers {
         application.declare(module, createBootstrap(module, loader));
     }
 
+    /** For each module with direct parameters, the modules whose objects they receive. All modules must be loaded. */
+    public Map<String, Set<String>> directDependencies(List<String> moduleOrder) {
+        return application.directDependencies(moduleOrder);
+    }
+
     /** Creates the objects and registers the routes of all modules loaded into these layers. */
     public void createObjects(List<String> moduleOrder) throws Throwable {
         requireMutable();

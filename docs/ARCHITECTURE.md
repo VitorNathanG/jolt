@@ -18,7 +18,8 @@ state. It combines two mechanisms:
 The second mechanism is scoped by a directed acyclic graph of source modules.
 If a module needs replacement, Jolt replaces that module and everything that
 can use its classes. Dependencies below it remain alive, also when they use an
-object of the replaced module through an interface.
+object of the replaced module through an interface, unless they ask for the object
+itself.
 
 This is deliberately narrower than Spring Boot DevTools, Quarkus, or a complete
 application server. The PoC owns one HTTP listener, a small programming model,
@@ -61,8 +62,9 @@ web -> greeting -> state
 
 Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
 happens in reverse. An upper object can reference a lower object directly. A lower
-object can use an upper one only through an interface, by a reference that
-survives the replacement of the upper module.
+object can use an upper one only through an interface. It receives a reference that
+survives the replacement of the upper module, or the object itself, and is then
+replaced together with it.
 
 ## 3. Application programming model
 
@@ -74,11 +76,12 @@ and body formats are described by source-retained annotations:
 - Repeatable `@Get`, `@Post`, `@Put`, `@Patch`, and `@Delete` map controller methods.
 - `@Body` marks a typed request-body parameter.
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
+- `@Direct` asks for the implementation of an interface instead of a reference.
 
 Dependencies are public constructor parameters. The annotation processor
 orders same-module construction, generates typed access to dependencies from
-lower modules and references to one or all implementations of interfaces from any
-module, and registers controller routes as direct method references.
+lower modules and to one or all implementations of interfaces from any module, and
+registers controller routes as direct method references.
 
 ### 3.1 `VisitorStore`
 
@@ -212,8 +215,10 @@ which verifies at compile time that:
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
 - constructor dependencies on classes inside a module are acyclic;
-- a reference can be generated for each interface that a constructor asks for,
-  directly or as the element type of a list;
+- a reference can be generated for each interface that a constructor asks for, as a
+  parameter without `@Direct` or as the element type of a list;
+- parameters with `@Direct` have an interface other than `List`, for which an
+  implementation can be selected;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -242,8 +247,8 @@ context.declare(GreetingService.class, List.of(), List.of(new OnClass(VisitorSto
 ```
 
 The first list has the names of all interfaces that the class implements, with
-their type arguments. For each distinct interface that the constructors of the
-module ask for, the bootstrap contains a class that forwards its methods:
+their type arguments. For each distinct interface to which the constructors of the
+module need references, the bootstrap contains a class that forwards its methods:
 
 ```java
 context.declare(Orders.class, List.of(), List.of(new OnInterface("state.Notifier")),
@@ -258,7 +263,8 @@ private static final class Reference0 implements state.Notifier {
 
 It forwards `toString`, but not `equals` and `hashCode`, so its identity does not
 change with the implementation. A `List<Notifier>` parameter uses the same class:
-`dependencies.references("state.Notifier", Reference0::new)`.
+`dependencies.references("state.Notifier", Reference0::new)`. A parameter with
+`@Direct` needs no class: `dependencies.implementation("state.Notifier")`.
 
 It also declares the routes of each controller with the codecs that they use:
 
@@ -313,11 +319,12 @@ dependency on one object has none or several, or if objects form a cycle. A list
 accepts any number of implementations. The graph orders each object after its
 dependencies, which can differ from the order of the modules.
 
-Each parameter for a single implementation has an
+Each parameter for a reference to a single implementation has an
 [`ImplementationReference`](../src/jolt/runtime/ImplementationReference.java), which
 holds the current implementation. References of new objects are complete before
 their constructor runs. Those of preserved objects are switched together with the
-publication of the new snapshot, after everything that can fail.
+publication of the new snapshot, after everything that can fail. A direct parameter
+has no such reference, because its object is recreated with the implementation.
 
 Each list parameter has an
 [`ImplementationList`](../src/jolt/runtime/ImplementationList.java), which holds an
@@ -372,7 +379,9 @@ not account for every legal source construction. A production implementation
 would use compiler symbol data or explicit module metadata.
 
 `dependenciesOf` computes the transitive classpath/loader closure for one
-module. `dependentsOf` computes the upward affected set for Tier 2.
+module. `dependentsOf` computes the upward affected set for Tier 2, to which
+`ReloadEngine` adds the modules that use a recreated object directly, and their
+dependents.
 
 `changesTo` compares two graphs by module name, imports, and the path and text of
 every source file. Added modules count as changed. An importer of a removed module
@@ -565,16 +574,29 @@ For any other change:
    left out of the candidate, with their loaders, beans, routes, and outputs.
 2. Compile every affected module, dependencies-first, into staging.
 3. If a compilation fails, hold the module back or abort without mutation.
-4. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
+4. Move staged outputs to unique versioned output directories.
+5. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
    candidate snapshot.
-5. Move staged outputs to unique versioned output directories.
 6. Create candidate loaders and collect the generated declarations, bottom-up.
-   Then resolve all dependencies, create the objects, and register the routes.
-7. Seal the candidate container. Switch the references and lists of preserved
+   Then resolve all dependencies.
+7. Add every module with a direct parameter whose implementation belongs to an
+   affected module, and its transitive dependents, until none is missing. If any was
+   added, discard the candidate snapshot and repeat the previous two steps once for
+   the larger set.
+8. Create the objects and register the routes.
+9. Seal the candidate container. Switch the references and lists of preserved
    objects to the new implementations and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
+
+The modules added for direct parameters are not compiled. The candidate contains
+their running sources and those of their dependencies, so new loaders read their
+running outputs. The candidate decides which modules are added, because an edit can
+move an implementation to another module. A second load is necessary, because a
+loader of the first one can delegate to the running loader of an added module. It is
+sufficient, because the added modules declare the same objects again. Loading runs
+no constructor or static initializer of the application.
 
 Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
 version of a module only once in one reload.
@@ -702,9 +724,10 @@ The implementation depends on these invariants:
 4. Stable/request boundary types are parent-loaded.
 5. Wiring changes alter the generated bootstrap ABI.
 6. Tier 1 never changes a class schema.
-7. Tier 2 replaces every module that can use a replaced class, and switches every
-   reference and list that Jolt gave to a preserved object. Only elements that left
-   a list keep their last implementation.
+7. Tier 2 replaces every module that can use a replaced class or received a replaced
+   object through a direct parameter, and switches every reference and list that
+   Jolt gave to a preserved object. Only elements that left a list keep their last
+   implementation.
 8. Failed staging never mutates active code.
 9. Route and bean replacement is atomic relative to request dispatch.
 10. The HTTP socket is owned outside the reloadable graph.
@@ -743,6 +766,9 @@ Change detection and reloads have these limits:
   both the old and the new implementation, and lacks those of a held edit.
 - A thread of the application can see several references and lists change one after
   the other when a reload is published. Requests cannot.
+- A rejected reload can have run constructors of modules that nobody edited, because
+  they are dependents of an edited one or were added for direct parameters. Changes
+  that these constructors made to preserved objects remain.
 - Objects that a preserved consumer obtained from a replaced implementation, or
   results that it stored, are not updated.
 - An error in one module can cause errors in the edited modules that import it,
@@ -752,7 +778,8 @@ Change detection and reloads have these limits:
 - If the JVM refuses a change whose fingerprints are equal, the whole reload is
   rejected.
 - An incompatible edit in one module also recreates every other module changed in
-  the same reload, and the dependents of all of them.
+  the same reload, the dependents of all of them, and the modules that use one of
+  their objects directly, with their own dependents.
 - Objects that a removed module registered inside a preserved module stay
   reachable through it.
 - A file written slowly in several nonempty parts can be read midway, and an

@@ -61,13 +61,14 @@ final class BootstrapGenerator {
         return source.append("}\n").toString();
     }
 
-    /** Names one generated class for each distinct interface that the constructors ask for. */
+    /** Names one generated class for each distinct interface to which the constructors need references. */
     private static Map<ReferenceModel, String> referenceClasses(List<BeanModel> beans) {
         Map<ReferenceModel, String> classes = new LinkedHashMap<>();
         for (BeanModel bean : beans)
             for (DependencyModel dependency : bean.dependencies())
                 switch (dependency) {
                     case DependencyModel.OnClass ignored -> {}
+                    case DependencyModel.OnDirect ignored -> {}
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
                             classes.putIfAbsent(reference, "Reference" + classes.size());
                     case DependencyModel.OnAll(ReferenceModel reference) ->
@@ -85,6 +86,8 @@ final class BootstrapGenerator {
                             "new jolt.spi.Dependency.OnClass(" + type + ".class)";
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
                             "new jolt.spi.Dependency.OnInterface(\"" + reference.type() + "\")";
+                    case DependencyModel.OnDirect(String type) ->
+                            "new jolt.spi.Dependency.OnDirect(\"" + type + "\")";
                     case DependencyModel.OnAll(ReferenceModel reference) ->
                             "new jolt.spi.Dependency.OnAll(\"" + reference.type() + "\")";
                 })
@@ -94,6 +97,7 @@ final class BootstrapGenerator {
                     case DependencyModel.OnClass(String type) -> "dependencies.require(" + type + ".class)";
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
                             "new " + references.get(reference) + "(dependencies.reference(\"" + reference.type() + "\"))";
+                    case DependencyModel.OnDirect(String type) -> "dependencies.implementation(\"" + type + "\")";
                     case DependencyModel.OnAll(ReferenceModel reference) -> "dependencies.<" + reference.type()
                             + ">references(\"" + reference.type() + "\", " + references.get(reference) + "::new)";
                 })

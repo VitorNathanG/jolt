@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import jolt.api.HttpHeaders;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
@@ -47,6 +48,12 @@ abstract class EngineTest {
             return new String(response.body(), StandardCharsets.UTF_8);
         } catch (Throwable e) {
             throw new AssertionError("request failed: " + path + " " + log, e);
+        }
+    }
+
+    List<Path> outputFiles() throws IOException {
+        try (Stream<Path> files = Files.walk(directory.resolve("out"))) {
+            return files.filter(Files::isRegularFile).sorted().toList();
         }
     }
 

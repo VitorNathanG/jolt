@@ -5,6 +5,7 @@ import jolt.api.BodyCodec;
 import jolt.api.Consumes;
 import jolt.api.Controller;
 import jolt.api.Delete;
+import jolt.api.Direct;
 import jolt.api.Get;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
@@ -132,6 +133,7 @@ final class ApplicationModelReader {
             diagnostics.errorReportedByCompiler();
             return null;
         }
+        if (parameter.getAnnotation(Direct.class) != null) return directDependencyOf(parameter, type);
         if (!references.isInterface(type)) return new DependencyModel.OnClass(rules.nameOf(type));
         TypeMirror element = listElement(parameter.asType());
         if (element == null) {
@@ -146,11 +148,28 @@ final class ApplicationModelReader {
         return reference == null ? null : new DependencyModel.OnAll(reference);
     }
 
+    private DependencyModel directDependencyOf(VariableElement parameter, TypeMirror erasure) {
+        if (!references.isInterface(erasure)) {
+            diagnostics.error(parameter, "@Direct needs an interface; the object of a class is always passed itself");
+            return null;
+        }
+        if (isList(parameter.asType())) {
+            diagnostics.error(parameter, "@Direct cannot be used on a list");
+            return null;
+        }
+        String type = references.readDirect(parameter);
+        return type == null ? null : new DependencyModel.OnDirect(type);
+    }
+
+    private static boolean isList(TypeMirror type) {
+        return type instanceof DeclaredType declared
+                && ((TypeElement) declared.asElement()).getQualifiedName().contentEquals(List.class.getName());
+    }
+
     /** The element type if the type is a List with one that is not a wildcard, or null. */
     private TypeMirror listElement(TypeMirror type) {
-        if (!(type instanceof DeclaredType declared) || declared.getTypeArguments().size() != 1) return null;
-        if (!((TypeElement) declared.asElement()).getQualifiedName().contentEquals(List.class.getName())) return null;
-        TypeMirror element = declared.getTypeArguments().getFirst();
+        if (!isList(type) || ((DeclaredType) type).getTypeArguments().isEmpty()) return null;
+        TypeMirror element = ((DeclaredType) type).getTypeArguments().getFirst();
         return element.getKind() == TypeKind.WILDCARD ? null : element;
     }
 

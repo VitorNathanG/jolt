@@ -42,6 +42,11 @@ sealed interface DependencyModel {
         public String fingerprint() { return "interface " + reference.type(); }
     }
 
+    record OnDirect(String type) implements DependencyModel {
+        @Override
+        public String fingerprint() { return "direct " + type; }
+    }
+
     record OnAll(ReferenceModel reference) implements DependencyModel {
         @Override
         public String fingerprint() { return "all " + reference.type(); }

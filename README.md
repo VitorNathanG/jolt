@@ -178,6 +178,10 @@ When the implementing module is recreated, `Orders` keeps its state and uses the
 new implementation. A missing implementation, several of them, or a cycle between
 objects rejects the application.
 
+With `@Direct Notifier notifier`, `Orders` receives the implementation itself
+instead of a reference to it. Its module and those that import it then lose their
+state whenever that object is recreated.
+
 A `List<Notifier>` parameter receives all implementations, ordered by class name.
 The list can be empty, and it follows reloads that add or remove implementations.
 
@@ -246,8 +250,9 @@ return context -> {
 ```
 
 The first list names the interfaces that the object implements. For a parameter
-that asks for one or all implementations of an interface, the bootstrap also
-contains a class that forwards its methods to a current implementation.
+that receives references to one or all implementations of an interface, the
+bootstrap also contains a class that forwards its methods to a current
+implementation.
 
 Jolt collects the declarations of all modules and finds the objects for every
 dependency. Only then does it create the objects and register the routes.
@@ -262,7 +267,7 @@ reflective application discovery or invocation.
 | Change | Mechanism | Result |
 |---|---|---|
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
-| Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules and their transitive dependents | Lower unaffected layers survive |
+| Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
 | Module deleted, imported by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |

@@ -11,6 +11,9 @@ public sealed interface Dependency {
      */
     record OnInterface(String type) implements Dependency {}
 
+    /** The same object as {@link OnInterface}, but itself instead of a reference to it. */
+    record OnDirect(String type) implements Dependency {}
+
     /** All objects that implement an interface, which is written in the same way. There can be none. */
     record OnAll(String type) implements Dependency {}
 }

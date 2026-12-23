@@ -19,6 +19,30 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Compiles modules whose files do not exist on disk. */
 class ModuleCompilerTest {
+    /** Its constructor parameters are on the fourth line. */
+    private static final String STORE = """
+            package state;
+            @jolt.api.Service public class Store<V, R extends Runnable> {
+            public Store(
+            %s) {}
+            sealed interface Closed permits Only {}
+            record Only() implements Closed {}
+            interface Finalized { void finalize(); }
+            interface Cloned { Object clone() throws Exception; }
+            interface Sink<T> { void put(T value); }
+            interface TextSink { void put(String value); }
+            interface ObjectSink { void put(Object value); }
+            interface Inherited extends Sink<String>, TextSink {}
+            interface Mixed<T> extends Sink<T>, ObjectSink {}
+            interface Overloaded<T> { void put(T value); void put(String value); }
+            interface Erased<T> { void put(T value); void put(java.util.List<Integer> value); }
+            interface Bounded<T> { <S extends T> void use(S item); }
+            private interface Hidden {}
+            interface HiddenResult { Hidden use(); }
+            interface HiddenBound { <T extends Hidden> void use(); }
+            }
+            """;
+
     @TempDir
     private Path directory;
 
@@ -84,34 +108,31 @@ class ModuleCompilerTest {
             "Hidden                 | an injected interface must be accessible",
             "java.util.Comparator<Hidden> | an injected interface must be accessible",
             "HiddenResult           | the types of use must be accessible",
-            "HiddenBound            | the types of use must be accessible"})
-    void interfaceWithoutPossibleReferenceIsAnError(String type, String reason) throws URISyntaxException {
-        List<String> errors = compile("""
-                package state;
-                @jolt.api.Service public class Store<V, R extends Runnable> {
-                public Store(
-                %s parameter) {}
-                sealed interface Closed permits Only {}
-                record Only() implements Closed {}
-                interface Finalized { void finalize(); }
-                interface Cloned { Object clone() throws Exception; }
-                interface Sink<T> { void put(T value); }
-                interface TextSink { void put(String value); }
-                interface ObjectSink { void put(Object value); }
-                interface Inherited extends Sink<String>, TextSink {}
-                interface Mixed<T> extends Sink<T>, ObjectSink {}
-                interface Overloaded<T> { void put(T value); void put(String value); }
-                interface Erased<T> { void put(T value); void put(java.util.List<Integer> value); }
-                interface Bounded<T> { <S extends T> void use(S item); }
-                private interface Hidden {}
-                interface HiddenResult { Hidden use(); }
-                interface HiddenBound { <T extends Hidden> void use(); }
-                }
-                """.formatted(type), directory.resolve("out"));
+            "HiddenBound            | the types of use must be accessible",
+            "@jolt.api.Direct String | @Direct needs an interface",
+            "@jolt.api.Direct int   | @Direct needs an interface",
+            "@jolt.api.Direct V     | @Direct needs an interface",
+            "@jolt.api.Direct java.util.List<Runnable> | @Direct cannot be used on a list",
+            "@jolt.api.Direct java.util.List | @Direct cannot be used on a list",
+            "@jolt.api.Direct java.util.Comparator | an injected generic interface needs type arguments",
+            "@jolt.api.Direct java.util.Comparator<?> | a type argument of an injected interface must not be a wildcard",
+            "@jolt.api.Direct java.util.Comparator<V> | an injected interface must not contain unresolved type variables",
+            "@jolt.api.Direct R     | an injected interface must not be a type variable",
+            "@jolt.api.Direct Hidden | an injected interface must be accessible"})
+    void impossibleParameterIsAnError(String type, String reason) throws URISyntaxException {
+        List<String> errors = compile(STORE.formatted(type + " parameter"), directory.resolve("out"));
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":4:"), errors::toString);
         assertTrue(errors.getFirst().contains(reason), errors::toString);
+    }
+
+    @Test
+    void interfaceWithoutPossibleReferenceCanBeDirect() throws URISyntaxException {
+        String parameters = "@jolt.api.Direct Closed closed, @jolt.api.Direct Finalized finalized,"
+                + " @jolt.api.Direct Overloaded<String> overloaded, @jolt.api.Direct HiddenResult hidden";
+
+        assertEquals(List.of(), compile(STORE.formatted(parameters), directory.resolve("out")));
     }
 
     /** Generated code would repeat the error, or define the missing type and leave out the class that needs it. */

@@ -14,8 +14,9 @@ import jolt.source.SourceModule;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -148,7 +149,7 @@ public final class ReloadEngine {
         }
         log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
 
-        Map<String, StagedModule> staged = new HashMap<>();
+        Map<String, CompiledModule> staged = new HashMap<>();
         Set<String> pending = new TreeSet<>();
         while (!changes.isEmpty()) {
             Optional<String> uncompilable = tryApply(current, candidate, changes, staged, profile);
@@ -175,7 +176,7 @@ public final class ReloadEngine {
 
     /** Applies the changes, or changes nothing and returns the first module that does not compile. */
     private Optional<String> tryApply(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
-                                      Map<String, StagedModule> staged, ReloadProfile profile) throws Throwable {
+                                      Map<String, CompiledModule> staged, ReloadProfile profile) throws Throwable {
         List<String> changed = candidate.order().stream().filter(changes.changed()::contains).toList();
         boolean compatible = redefiner.available() && candidate.sameStructureAs(current.graph());
         for (String module : changed) {
@@ -203,7 +204,7 @@ public final class ReloadEngine {
      * Returns false after reporting compilation errors.
      */
     private boolean stage(String module, ActiveState current, ApplicationGraph candidate,
-                          Map<String, StagedModule> staged, ReloadProfile profile) throws IOException {
+                          Map<String, CompiledModule> staged, ReloadProfile profile) throws IOException {
         if (staged.containsKey(module)) return true;
         List<Path> dependencies = candidate.dependenciesOf(module).stream()
                 .map(name -> staged.containsKey(name) ? staged.get(name).output() : current.layers().outputOf(name))
@@ -217,13 +218,13 @@ public final class ReloadEngine {
             return false;
         }
         phase = System.nanoTime();
-        staged.put(module, new StagedModule(output, ModuleFingerprint.of(output)));
+        staged.put(module, new CompiledModule(output, ModuleFingerprint.of(output)));
         profile.fingerprintedSince(phase);
         return true;
     }
 
     private void applyTierOne(ActiveState current, ApplicationGraph candidate, List<String> changed,
-                              Map<String, StagedModule> staged, ReloadProfile profile) throws Exception {
+                              Map<String, CompiledModule> staged, ReloadProfile profile) throws Exception {
         long phase = System.nanoTime();
         Map<String, Path> promoted = new LinkedHashMap<>();
         List<String> redefined;
@@ -245,22 +246,21 @@ public final class ReloadEngine {
     }
 
     private void applyTierTwo(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
-                              List<String> rebuildOrder, Map<String, StagedModule> staged, ReloadProfile profile)
+                              List<String> rebuildOrder, Map<String, CompiledModule> staged, ReloadProfile profile)
             throws Throwable {
-        List<String> preserved = candidate.order().stream().filter(module -> !rebuildOrder.contains(module)).toList();
         long phase = System.nanoTime();
-        ModuleLayers candidateLayers = current.layers().retaining(Set.copyOf(preserved));
-        List<Path> promoted = new ArrayList<>();
+        Map<String, CompiledModule> promoted = new HashMap<>();
+        Set<String> recreated = new TreeSet<>(rebuildOrder);
         boolean committed = false;
         try {
-            for (String moduleName : rebuildOrder) {
-                Path output = promote(staged.get(moduleName).output(), moduleName);
-                promoted.add(output);
-                candidateLayers.recordOutput(moduleName, output);
-                candidateLayers.recordFingerprint(moduleName, staged.get(moduleName).fingerprint());
+            for (String module : rebuildOrder) {
+                CompiledModule compiled = staged.get(module);
+                promoted.put(module, new CompiledModule(promote(compiled.output(), module), compiled.fingerprint()));
             }
-            for (String moduleName : rebuildOrder)
-                candidateLayers.load(moduleName, candidate.dependenciesOf(moduleName));
+            ModuleLayers candidateLayers = load(recreated, current, candidate, promoted);
+            // The first layers can refer to classloaders of the modules that are added.
+            if (addDirectConsumers(recreated, candidateLayers.directDependencies(candidate.order()), candidate))
+                candidateLayers = load(recreated, current, candidate, promoted);
             candidateLayers.createObjects(candidate.order());
             candidateLayers.seal();
             ActiveState updated = new ActiveState(candidate, candidateLayers);
@@ -269,15 +269,57 @@ public final class ReloadEngine {
             committed = true;
         } finally {
             if (!committed) {
-                for (Path output : promoted) deleteFailedOutput(output);
+                for (CompiledModule module : promoted.values()) deleteFailedOutput(module.output());
             }
         }
         profile.appliedSince(phase);
         profile.outcome("tier-2");
-        log.accept("tier 2: changes in " + changes.changed() + " — dropped=" + rebuildOrder
+        List<String> dropped = candidate.order().stream().filter(recreated::contains).toList();
+        List<String> preserved = candidate.order().stream().filter(module -> !recreated.contains(module)).toList();
+        log.accept("tier 2: changes in " + changes.changed() + " — dropped=" + dropped
                 + " (loaders, instances, state), preserved=" + preserved
                 + (preserved.isEmpty() ? "" : " (their state survives untouched)")
                 + (changes.removed().isEmpty() ? "" : ", removed=" + changes.removed()));
+        Set<String> added = new TreeSet<>(recreated);
+        rebuildOrder.forEach(added::remove);
+        if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);
+    }
+
+    /** Loads the recreated modules above the preserved ones. Those that were not compiled use their running outputs. */
+    private static ModuleLayers load(Set<String> recreated, ActiveState current, ApplicationGraph candidate,
+                                     Map<String, CompiledModule> compiled) throws Exception {
+        Set<String> preserved = new HashSet<>(candidate.names());
+        preserved.removeAll(recreated);
+        ModuleLayers layers = current.layers().retaining(preserved);
+        for (String module : candidate.order()) {
+            if (!recreated.contains(module)) continue;
+            CompiledModule source = compiled.containsKey(module) ? compiled.get(module)
+                    : new CompiledModule(current.layers().outputOf(module), current.layers().fingerprintOf(module));
+            layers.recordOutput(module, source.output());
+            layers.recordFingerprint(module, source.fingerprint());
+            layers.load(module, candidate.dependenciesOf(module));
+        }
+        return layers;
+    }
+
+    /**
+     * Adds the modules that directly use an object of a recreated module, and their dependents, until none is missing.
+     * Returns whether it added any.
+     */
+    private static boolean addDirectConsumers(Set<String> recreated, Map<String, Set<String>> directDependencies,
+                                              ApplicationGraph candidate) {
+        int initial = recreated.size();
+        int previous;
+        do {
+            previous = recreated.size();
+            Set<String> consumers = new HashSet<>();
+            directDependencies.forEach((consumer, implementing) -> {
+                if (!Collections.disjoint(implementing, recreated)) consumers.add(consumer);
+            });
+            recreated.addAll(consumers);
+            recreated.addAll(candidate.dependentsOf(consumers));
+        } while (recreated.size() > previous);
+        return recreated.size() > initial;
     }
 
     private Path promote(Path staged, String module) throws IOException {
@@ -299,5 +341,5 @@ public final class ReloadEngine {
         throw new IllegalStateException("initial application compilation failed");
     }
 
-    private record StagedModule(Path output, ModuleFingerprint fingerprint) {}
+    private record CompiledModule(Path output, ModuleFingerprint fingerprint) {}
 }

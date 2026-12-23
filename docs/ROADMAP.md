@@ -39,19 +39,17 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can ask for an implementation itself, hide its internals, and
-release its resources, and when a minimal application without HTTP runs from a
-release build.
+Done when a module can hide its internals and release its resources, and when a
+minimal application without HTTP runs from a release build.
 
 ### Interfaces between modules
 
 A module can depend on an interface that any module implements. It receives a
 stable reference, which forwards each call to the current implementation and
-preserves the consumer when that is recreated. The following design is agreed for
-the rest:
+preserves the consumer when that is recreated. With `@Direct`, whose name is
+provisional, it receives the implementation itself and is recreated with it. The
+following design is agreed for the rest:
 
-- A constructor parameter can ask for the implementation itself, for example with
-  `@Direct`. Its module is then recreated together with the implementing one.
 - Stable references exist only in development. A release passes the implementation
   itself. Code that depends on its concrete type or identity must ask for it
   directly.
@@ -60,7 +58,6 @@ the rest:
 
 Outstanding work:
 
-- [ ] Specify and implement direct references between modules.
 - [ ] Define when the target of a reference changes for requests that are running
   during a reload.
 
