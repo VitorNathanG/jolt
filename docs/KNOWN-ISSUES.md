@@ -14,8 +14,8 @@ development.
 - **Impact 8:** the application does not start. **Frequency 4:** modules that hold
   only utilities or data types are common.
 - **Workaround:** keep at least one annotated class in the module.
-- **Revisit:** before other work on the module model. It must first be decided
-  whether these modules receive an empty bootstrap or a clear error.
+- **Revisit:** before other work on the module model. These modules must work
+  like any other.
 
 ## An incomplete request body blocks requests and reloads
 
