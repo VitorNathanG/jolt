@@ -3,6 +3,7 @@ package jolt.runtime;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
 import jolt.compile.CompiledClasses;
+import jolt.compile.ModuleFingerprint;
 import jolt.spi.ModuleBootstrap;
 
 import java.lang.invoke.MethodHandle;
@@ -20,7 +21,7 @@ public final class ModuleLayers {
     private final Path outputRoot;
     private final RuntimeApplication application;
     private final Map<String, ModuleLoader> loaders = new HashMap<>();
-    private final Map<String, Map<String, String>> apiHashes = new HashMap<>();
+    private final Map<String, ModuleFingerprint> fingerprints = new HashMap<>();
     private final Map<String, Path> outputs = new HashMap<>();
     private boolean sealed;
 
@@ -37,16 +38,16 @@ public final class ModuleLayers {
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public Path outputOf(String module) { return outputs.get(module); }
     public ModuleLoader loaderOf(String module) { return loaders.get(module); }
-    public Map<String, String> apiHashesOf(String module) { return apiHashes.get(module); }
+    public ModuleFingerprint fingerprintOf(String module) { return fingerprints.get(module); }
 
     public void recordOutput(String module, Path output) {
         requireMutable();
         outputs.put(module, output);
     }
 
-    public void recordApiHashes(String module, Map<String, String> hashes) {
+    public void recordFingerprint(String module, ModuleFingerprint fingerprint) {
         requireMutable();
-        apiHashes.put(module, hashes);
+        fingerprints.put(module, fingerprint);
     }
 
     public ModuleLayers retaining(Set<String> modules) {
@@ -54,7 +55,7 @@ public final class ModuleLayers {
         ModuleLayers retained = new ModuleLayers(outputRoot, application.retaining(modules));
         modules.forEach(module -> {
             if (loaders.containsKey(module)) retained.loaders.put(module, loaders.get(module));
-            if (apiHashes.containsKey(module)) retained.apiHashes.put(module, apiHashes.get(module));
+            if (fingerprints.containsKey(module)) retained.fingerprints.put(module, fingerprints.get(module));
             if (outputs.containsKey(module)) retained.outputs.put(module, outputs.get(module));
         });
         return retained;

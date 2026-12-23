@@ -2,8 +2,8 @@ package jolt.reload;
 
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
-import jolt.compile.ApiHasher;
 import jolt.compile.ModuleCompiler;
+import jolt.compile.ModuleFingerprint;
 import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
@@ -29,7 +29,6 @@ public final class ReloadEngine {
     private final Path stagingRoot;
     private final Object lock = new Object();
     private final ModuleCompiler compiler;
-    private final ApiHasher apiHasher;
     private final ClassRedefiner redefiner;
     private final Consumer<String> log;
     private final AtomicReference<ActiveState> active;
@@ -40,7 +39,6 @@ public final class ReloadEngine {
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
         this.compiler = new ModuleCompiler(frameworkJar);
-        this.apiHasher = new ApiHasher();
         this.redefiner = new ClassRedefiner();
         this.log = log;
         ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
@@ -62,7 +60,7 @@ public final class ReloadEngine {
             ModuleCompiler.CompilationResult result = compiler.compile(module, output,
                     dependencyOutputs(discovered, moduleName, initialLayers.outputView(discovered.names())));
             requireSuccessful(result);
-            initialLayers.recordApiHashes(moduleName, apiHasher.hashesUnder(output));
+            initialLayers.recordFingerprint(moduleName, ModuleFingerprint.of(output));
             initialLayers.activate(moduleName, discovered.dependenciesOf(moduleName));
         }
         initialLayers.seal();
@@ -93,10 +91,10 @@ public final class ReloadEngine {
                 if (tierOneCandidate) {
                     String changedModule = changedModules.iterator().next();
                     TierOneResult result = tryTierOne(current, candidate, changedModule, profile);
-                    if (result.status() != TierOneStatus.STRUCTURAL) return;
+                    if (result.status() != TierOneStatus.NEEDS_TIER_TWO) return;
                     applyTierTwo(current, candidate, changedModules,
                             Map.of(changedModule, result.stagedOutput()),
-                            Map.of(changedModule, result.apiHashes()), profile);
+                            Map.of(changedModule, result.fingerprint()), profile);
                 } else {
                     applyTierTwo(current, candidate, changedModules, Map.of(), Map.of(), profile);
                 }
@@ -141,12 +139,13 @@ public final class ReloadEngine {
         }
 
         long phase = System.nanoTime();
-        Map<String, String> freshHashes = apiHasher.hashesUnder(staged);
-        profile.hashedSince(phase);
-        if (!freshHashes.equals(current.layers().apiHashesOf(moduleName)) || !redefiner.available()) {
-            if (!redefiner.available())
-                log.accept("body-only change but agent unavailable — falling back to tier 2");
-            return TierOneResult.structural(staged, freshHashes);
+        ModuleFingerprint fingerprint = ModuleFingerprint.of(staged);
+        profile.fingerprintedSince(phase);
+        boolean compatible = fingerprint.equals(current.layers().fingerprintOf(moduleName));
+        if (!compatible || !redefiner.available()) {
+            if (compatible)
+                log.accept("compatible change but agent unavailable — falling back to tier 2");
+            return TierOneResult.needsTierTwo(staged, fingerprint);
         }
 
         phase = System.nanoTime();
@@ -166,13 +165,13 @@ public final class ReloadEngine {
         profile.appliedSince(phase);
         profile.outcome("tier-1");
         log.accept("tier 1: hot-swapped " + redefined
-                + " in-place (API unchanged) — nothing dropped, all instances and state survive");
+                + " in-place (compatible change) — nothing dropped, all instances and state survive");
         return TierOneResult.applied();
     }
 
     private boolean applyTierTwo(ActiveState current, ApplicationGraph candidate, Set<String> changedModules,
                                   Map<String, Path> precompiled,
-                                  Map<String, Map<String, String>> precomputedHashes,
+                                  Map<String, ModuleFingerprint> precomputedFingerprints,
                                   ReloadProfile profile) throws Exception {
         Set<String> affected = new TreeSet<>(changedModules);
         affected.addAll(candidate.dependentsOf(changedModules));
@@ -181,7 +180,7 @@ public final class ReloadEngine {
 
         Map<String, Path> dependencyView = current.layers().outputView(candidate.names());
         Map<String, Path> stagedOutputs = new LinkedHashMap<>();
-        Map<String, Map<String, String>> stagedHashes = new LinkedHashMap<>();
+        Map<String, ModuleFingerprint> stagedFingerprints = new LinkedHashMap<>();
         for (String moduleName : rebuildOrder) {
             Path staged = precompiled.get(moduleName);
             if (staged == null) {
@@ -196,13 +195,13 @@ public final class ReloadEngine {
             stagedOutputs.put(moduleName, staged);
             dependencyView.put(moduleName, staged);
 
-            Map<String, String> hashes = precomputedHashes.get(moduleName);
-            if (hashes == null) {
+            ModuleFingerprint fingerprint = precomputedFingerprints.get(moduleName);
+            if (fingerprint == null) {
                 long phase = System.nanoTime();
-                hashes = apiHasher.hashesUnder(staged);
-                profile.hashedSince(phase);
+                fingerprint = ModuleFingerprint.of(staged);
+                profile.fingerprintedSince(phase);
             }
-            stagedHashes.put(moduleName, hashes);
+            stagedFingerprints.put(moduleName, fingerprint);
         }
 
         long phase = System.nanoTime();
@@ -214,7 +213,7 @@ public final class ReloadEngine {
                 Path output = promote(stagedOutputs.get(moduleName), moduleName);
                 promoted.add(output);
                 candidateLayers.recordOutput(moduleName, output);
-                candidateLayers.recordApiHashes(moduleName, stagedHashes.get(moduleName));
+                candidateLayers.recordFingerprint(moduleName, stagedFingerprints.get(moduleName));
             }
             for (String moduleName : rebuildOrder)
                 candidateLayers.activate(moduleName, candidate.dependenciesOf(moduleName));
@@ -228,7 +227,7 @@ public final class ReloadEngine {
         }
         profile.appliedSince(phase);
         profile.outcome("tier-2");
-        log.accept("tier 2: API change in " + changedModules + " — dropped=" + rebuildOrder
+        log.accept("tier 2: changes in " + changedModules + " — dropped=" + rebuildOrder
                 + " (loaders, instances, state), preserved=" + preserved
                 + (preserved.isEmpty() ? "" : " (their state survives untouched)"));
         return true;
@@ -277,13 +276,13 @@ public final class ReloadEngine {
         throw new IllegalStateException("initial application compilation failed");
     }
 
-    private enum TierOneStatus { APPLIED, STRUCTURAL, REJECTED }
+    private enum TierOneStatus { APPLIED, NEEDS_TIER_TWO, REJECTED }
 
-    private record TierOneResult(TierOneStatus status, Path stagedOutput, Map<String, String> apiHashes) {
-        static TierOneResult applied() { return new TierOneResult(TierOneStatus.APPLIED, null, Map.of()); }
-        static TierOneResult rejected() { return new TierOneResult(TierOneStatus.REJECTED, null, Map.of()); }
-        static TierOneResult structural(Path output, Map<String, String> hashes) {
-            return new TierOneResult(TierOneStatus.STRUCTURAL, output, hashes);
+    private record TierOneResult(TierOneStatus status, Path stagedOutput, ModuleFingerprint fingerprint) {
+        static TierOneResult applied() { return new TierOneResult(TierOneStatus.APPLIED, null, null); }
+        static TierOneResult rejected() { return new TierOneResult(TierOneStatus.REJECTED, null, null); }
+        static TierOneResult needsTierTwo(Path output, ModuleFingerprint fingerprint) {
+            return new TierOneResult(TierOneStatus.NEEDS_TIER_TWO, output, fingerprint);
         }
     }
 

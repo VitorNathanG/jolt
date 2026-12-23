@@ -10,11 +10,13 @@ Jolt asks whether a warm JVM can make Java development feedback feel immediate
 without restarting an HTTP server or throwing away unrelated application
 state. It combines two mechanisms:
 
-1. JVM class redefinition for changes that preserve a class schema.
-2. Classloader replacement for changes that alter APIs or object wiring.
+1. JVM class redefinition for changes that existing objects and compiled
+   importers can absorb.
+2. Classloader replacement for every other change, such as those to APIs,
+   constants, initializers, or object wiring.
 
 The second mechanism is scoped by a directed acyclic graph of source modules.
-If a module changes structurally, Jolt replaces that module and everything that
+If a module needs replacement, Jolt replaces that module and everything that
 can hold references to it. Dependencies below it remain alive.
 
 This is deliberately narrower than Spring Boot DevTools, Quarkus, or a complete
@@ -45,7 +47,7 @@ The stable layer owns infrastructure that must survive application reloads.
 Each source module owns its class identities and singleton instances. Loader
 delegation edges mirror source imports.
 
-The complete active graph, loaders, API hashes, beans, routes, and versioned
+The complete active graph, loaders, fingerprints, beans, routes, and versioned
 output paths are reachable through one `ActiveState`. Reload builds a separate
 candidate and publishes it with one atomic reference update only after every
 new module has loaded and bootstrapped successfully.
@@ -262,8 +264,8 @@ for hot replacement; reflective application discovery is not.
 ### 4.4 Why generated model hashes exist
 
 Route annotations have source retention and generated wiring is executable
-code. A changed route path could otherwise look like a method-body-only edit
-when Jolt compares class signatures.
+code. A changed route path could otherwise look like a method-body-only edit,
+because the wiring sits in a lambda body that the fingerprint ignores.
 
 The processor hashes the bean/constructor/route model and emits a public method
 whose name includes that hash:
@@ -338,10 +340,8 @@ Each module is compiled in topological order and sees only:
 It cannot accidentally compile against an upper or unrelated module. This
 matches the runtime classloader restrictions.
 
-The JVM stays warm. Both compilation and API extraction run in-process:
-
-- `JavaCompiler` provides `javac`;
-- `java.util.spi.ToolProvider.findFirst("javap")` provides `javap`.
+The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
+class-file API reads the compiled classes for classification.
 
 Compilation output is staged under `work/tmp`. Failed output never replaces
 the last good classes.
@@ -406,24 +406,49 @@ while metadata scanning of this tiny source tree is sub-millisecond and
 predictable. There is no debounce because responsiveness is the experiment.
 Larger projects would require a native recursive watcher or incremental index.
 
-## 11. API classification
+## 11. Change classification
 
-After compiling a changed module to staging, Jolt runs in-process `javap -p`
-for every class and hashes the member-signature listing. It compares the new
-map of class hashes to the active one.
+After compiling a changed module to staging, Jolt computes its
+`ModuleFingerprint`: one SHA-256 digest per class file, taken after removing the
+parts that can change while existing objects and compiled importers stay valid.
 
-- Equal API maps mean a Tier 1 candidate.
-- Different API maps mean Tier 2.
+- An equal fingerprint means a Tier 1 candidate.
+- A different fingerprint means Tier 2.
 
-The comparison includes generated bootstrap classes, so the processor's model
-hash participates in classification.
+The removed parts are:
+
+- the code of every method except constructors and static initializers;
+- line numbers, local variable tables, the source file name, and stack maps;
+- the values of private static constants, which only classes from the same
+  source file can inline and which are redefined together with them;
+- `InnerClasses` entries about types other than the class and its direct
+  members, and the order of the remaining entries. Both depend on which types
+  method bodies use.
+
+Everything else counts, so an unforeseen difference recreates the module. The
+comparison includes generated bootstrap classes, so the processor's model hash
+participates in classification.
+
+Known limits:
+
+- A constructor or initializer may call a method or lambda in the same module or
+  a lower one. If only that method, lambda, or a private constant it uses
+  changes, existing objects and static fields keep the old result.
+- Values that methods stored before the edit stay stored, and a method already
+  running finishes with the old code.
+- Swapping two lambdas or anonymous classes of the same shape inside one method
+  gives objects created earlier the other body.
+- Reflection on a private static constant returns the old value after Tier 1.
+- Edits to `throws` clauses and class-file annotations use Tier 2 although the
+  JVM could redefine the class, because importers and reflection may depend on
+  them. Reordering members also uses Tier 2.
 
 ### 11.1 Tier 1
 
-For a body-only change:
+For a compatible change:
 
 1. Compile the changed module once into staging.
-2. Verify that API hashes are unchanged.
+2. Verify that the fingerprint is unchanged.
 3. Move staged output to a unique versioned output directory.
 4. Prepare a new snapshot that points at that output version.
 5. Build `ClassDefinition` values and call `Instrumentation.redefineClasses`
@@ -436,12 +461,12 @@ identity remains the same.
 
 ### 11.2 Tier 2
 
-For a structural change:
+For any other change:
 
 1. Compute changed modules plus all transitive dependents.
 2. Compile every affected module, dependencies-first, into staging.
 3. Abort without mutation if any compilation fails.
-4. Copy preserved loaders, instances, handlers, hashes, and outputs into a
+4. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
    candidate snapshot.
 5. Move staged outputs to unique versioned output directories.
 6. Create candidate loaders and run generated bootstraps, bottom-up.
@@ -471,15 +496,15 @@ Every detected change records:
 
 - `scan`: source discovery and graph validation;
 - `compile`: warm in-process compilation;
-- `api-hash`: in-process signature extraction and hashing;
+- `fingerprint`: class-file normalization and hashing;
 - `apply`: redefinition or loader/container replacement;
 - `total`: wall time for the complete change callback.
 
 Typical output from the integration run is:
 
 ```text
-profile: tier-1 scan=0.99ms compile=39.18ms api-hash=3.19ms apply=7.24ms total=53.41ms
-profile: tier-2 scan=0.95ms compile=56.22ms api-hash=5.65ms apply=2.52ms total=66.44ms
+profile: tier-1 scan=1.64ms compile=44.60ms fingerprint=1.05ms apply=10.95ms total=61.41ms
+profile: tier-2 scan=1.25ms compile=182.53ms fingerprint=5.97ms apply=4.74ms total=196.37ms
 ```
 
 The dominant cost is compiler work, not file detection or handler activation.
@@ -534,11 +559,11 @@ that uses `jolt.spi`.
 | Source | Responsibility |
 |---|---|
 | `DevLoop` | Composition root and process configuration |
-| `ActiveState` | One atomically published graph, layer, container, hash, and output snapshot |
+| `ActiveState` | One atomically published graph, layer, container, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` | Isolated in-process compilation of one source module |
-| `ApiHasher` / `ClassRedefiner` | Schema classification and Tier 1 activation |
-| `ModuleLayers` | Active loaders, API hashes, and generated bootstrap linking |
+| `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
+| `ModuleLayers` | Active loaders, fingerprints, and generated bootstrap linking |
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency source metadata change detection |
 | `ApplicationGraph` | One validated, immutable module-graph snapshot |

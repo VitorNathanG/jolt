@@ -136,7 +136,7 @@ demo: build
 	wait_log 'tier 1: hot-swapped [greeting.GreetingService]'; \
 	request tier1 '/api/greet?name=Ada'; \
 	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
-	wait_log 'tier 2: API change in [greeting]'; \
+	wait_log 'tier 2: changes in [greeting]'; \
 	request tier2 '/api/greet?name=Ada'; \
 	cp test/fixtures/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dropped=[state, greeting, web]'; \

@@ -7,9 +7,9 @@ import java.util.List;
 /**
  * Tier-1 hot swap: {@code Instrumentation.redefineClasses}.
  *
- * The JVM only permits redefinition when member signatures are unchanged —
- * which is exactly the compiler's "api_hash unchanged" classification, so
- * the fast path is taken precisely when the JVM guarantees it is safe.
+ * The JVM only permits redefinition when a class keeps its members and
+ * hierarchy, and it neither reruns initializers nor updates constants inlined
+ * elsewhere. Callers must first establish that a change is compatible.
  */
 public final class Agent {
 

@@ -35,7 +35,7 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 - [ ] Use the active graph to compute the dependents affected by removals.
 - [ ] Use the candidate graph to compute the dependents affected by additions
   and changed dependency edges.
-- [ ] Remove obsolete loaders, beans, routes, hashes, and outputs after a
+- [ ] Remove obsolete loaders, beans, routes, fingerprints, and outputs after a
   successful commit.
 - [ ] Validate module names, package ownership, overlapping packages, and
   conflicts with stable or JDK packages.
@@ -55,11 +55,7 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 
 ## Reload Classification
 
-- [ ] Replace human-oriented `javap` text hashing with a normalized class-file
-  model using the JDK class-file API.
 - [ ] Distinguish JVM redefine compatibility from compile-time ABI compatibility.
-- [ ] Include constant values, annotation defaults, records, sealed types, nest
-  metadata, and generated wiring in classification.
 - [ ] Fall back safely to Tier 2 when JVM redefinition rejects an otherwise
   compatible candidate.
 - [ ] Support one atomic Tier 1 operation for multiple body-only module edits.
@@ -93,7 +89,6 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
   followed by successful recovery.
 - [ ] Test route-only, annotation-only, and constructor-only changes to protect
   generated model hashing.
-- [ ] Test constants and other compile-time ABI changes.
 - [ ] Test agent-unavailable Tier 2 fallback.
 - [ ] Add concurrent and long-running request tests across reload publication.
 - [ ] Add classloader reclamation and metaspace soak tests.
@@ -104,8 +99,8 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 
 - [ ] Add a finite command that compiles and validates application source
   without starting the watcher.
-- [ ] Verify JDK 25, the in-process compiler, `javap` or its replacement, agent
-  support, GNU Make, Bash, and `curl` during toolchain checks.
+- [ ] Verify JDK 25, the in-process compiler, agent support, GNU Make,
+  Bash, and `curl` during toolchain checks.
 - [ ] Improve test failures with automatic relevant log output and preserved
   command diagnostics.
 - [ ] Add CI for supported JDK 25 environments on Linux and macOS.

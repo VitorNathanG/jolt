@@ -8,18 +8,18 @@ final class ReloadProfile {
     private String outcome = "reload";
     private long scanNanos;
     private long compileNanos;
-    private long hashNanos;
+    private long fingerprintNanos;
     private long applyNanos;
 
     void outcome(String value) { outcome = value; }
     void scannedSince(long phaseStart) { scanNanos += elapsed(phaseStart); }
     void compiledSince(long phaseStart) { compileNanos += elapsed(phaseStart); }
-    void hashedSince(long phaseStart) { hashNanos += elapsed(phaseStart); }
+    void fingerprintedSince(long phaseStart) { fingerprintNanos += elapsed(phaseStart); }
     void appliedSince(long phaseStart) { applyNanos += elapsed(phaseStart); }
     String summary() {
         return String.format(Locale.ROOT,
-                "profile: %s scan=%.2fms compile=%.2fms api-hash=%.2fms apply=%.2fms total=%.2fms",
-                outcome, millis(scanNanos), millis(compileNanos), millis(hashNanos), millis(applyNanos),
+                "profile: %s scan=%.2fms compile=%.2fms fingerprint=%.2fms apply=%.2fms total=%.2fms",
+                outcome, millis(scanNanos), millis(compileNanos), millis(fingerprintNanos), millis(applyNanos),
                 millis(elapsed(started)));
     }
 

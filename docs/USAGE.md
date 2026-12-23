@@ -13,7 +13,7 @@ experimentation, not production deployment.
 
 ## Requirements
 
-- JDK 25 with `java`, `javac`, `jar`, `javap`, and `jdeps`.
+- JDK 25 with `java`, `javac`, `jar`, and `jdeps`.
 - GNU Make and Bash.
 - `curl` for the demonstration and tests.
 - `sha256sum` or `shasum`, and network access to download JUnit when tests first
@@ -222,15 +222,30 @@ Typed body handling can return:
 
 Jolt chooses the smallest safe reload for each source change.
 
-- A method-body-only change updates the existing classes. Current service and
-  controller instances remain alive.
-- A class-schema, constructor, annotation, or route change rebuilds the changed
-  module and modules that depend on it.
+- A change inside method or lambda bodies updates the existing classes. Current
+  service and controller instances remain alive. The same applies to a private
+  static constant that only methods use.
+- A change to any other constant, a field or static initializer, a constructor,
+  a class member, an annotation kept in the class file, or a route rebuilds the
+  changed module and modules that depend on it. Their in-memory state is lost.
+- Edits to several modules detected together also rebuild them and the modules
+  that depend on them.
+- Some method-body edits also rebuild the module, because the JVM cannot apply
+  them to existing classes or would not rerun the initialization they need. For
+  example: adding or removing a lambda or anonymous class, changing which
+  variables a lambda captures, adding the first `assert` to a class, or adding a
+  case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
 - A dependency cycle or compilation error rejects the reload.
 
 The practical rule is that in-memory state survives only while the module
 classloader that owns it survives. Jolt does not serialize or migrate state.
+
+When objects survive, the values they already stored survive too. If a
+constructor or initializer calls a method or lambda, in the same module or a
+lower one, and only that method, lambda, or a private constant it uses changes,
+existing objects and static fields keep the old result. Restart Jolt, or also
+edit the constructor or initializer, to compute it again.
 
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.

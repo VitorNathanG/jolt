@@ -69,7 +69,7 @@ imports identify module edges. The graph must be acyclic.
 
 ## Requirements
 
-- JDK 25 with `javac`, `javap`, `jdeps`, and JVM class redefinition support
+- JDK 25 with `javac`, `jdeps`, and JVM class redefinition support
 - GNU Make and Bash
 - `curl` for the demo and tests
 - `sha256sum` or `shasum`, and network access to download JUnit when tests first
@@ -236,8 +236,8 @@ reflective application discovery or invocation.
 
 | Change | Mechanism | Result |
 |---|---|---|
-| Method body only | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
-| Public API, constructor wiring, annotation, or route | Tier 2: replace changed module and transitive dependents | Lower unaffected layers survive |
+| Method body, or a private static constant used only by methods | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
+| Class member, other constant, constructor, field or static initializer, class-file annotation, or route | Tier 2: replace changed module and transitive dependents | Lower unaffected layers survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
@@ -273,12 +273,11 @@ one HTTP socket, and applies these fixtures:
 Each accepted reload emits a profile:
 
 ```text
-profile: tier-1 scan=0.99ms compile=39.18ms api-hash=3.19ms apply=7.24ms total=53.41ms
+profile: tier-1 scan=1.64ms compile=44.60ms fingerprint=1.05ms apply=10.95ms total=61.41ms
 ```
 
 Compilation uses `ToolProvider.getSystemJavaCompiler()` inside the warm Jolt
-VM. `javap` also runs in-process. No external `javac` or `javap` process is
-spawned.
+VM. No external `javac` process is spawned.
 
 ## Tests
 
@@ -310,7 +309,7 @@ examples/visitors/
 src/jolt/
   DevLoop.java                   process composition root
   source/                        discovery, module DAG, and change detection
-  compile/                       in-process javac and API classification
+  compile/                       in-process javac and class fingerprints
   runtime/                       classloaders, bean and route tables, JVM agent
   reload/                        reload transaction and active snapshot
   http/                          stable HTTP transport adapter
@@ -336,7 +335,11 @@ Jolt is available under the [MIT License](LICENSE).
 - Only singleton services and exact-type constructor injection are supported.
 - Routing supports exact paths only; path parameters are not implemented.
 - Core provides a codec SPI but no general JSON or XML implementation.
-- Tier 1 is limited by JVM class-redefinition rules.
+- Tier 1 is limited by JVM class-redefinition rules. For example, adding a
+  lambda to a method body recreates the module.
+- Tier 1 does not recompute stored values. After an edit to a method or lambda
+  that a constructor or initializer calls, existing objects and static fields
+  keep the old result.
 - Requests serialize with the complete reload transaction through one runtime
   lock, including compilation and activation.
 - No graceful shutdown, production configuration, persistence, security,

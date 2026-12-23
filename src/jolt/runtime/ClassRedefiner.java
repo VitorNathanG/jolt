@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** Applies schema-compatible bytecode changes to already-loaded classes. */
+/** Applies compatible bytecode changes to already-loaded classes. */
 public final class ClassRedefiner {
     public boolean available() { return Agent.available(); }
 
