@@ -4,17 +4,6 @@ Open defects in the current code. Remove an entry when its defect is fixed.
 Impact and frequency range from 0 to 10. Frequencies are estimates for local
 development.
 
-## An `Error` thrown by a handler leaves the request without a response
-
-- **Symptom:** the client waits until its own timeout after a handler throws, for
-  example, `AssertionError`. Jolt logs no failed request. Other requests work.
-- **Cause:** the HTTP adapter turns only `Exception` into a 500 response.
-- **Impact 5:** the request hangs and its cause is not logged by Jolt.
-  **Frequency 3:** assertions and linkage errors occur occasionally in development.
-- **Workaround:** throw an `Exception` from handlers.
-- **Revisit:** with the next change to HTTP error handling. It must be decided
-  whether a fatal JVM error in a handler ends the process, as it does in a reload.
-
 ## Checked exceptions are reported in generated code
 
 - **Symptom:** a service constructor that declares a checked exception causes a

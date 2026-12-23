@@ -671,7 +671,8 @@ Change detection and reloads have these limits:
   5 ms. Requests wait during each scan.
 - Pointing a linked source root to another directory, or replacing the root with a
   link, needs a restart.
-- A fatal error in an HTTP handler does not end the process.
+- A fatal error in an HTTP handler produces a `500` response like any other failure
+  and does not end the process.
 - A stack overflow that crosses the first initialization of a class that the
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.

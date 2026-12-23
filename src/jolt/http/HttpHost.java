@@ -41,11 +41,20 @@ public final class HttpHost {
         HttpResponse<byte[]> response;
         try {
             response = dispatcher.apply(toRequest(exchange));
-        } catch (Exception e) {
-            log.accept("HTTP request failed: " + e);
+        } catch (Throwable e) {
+            log.accept("HTTP request failed: " + describe(e));
             response = HttpResponse.text(500, "internal server error\n");
         }
         write(exchange, response);
+    }
+
+    /** Application exceptions can fail to describe themselves. */
+    private static String describe(Throwable failure) {
+        try {
+            return failure.toString();
+        } catch (Throwable broken) {
+            return failure.getClass().getName();
+        }
     }
 
     /** Reads the whole body first, because the dispatcher may make other requests wait. */
