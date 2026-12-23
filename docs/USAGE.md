@@ -240,9 +240,16 @@ Jolt chooses the smallest safe reload for each source change.
 - State in unaffected lower modules remains alive.
 - Deleting a module that no other module imports removes it, and its routes
   return `404 Not Found`. Deleting one that is still imported rejects the reload.
-- A dependency cycle or compilation error rejects the reload. The edit stays
-  pending and is applied with the edit that fixes the cause. Until then, no other
-  edit is applied.
+- An edited module that does not compile keeps its running version, and a new one
+  is left out. The other edits are applied, and the log lists the module as
+  pending. Its edit is tried again at every reload.
+- A compilation error in a module that you did not edit rejects the reload, for
+  example when an edited API breaks a module that uses it. So does a dependency
+  cycle or a failure while the new application starts. Every edit then waits for
+  the fix.
+- When you rename a module that no other module imports and its new version does
+  not compile, the old one is still removed. Its routes return `404 Not Found`
+  until the new version compiles.
 - If sources cannot be read, Jolt reports it once and tries again until they can.
   A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.

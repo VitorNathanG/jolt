@@ -244,7 +244,8 @@ reflective application discovery or invocation.
 | Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules and their transitive dependents | Lower unaffected layers survive |
 | Module deleted, and imported by no other | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
-| Compilation error | Discard staged output | Last good application continues serving |
+| Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
+| Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
 
@@ -350,7 +351,8 @@ Jolt is available under the [MIT License](LICENSE).
 - Tier 1 does not recompute stored values. After an edit to a method or lambda
   that a constructor or initializer calls, existing objects and static fields
   keep the old result.
-- A module that does not compile blocks every other edit until it is fixed.
+- Edits are applied without the modules that do not compile, so the application
+  can run half of a change that spans modules until the rest is fixed.
 - Requests serialize with the complete reload transaction through one runtime
   lock, including compilation and activation.
 - No graceful shutdown, production configuration, persistence, security,

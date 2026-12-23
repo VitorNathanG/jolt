@@ -448,7 +448,7 @@ parts that can change while existing objects and compiled importers stay valid.
   dependents. The remaining ones are compiled against the staged outputs.
 
 Added or removed modules, changed imports between modules, and runs without the
-agent always use Tier 2.
+agent use Tier 2.
 
 The removed parts are:
 
@@ -478,6 +478,16 @@ Known limits:
   JVM could redefine the class, because importers and reflection may depend on
   them. Reordering members also uses Tier 2.
 
+An edited module that does not compile is held back: the candidate takes its
+running sources, or leaves a new module out. Imports and order are computed again,
+and the choice is repeated without compiling the staged modules again. They
+precede the held module in dependency order, so their outputs stay valid. A module
+counts as edited only if its own sources differ. If any other module does not
+compile, including the running version of a held one, the whole reload is rejected.
+
+The published graph contains the running sources of held modules. The next
+reload therefore still finds their edits on disk and tries them again.
+
 ### 11.1 Tier 1
 
 For compatible changes in one or more modules:
@@ -503,7 +513,7 @@ For any other change:
 1. Compute changed modules plus all transitive dependents. Removed modules are
    left out of the candidate, with their loaders, beans, routes, and outputs.
 2. Compile every affected module, dependencies-first, into staging.
-3. Abort without mutation if any compilation fails.
+3. If a compilation fails, hold the module back or abort without mutation.
 4. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
    candidate snapshot.
 5. Move staged outputs to unique versioned output directories.
@@ -513,18 +523,19 @@ For any other change:
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
-Modules compiled before Tier 2 was selected are reused. Jolt compiles no module
-twice in one reload.
+Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
+version of a module only once in one reload.
 
 ### 11.3 Rejected reloads
 
-Graph cycles and sources that are not valid UTF-8 are detected before Jolt adopts
-the new graph. Compilation errors, including those of modules that still import a
-deleted one, occur against staging directories. Class loading, constructor, generated bootstrap, bean,
-route, codec, and output-promotion failures occur against a separate candidate.
-A stack overflow in application code counts as such a failure.
-In each case the active snapshot keeps serving. Failed candidate output versions
-are deleted.
+Graph cycles and sources that are not valid UTF-8 are detected before Jolt
+adopts the new graph. A cycle can also appear when an edited module is held
+back. Compilation errors in modules that were not edited, including those that
+still import a deleted one, occur against staging directories. Class loading,
+constructor, generated bootstrap, bean, route, codec, and output-promotion
+failures occur against a separate candidate. A stack overflow in application
+code counts as such a failure. In each case the active snapshot keeps serving.
+Failed candidate output versions are deleted.
 
 Application constructors can still cause arbitrary external side effects or
 mutate preserved lower-module objects. Jolt can make publication transactional,
@@ -655,13 +666,21 @@ Change detection and reloads have these limits:
   5 ms. Requests wait during each scan.
 - Pointing a linked source root to another directory, or replacing the root with a
   link, needs a restart.
-- Lack of memory inside `javac` is reported as a failed compilation, and a fatal
-  error in an HTTP handler does not end the process.
+- A fatal error in an HTTP handler does not end the process.
 - A stack overflow that crosses the first initialization of a class that the
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
-- A module that cannot be compiled or activated blocks every other edit until it
-  is fixed.
+- A module that cannot be activated, an unedited module that does not compile, or
+  a cycle blocks every edit until it is fixed.
+- Edits applied without a held module may be only part of a change that spans
+  modules. A module removed in the same reload, and imported by no other, stays
+  removed, also when its renamed version is held back.
+- The running version of a held module can conflict with the other edits, for
+  example through an API, a route, or an import cycle. The reload is then rejected.
+- An error in one module can cause errors in the edited modules that import it,
+  which are then held back too.
+- A failure inside `javac`, such as lack of memory, counts as a compilation error
+  of the module being compiled.
 - If the JVM refuses a change whose fingerprints are equal, the whole reload is
   rejected.
 - An incompatible edit in one module also recreates every other module changed in

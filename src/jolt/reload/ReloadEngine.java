@@ -15,6 +15,7 @@ import jolt.source.SourceModule;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,8 +79,8 @@ public final class ReloadEngine {
     }
 
     /**
-     * Applies every difference between the sources on disk and the running application, or changes nothing. Fails when
-     * the sources cannot be read, in which case the caller can try again.
+     * Applies the differences between the sources on disk and the running application, except edits to modules that do
+     * not compile, or changes nothing. Fails when the sources cannot be read, in which case the caller can try again.
      */
     public void reload() throws IOException {
         ReloadProfile profile = new ReloadProfile();
@@ -87,6 +88,8 @@ public final class ReloadEngine {
             Optional<ApplicationGraph> candidate = scanCandidate(profile);
             try {
                 if (candidate.isPresent()) apply(candidate.get(), profile);
+            } catch (SourceGraph.CycleException e) {
+                rejectCycle(e, profile);
             } catch (VirtualMachineError e) {
                 if (!(e instanceof StackOverflowError)) throw e;
                 reject(e, profile);
@@ -96,6 +99,11 @@ public final class ReloadEngine {
                 log.accept(profile.summary());
             }
         }
+    }
+
+    private void rejectCycle(SourceGraph.CycleException cycle, ReloadProfile profile) {
+        profile.outcome("cycle-rejected");
+        log.accept("ERROR " + cycle.getMessage() + REJECTED);
     }
 
     private void reject(Throwable failure, ReloadProfile profile) {
@@ -118,8 +126,7 @@ public final class ReloadEngine {
         try {
             return Optional.of(ApplicationGraph.scan(sourceRoot));
         } catch (SourceGraph.CycleException e) {
-            profile.outcome("cycle-rejected");
-            log.accept("ERROR " + e.getMessage() + REJECTED);
+            rejectCycle(e, profile);
             return Optional.empty();
         } catch (SourceEncodingException e) {
             profile.outcome("encoding-rejected");
@@ -140,28 +147,63 @@ public final class ReloadEngine {
         }
         log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
 
-        Map<String, StagedModule> staged = new LinkedHashMap<>();
-        if (redefiner.available() && candidate.sameStructureAs(current.graph())) {
-            boolean compatible = true;
-            for (String module : candidate.order()) {
-                if (!compatible || !changes.changed().contains(module)) continue;
-                if (!stage(module, current, candidate, staged, profile)) return;
-                compatible = staged.get(module).fingerprint().equals(current.layers().fingerprintOf(module));
-            }
-            if (compatible) {
-                applyTierOne(current, candidate, staged, profile);
+        Map<String, StagedModule> staged = new HashMap<>();
+        Set<String> pending = new TreeSet<>();
+        while (!changes.isEmpty()) {
+            Optional<String> uncompilable = tryApply(current, candidate, changes, staged, profile);
+            if (uncompilable.isEmpty()) {
+                if (!pending.isEmpty())
+                    log.accept("pending: " + pending + " did not compile — other edits were applied without "
+                            + (pending.size() == 1 ? "it" : "them"));
                 return;
             }
+            String module = uncompilable.get();
+            if (!candidate.edits(module, current.graph())) {
+                if (pending.contains(module))
+                    log.accept("the running version of [" + module + "] does not compile with the other edits");
+                break;
+            }
+            pending.add(module);
+            // Staged modules precede this one in dependency order, so their outputs stay valid.
+            candidate = candidate.withoutEditsTo(module, current.graph());
+            changes = current.graph().changesTo(candidate);
         }
-        applyTierTwo(current, candidate, changes, staged, profile);
+        profile.outcome("compile-error");
+        log.accept("reload aborted — previous code keeps running");
+    }
+
+    /** Applies the changes, or changes nothing and returns the first module that does not compile. */
+    private Optional<String> tryApply(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
+                                      Map<String, StagedModule> staged, ReloadProfile profile) throws Exception {
+        List<String> changed = candidate.order().stream().filter(changes.changed()::contains).toList();
+        boolean compatible = redefiner.available() && candidate.sameStructureAs(current.graph());
+        for (String module : changed) {
+            if (!compatible) break;
+            if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
+            compatible = staged.get(module).fingerprint().equals(current.layers().fingerprintOf(module));
+        }
+        if (compatible) {
+            applyTierOne(current, candidate, changed, staged, profile);
+            return Optional.empty();
+        }
+
+        Set<String> affected = new TreeSet<>(changes.changed());
+        affected.addAll(candidate.dependentsOf(changes.changed()));
+        List<String> rebuildOrder = candidate.order().stream().filter(affected::contains).toList();
+        for (String module : rebuildOrder)
+            if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
+        applyTierTwo(current, candidate, changes, rebuildOrder, staged, profile);
+        return Optional.empty();
     }
 
     /**
-     * Compiles a module against the staged outputs of its dependencies, or the active outputs of those not staged.
+     * Compiles a module that is not staged yet, against the staged outputs of its dependencies or the active outputs of
+     * those not staged.
      * Returns false after reporting compilation errors.
      */
     private boolean stage(String module, ActiveState current, ApplicationGraph candidate,
                           Map<String, StagedModule> staged, ReloadProfile profile) throws IOException {
+        if (staged.containsKey(module)) return true;
         List<Path> dependencies = candidate.dependenciesOf(module).stream()
                 .map(name -> staged.containsKey(name) ? staged.get(name).output() : current.layers().outputOf(name))
                 .toList();
@@ -170,9 +212,7 @@ public final class ReloadEngine {
         ModuleCompiler.CompilationResult compilation = compiler.compile(candidate.module(module), output, dependencies);
         profile.compiledSince(phase);
         if (!compilation.successful()) {
-            profile.outcome("compile-error");
             compilation.errors().forEach(log);
-            log.accept("reload aborted — previous code keeps running");
             return false;
         }
         phase = System.nanoTime();
@@ -181,15 +221,14 @@ public final class ReloadEngine {
         return true;
     }
 
-    private void applyTierOne(ActiveState current, ApplicationGraph candidate, Map<String, StagedModule> staged,
-                              ReloadProfile profile) throws Exception {
+    private void applyTierOne(ActiveState current, ApplicationGraph candidate, List<String> changed,
+                              Map<String, StagedModule> staged, ReloadProfile profile) throws Exception {
         long phase = System.nanoTime();
         Map<String, Path> promoted = new LinkedHashMap<>();
         List<String> redefined;
         boolean committed = false;
         try {
-            for (var module : staged.entrySet())
-                promoted.put(module.getKey(), promote(module.getValue().output(), module.getKey()));
+            for (String module : changed) promoted.put(module, promote(staged.get(module).output(), module));
             ModuleLayers updatedLayers = current.layers().withOutputs(promoted);
             ActiveState updated = new ActiveState(candidate, updatedLayers);
             redefined = redefiner.redefine(promoted.keySet(), current.layers(), updatedLayers);
@@ -205,15 +244,9 @@ public final class ReloadEngine {
     }
 
     private void applyTierTwo(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
-                              Map<String, StagedModule> staged, ReloadProfile profile) throws Exception {
-        Set<String> affected = new TreeSet<>(changes.changed());
-        affected.addAll(candidate.dependentsOf(changes.changed()));
-        List<String> rebuildOrder = candidate.order().stream().filter(affected::contains).toList();
-        List<String> preserved = candidate.order().stream().filter(module -> !affected.contains(module)).toList();
-
-        for (String module : rebuildOrder)
-            if (!staged.containsKey(module) && !stage(module, current, candidate, staged, profile)) return;
-
+                              List<String> rebuildOrder, Map<String, StagedModule> staged, ReloadProfile profile)
+            throws Exception {
+        List<String> preserved = candidate.order().stream().filter(module -> !rebuildOrder.contains(module)).toList();
         long phase = System.nanoTime();
         ModuleLayers candidateLayers = current.layers().retaining(Set.copyOf(preserved));
         List<Path> promoted = new ArrayList<>();

@@ -21,7 +21,10 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
     public static ApplicationGraph empty() { return new ApplicationGraph(Map.of(), List.of()); }
 
     public static ApplicationGraph scan(Path root) throws IOException {
-        Map<String, SourceModule> modules = SourceGraph.scan(root);
+        return of(SourceGraph.scan(root));
+    }
+
+    private static ApplicationGraph of(Map<String, SourceModule> modules) {
         return new ApplicationGraph(modules, SourceGraph.topologicalOrder(modules));
     }
 
@@ -53,6 +56,21 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
                 .map(SourceFile::path)
                 .collect(Collectors.toSet());
         return new SourceChanges(changed, removed, files);
+    }
+
+    /** Whether a module of this graph has other sources in the running graph, or does not exist there. */
+    public boolean edits(String module, ApplicationGraph running) {
+        return !running.names().contains(module)
+                || !module(module).sources().equals(running.module(module).sources());
+    }
+
+    /** This graph with the running sources of one module, or without the module if it is not running. */
+    public ApplicationGraph withoutEditsTo(String module, ApplicationGraph running) {
+        Map<String, List<SourceFile>> sources = new TreeMap<>();
+        modules.forEach((name, current) -> sources.put(name, current.sources()));
+        if (running.names().contains(module)) sources.put(module, running.module(module).sources());
+        else sources.remove(module);
+        return of(SourceGraph.modulesFrom(sources));
     }
 
     private Set<SourceFile> sources() {

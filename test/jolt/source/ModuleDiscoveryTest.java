@@ -1,6 +1,7 @@
 package jolt.source;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -180,6 +181,54 @@ class ModuleDiscoveryTest {
         assertStateChanged(active, original, renamed);
         Files.delete(renamed);
         assertStateChanged(active, original);
+    }
+
+    @Test
+    void withoutItsEditsAModuleHasTheRunningSourcesAndImports() throws IOException {
+        write("admin/Admin.java", "");
+        write("state/Store.java", "");
+        write("web/Web.java", "import state.Store;\nimport admin.Admin;");
+        ApplicationGraph running = ApplicationGraph.scan(root);
+        Files.delete(root.resolve("admin/Admin.java"));
+        write("state/Store.java", "// edited");
+        write("web/Web.java", "// edited");
+        ApplicationGraph candidate = ApplicationGraph.scan(root);
+
+        ApplicationGraph result = candidate.withoutEditsTo("web", running);
+
+        assertEquals(candidate.module("state"), result.module("state"));
+        assertEquals(running.module("web").sources(), result.module("web").sources());
+        assertEquals(Set.of("state"), result.module("web").imports());
+        assertEquals(List.of("state", "web"), result.order());
+    }
+
+    @Test
+    void withoutItsEditsANewModuleAndTheImportsOfItDisappear() throws IOException {
+        write("web/Web.java", "");
+        ApplicationGraph running = ApplicationGraph.scan(root);
+        write("jobs/Jobs.java", "");
+        write("web/Web.java", "import jobs.Jobs;");
+
+        ApplicationGraph result = ApplicationGraph.scan(root).withoutEditsTo("jobs", running);
+
+        assertEquals(Set.of("web"), result.names());
+        assertEquals(Set.of(), result.module("web").imports());
+    }
+
+    @Test
+    void onlyDifferentSourcesCountAsEdits() throws IOException {
+        write("admin/Admin.java", "");
+        write("state/Store.java", "");
+        write("web/Web.java", "import admin.Admin;");
+        ApplicationGraph running = ApplicationGraph.scan(root);
+        Files.delete(root.resolve("admin/Admin.java"));
+        write("state/Entry.java", "");
+        write("jobs/Jobs.java", "");
+        ApplicationGraph candidate = ApplicationGraph.scan(root);
+
+        assertFalse(candidate.edits("web", running));
+        assertTrue(candidate.edits("state", running));
+        assertTrue(candidate.edits("jobs", running));
     }
 
     private void assertStateChanged(ApplicationGraph active, Path... files) throws IOException {

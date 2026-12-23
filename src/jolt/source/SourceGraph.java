@@ -35,6 +35,11 @@ public final class SourceGraph {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
+        return modulesFrom(sources);
+    }
+
+    /** Modules with the given sources, whose imports are limited to each other. */
+    static Map<String, SourceModule> modulesFrom(Map<String, List<SourceFile>> sources) {
         Map<String, SourceModule> modules = new TreeMap<>();
         sources.forEach((name, files) ->
                 modules.put(name, new SourceModule(name, files, importsOf(name, files, sources.keySet()))));

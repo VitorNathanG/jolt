@@ -70,6 +70,10 @@ class ContentReloadTest {
             }
             """;
 
+    private static final String FASTER_STATE = STATE.replace("return ++count", "return count += 10");
+    private static final String EDITED_WEB = WEB.replace("greeting.text() +", "\"web \" + greeting.text() +");
+    private static final String BROKEN_WEB = WEB.replace("greeting.text()", "greeting.missing()");
+    private static final String ABORTED = "reload aborted — previous code keeps running";
     private static final String SOURCES_MATCH = "sources match the running application";
 
     @TempDir
@@ -160,6 +164,8 @@ class ContentReloadTest {
         write("greeting/Greeting.java", GREETING.replace("String text()", "Missing text()"));
         engine.reload();
         assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [greeting]")), log::toString);
+        assertTrue(log.contains(ABORTED), log::toString);
+        assertTrue(log.stream().noneMatch(line -> line.startsWith("pending:")), log::toString);
 
         write("greeting/Greeting.java", GREETING);
         engine.reload();
@@ -272,7 +278,7 @@ class ContentReloadTest {
 
         write("state/Step.java", step.replace("return 1", "return 10"));
         write("state/State.java", STATE.replace("return ++count", "return count += 2 * Step.size()"));
-        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        write("web/Web.java", EDITED_WEB);
 
         engine.reload();
 
@@ -283,9 +289,9 @@ class ContentReloadTest {
 
     @Test
     void restoringEveryReplacedModuleReplacesThemAgain() throws IOException {
-        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
+        write("state/State.java", FASTER_STATE);
         write("greeting/Greeting.java", GREETING.replace("hello", "edited"));
-        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        write("web/Web.java", EDITED_WEB);
         write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
         engine.reload();
         assertEquals("web edited 11 2 2", get("/web"), log::toString);
@@ -313,7 +319,7 @@ class ContentReloadTest {
         assertEquals("edited 1", get("/admin"), log::toString);
         assertEquals("hello 2 101 1", get("/web"), log::toString);
         assertEquals(List.of(), classesReplacedInPlace());
-        assertEveryCompiledOutputWasUsed();
+        assertUnusedOutputs();
     }
 
     @Test
@@ -332,14 +338,14 @@ class ContentReloadTest {
         engine.reload();
 
         assertEquals("size 2 1", get("/web"), log::toString);
-        assertEveryCompiledOutputWasUsed();
+        assertUnusedOutputs();
     }
 
     @Test
     void failedReplacementChangesNoModule() throws IOException {
         Files.delete(directory.resolve("out/web/web/Web.class"));
-        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
-        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        write("state/State.java", FASTER_STATE);
+        write("web/Web.java", EDITED_WEB);
 
         engine.reload();
 
@@ -351,16 +357,168 @@ class ContentReloadTest {
     }
 
     @Test
-    void compileErrorInOneModuleHoldsTheEditOfAnother() throws IOException {
-        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
-        write("web/Web.java", WEB.replace("greeting.text()", "greeting.missing()"));
+    void uncompilableEditStaysPendingWhileOthersAreApplied() throws IOException {
+        write("state/State.java", FASTER_STATE);
+        write("web/Web.java", BROKEN_WEB);
+        engine.reload();
+        assertEquals("hello 11 2 2", get("/web"), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [web]")), log::toString);
+        assertPending("[web]");
+        assertUnusedOutputs("web");
+
+        log.clear();
+        engine.reload();
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [web]")), log::toString);
+        assertTrue(log.contains(ABORTED), log::toString);
+
+        write("greeting/Greeting.java", GREETING.replace("int count;", "int count = 100;"));
+        engine.reload();
+        assertEquals("hello 21 101 1", get("/web"), log::toString);
+        assertPending("[web]");
+
+        log.clear();
+        write("web/Web.java", EDITED_WEB);
+        engine.reload();
+
+        assertEquals("web hello 31 102 2", get("/web"), log::toString);
+        assertEquals(List.of("[web.Web]"), classesReplacedInPlace());
+    }
+
+    @Test
+    void dependentIsEditedWhileItsDependencyDoesNotCompile() throws IOException {
+        write("state/State.java", STATE.replace("return ++count", "return missing"));
+        write("web/Web.java", EDITED_WEB);
+
+        engine.reload();
+
+        assertEquals("web hello 2 2 2", get("/web"), log::toString);
+        assertPending("[state]");
+    }
+
+    @Test
+    void severalUncompilableModulesStayPending() throws IOException {
+        write("state/State.java", FASTER_STATE);
+        write("web/Web.java", BROKEN_WEB);
+        write("admin/Admin.java", ADMIN.replace("++count", "missing"));
+
+        engine.reload();
+
+        assertEquals("hello 11 2 2", get("/web"), log::toString);
+        assertEquals("admin 2", get("/admin"), log::toString);
+        assertPending("[admin, web]");
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [admin]")), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [web]")), log::toString);
+    }
+
+    @Test
+    void importAddedByAPendingModuleDoesNotRecreateOthers() throws IOException {
+        write("state/State.java", FASTER_STATE);
+        write("web/Web.java", BROKEN_WEB.replace("package web;", "package web;\nimport admin.Admin;"));
+
+        engine.reload();
+
+        assertEquals("hello 11 2 2", get("/web"), log::toString);
+        assertPending("[web]");
+    }
+
+    @Test
+    void runningVersionOfAPendingModuleIsRecreatedWithItsDependency() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("int count;", "int count = 100;"));
+        write("web/Web.java", BROKEN_WEB);
+
+        engine.reload();
+
+        assertEquals("hello 2 101 1", get("/web"), log::toString);
+        assertPending("[web]");
+        assertUnusedOutputs("web");
+    }
+
+    @Test
+    void everythingWaitsWhenTheRunningVersionNoLongerCompiles() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("text()", "message()").replace("hello", "renamed"));
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        write("web/Web.java", BROKEN_WEB);
         engine.reload();
         assertEquals("hello 2 2 2", get("/web"), log::toString);
+        assertEquals("admin 2", get("/admin"), log::toString);
+        assertTrue(log.contains("the running version of [web] does not compile with the other edits"), log::toString);
+        assertTrue(log.contains(ABORTED), log::toString);
 
-        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        write("web/Web.java", WEB.replace("text()", "message()"));
         engine.reload();
 
-        assertEquals("web hello 12 3 3", get("/web"), log::toString);
+        assertEquals("renamed 3 1 1", get("/web"), log::toString);
+        assertEquals("edited 1", get("/admin"), log::toString);
+    }
+
+    @Test
+    void newModuleIsLeftOutUntilItCompiles() throws IOException {
+        String jobs = ADMIN.replace("package admin", "package jobs").replace("/admin", "/jobs").replace("Admin", "Jobs");
+        write("jobs/Jobs.java", jobs.replace("++count", "missing"));
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        engine.reload();
+        assertEquals("edited 2", get("/admin"), log::toString);
+        assertEquals(404, dispatch("/jobs").status());
+        assertPending("[jobs]");
+
+        write("jobs/Jobs.java", jobs);
+        engine.reload();
+
+        assertEquals("admin 1", get("/jobs"), log::toString);
+        assertEquals("edited 3", get("/admin"), log::toString);
+    }
+
+    @Test
+    void editThatNeedsAnUncompilableNewModuleStaysPendingWithIt() throws IOException {
+        write("jobs/Jobs.java", "package jobs; public final class Jobs { missing }");
+        write("web/Web.java", EDITED_WEB.replace("package web;", "package web;\nimport jobs.Jobs;"));
+        write("state/State.java", FASTER_STATE);
+
+        engine.reload();
+
+        assertEquals("hello 11 2 2", get("/web"), log::toString);
+        assertPending("[jobs, web]");
+    }
+
+    @Test
+    void uneditedModuleThatLostItsImportRejectsEveryEdit() throws IOException {
+        write("web/Web.java", WEB.replace("package web;", "package web;\nimport admin.Admin;"));
+        engine.reload();
+        delete("admin/Admin.java");
+        write("state/State.java", FASTER_STATE);
+
+        engine.reload();
+
+        assertEquals("hello 2 2 1", get("/web"), log::toString);
+        assertEquals("admin 2", get("/admin"), log::toString);
+        assertTrue(log.contains(ABORTED), log::toString);
+    }
+
+    @Test
+    void cycleWithTheRunningVersionOfAPendingModuleIsRejected() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("package greeting;", "package greeting;\nimport web.Web;"));
+        write("web/Web.java", "package web; public final class Web { missing }");
+
+        engine.reload();
+
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR dependency cycle:")), log::toString);
+        assertTrue(log.getLast().startsWith("profile: cycle-rejected"), log::toString);
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+    }
+
+    @Test
+    void failingConstructorRejectsTheOtherEditsToo() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("{ this.state = state; }",
+                "{ this.state = state; if (true) throw new IllegalStateException(); }"));
+        write("web/Web.java", BROKEN_WEB);
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+
+        engine.reload();
+
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+        assertEquals("admin 2", get("/admin"), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload:")), log::toString);
+        assertTrue(log.stream().noneMatch(line -> line.startsWith("pending:")), log::toString);
     }
 
     @Test
@@ -374,11 +532,15 @@ class ContentReloadTest {
                 && line.contains("removed=[admin]")), log::toString);
     }
 
-    /** Used outputs leave the staging directory, so a module compiled twice would leave one behind. */
-    private void assertEveryCompiledOutputWasUsed() throws IOException {
+    /** Used outputs leave the staging directory; those of failed or repeated compilations stay. */
+    private void assertUnusedOutputs(String... modules) throws IOException {
         try (Stream<Path> unused = Files.list(directory.resolve("staging"))) {
-            assertEquals(List.of(), unused.toList());
+            assertEquals(List.of(modules), unused.map(output -> output.getFileName().toString().split("-")[0]).toList());
         }
+    }
+
+    private void assertPending(String modules) {
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: " + modules + " ")), log::toString);
     }
 
     private List<String> classesReplacedInPlace() {
