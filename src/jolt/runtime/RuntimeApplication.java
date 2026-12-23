@@ -4,6 +4,8 @@ import jolt.api.BodyCodec;
 import jolt.api.BodyDecodeException;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
+import jolt.spi.Dependencies;
+import jolt.spi.Dependency;
 import jolt.spi.HttpHandler;
 import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
@@ -16,19 +18,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /** Stable, reflection-free bean and route table populated by generated code. */
 final class RuntimeApplication {
     private static final List<String> METHOD_ORDER = List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE");
 
-    private final Map<String, RegisteredBean> beans = new HashMap<>();
+    /** In module order and, within a module, in the order of the declarations. */
+    private final SequencedMap<String, RegisteredBean> beans = new LinkedHashMap<>();
     private final Map<RouteKey, RegisteredRoute> routes = new LinkedHashMap<>();
     private final List<Context> contexts = new ArrayList<>();
-    private final Map<String, BeanDeclaration<?>> declaredBeans = new LinkedHashMap<>();
+    private final List<BeanDeclaration<?>> declaredBeans = new ArrayList<>();
     private final List<RouteDeclaration<?>> declaredRoutes = new ArrayList<>();
+    private final List<ReferenceSwitch> referenceSwitches = new ArrayList<>();
     private boolean sealed;
 
     RuntimeApplication retaining(Set<String> modules) {
@@ -51,30 +58,72 @@ final class RuntimeApplication {
         bootstrap.initialize(context);
     }
 
-    /** Creates the declared objects, in the order of their declarations, and then registers the declared routes. */
-    void createObjects() throws Throwable {
+    /**
+     * Creates the declared objects, each after its dependencies, and then registers the declared routes. The preserved
+     * objects keep their references to the running application until {@link #switchReferences}.
+     */
+    void createObjects(List<String> moduleOrder) throws Throwable {
         requireMutable();
-        requireDependencies();
-        for (BeanDeclaration<?> bean : declaredBeans.values())
-            beans.put(bean.type().getName(), new RegisteredBean(bean.module(), bean.factory().create()));
+        List<ObjectGraph.Node> listed = moduleOrder.stream().flatMap(this::nodesOf).toList();
+        // Constructors can change objects of the running application, so wiring errors are found before any of them runs.
+        ObjectGraph graph = new ObjectGraph(listed);
+        declaredRoutes.forEach(declared -> requireCodecs(declared, graph));
+
+        List<RegisteredBean> preserved = List.copyOf(beans.values());
+        Map<String, BeanDeclaration<?>> declarations = new HashMap<>();
+        declaredBeans.forEach(bean -> declarations.put(bean.node().type(), bean));
+        for (String type : graph.creationOrder())
+            if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph));
+        for (ObjectGraph.Node node : listed) beans.putLast(node.type(), beans.get(node.type()));
+
         declaredRoutes.forEach(this::register);
+        for (RegisteredBean bean : preserved)
+            for (ImplementationReference reference : bean.references())
+                referenceSwitches.add(new ReferenceSwitch(reference, implementationOf(reference.type(), graph)));
         contexts.forEach(Context::detach);
         contexts.clear();
         declaredBeans.clear();
         declaredRoutes.clear();
     }
 
-    /** Constructors can change objects of the running application, so wiring errors are found before any of them runs. */
-    private void requireDependencies() {
-        declaredBeans.values().forEach(bean -> requireDeclared(bean.dependencies(), bean.type()));
-        declaredRoutes.forEach(declared -> requireDeclared(declared.codecs(), declared.controller()));
+    /** Makes the preserved objects use this application. It cannot fail, so that it can be part of the publication. */
+    void switchReferences() {
+        for (ReferenceSwitch change : referenceSwitches) change.reference().switchTo(change.implementation());
     }
 
-    private void requireDeclared(List<Class<?>> types, Class<?> consumer) {
-        for (Class<?> type : types)
-            if (!beans.containsKey(type.getName()) && !declaredBeans.containsKey(type.getName()))
-                throw new IllegalStateException("no bean of type " + type.getName()
-                        + " required by " + consumer.getName());
+    private Stream<ObjectGraph.Node> nodesOf(String module) {
+        return Stream.concat(
+                beans.values().stream().filter(bean -> bean.module().equals(module)).map(RegisteredBean::node),
+                declaredBeans.stream().filter(bean -> bean.module().equals(module)).map(BeanDeclaration::node));
+    }
+
+    private static void requireCodecs(RouteDeclaration<?> declared, ObjectGraph graph) {
+        for (Class<?> codec : declared.codecs())
+            if (!graph.contains(codec.getName()))
+                throw new IllegalStateException("no bean of type " + codec.getName()
+                        + " required by " + declared.controller().getName());
+    }
+
+    private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph) throws Throwable {
+        List<ImplementationReference> references = new ArrayList<>();
+        Object instance = bean.factory().create(new Dependencies() {
+            @Override
+            public <T> T require(Class<T> type) { return beanOf(type); }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> Supplier<T> reference(String type) {
+                ImplementationReference reference =
+                        new ImplementationReference(type, implementationOf(type, graph));
+                references.add(reference);
+                return (Supplier<T>) reference;
+            }
+        });
+        return new RegisteredBean(bean.module(), bean.node(), references, instance);
+    }
+
+    private Object implementationOf(String type, ObjectGraph graph) {
+        return beans.get(graph.implementationOf(type)).instance();
     }
 
     private <T> void register(RouteDeclaration<T> declared) {
@@ -209,13 +258,12 @@ final class RuntimeApplication {
         private void detach() { application = null; }
 
         @Override
-        public <T> void declare(Class<T> type, List<Class<?>> dependencies, ObjectFactory<T> factory) {
+        public <T> void declare(Class<T> type, List<String> interfaces, List<Dependency> dependencies,
+                                ObjectFactory<T> factory) {
             RuntimeApplication application = application();
             application.requireMutable();
-            BeanDeclaration<T> bean = new BeanDeclaration<>(module, type, dependencies, factory);
-            if (application.beans.containsKey(type.getName())
-                    || application.declaredBeans.putIfAbsent(type.getName(), bean) != null)
-                throw new IllegalStateException("duplicate bean type " + type.getName());
+            application.declaredBeans.add(new BeanDeclaration<>(module,
+                    new ObjectGraph.Node(type.getName(), interfaces, dependencies), factory));
         }
 
         @Override
@@ -263,9 +311,10 @@ final class RuntimeApplication {
         }
     }
 
-    private record RegisteredBean(String module, Object instance) {}
-    private record BeanDeclaration<T>(String module, Class<T> type, List<Class<?>> dependencies,
-                                      ObjectFactory<T> factory) {}
+    private record RegisteredBean(String module, ObjectGraph.Node node, List<ImplementationReference> references,
+                                  Object instance) {}
+    private record BeanDeclaration<T>(String module, ObjectGraph.Node node, ObjectFactory<T> factory) {}
+    private record ReferenceSwitch(ImplementationReference reference, Object implementation) {}
     private record RouteDeclaration<T>(Class<T> controller, List<Class<?>> codecs, Consumer<T> registration) {}
     private record RouteKey(String method, String path) {}
     private record RegisteredRoute(String module, HttpHandler handler) {}

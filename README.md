@@ -162,9 +162,20 @@ public final class BillingService {
 }
 ```
 
-Dependencies in lower source modules are retrieved by generated, typed code.
-Dependencies declared in the same module are constructed in dependency order.
-Constructor cycles are compile errors.
+A parameter whose type is a class receives the object of exactly that class, from
+the same module or a lower one. A parameter whose type is an interface receives
+the only object that implements it, from any module, also one above:
+
+```java
+@Service
+public final class Orders {
+    public Orders(Notifier notifier) { ... }  // implemented in another module
+}
+```
+
+When the implementing module is recreated, `Orders` keeps its state and uses the
+new implementation. A missing implementation, several of them, or a cycle between
+objects rejects the application.
 
 ### Controllers and routes
 
@@ -205,7 +216,7 @@ bootstrap for `state` declares its service and how to create it:
 
 ```java
 return context -> {
-    context.declare(VisitorStore.class, List.of(), () -> new VisitorStore());
+    context.declare(VisitorStore.class, List.of(), List.of(), dependencies -> new VisitorStore());
 };
 ```
 
@@ -213,8 +224,8 @@ The `greeting` bootstrap also declares a dependency on the lower module:
 
 ```java
 return context -> {
-    context.declare(GreetingService.class, List.of(VisitorStore.class),
-            () -> new GreetingService(context.require(VisitorStore.class)));
+    context.declare(GreetingService.class, List.of(), List.of(new OnClass(VisitorStore.class)),
+            dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 };
 ```
 
@@ -222,16 +233,20 @@ The `web` bootstrap also declares the routes of its controller:
 
 ```java
 return context -> {
-    context.declare(DashboardController.class, List.of(GreetingService.class),
-            () -> new DashboardController(context.require(GreetingService.class)));
+    context.declare(DashboardController.class, List.of(), List.of(new OnClass(GreetingService.class)),
+            dependencies -> new DashboardController(dependencies.require(GreetingService.class)));
     context.declareRoutes(DashboardController.class, List.of(DemoJsonCodec.class), controller -> {
         context.route("GET", "/api/greet", request -> controller.greet(request));
     });
 };
 ```
 
-Jolt collects the declarations of all modules and checks that every dependency
-exists. Only then does it create the objects and register the routes.
+The first list names the interfaces that the object implements. For a parameter
+whose type is an interface, the bootstrap also contains a class that forwards
+its methods to the current implementation.
+
+Jolt collects the declarations of all modules and finds the object for every
+dependency. Only then does it create the objects and register the routes.
 
 The actual generated file is placed in that module's compilation output under
 `work/out/`. Jolt loads it through the module classloader and calls its
@@ -244,7 +259,7 @@ reflective application discovery or invocation.
 |---|---|---|
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules and their transitive dependents | Lower unaffected layers survive |
-| Module deleted, and imported by no other | Remove it with its beans and routes | Other modules survive |
+| Module deleted, imported by no other, and without the only implementation of an interface that another needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
@@ -345,7 +360,8 @@ Jolt is available under the [MIT License](LICENSE).
 
 - Source modules and top-level packages are intentionally coupled.
 - Dependency discovery is a small import parser, not a full Java frontend.
-- Only singleton services and exact-type constructor injection are supported.
+- Only singleton services are supported. A constructor cannot ask for a list of
+  the implementations of an interface.
 - Routing supports exact paths only; path parameters are not implemented.
 - Core provides a codec SPI but no general JSON or XML implementation.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a

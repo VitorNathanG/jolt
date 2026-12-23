@@ -39,43 +39,33 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can use an implementation from a module it does not import,
-hide its internals, and release its resources, and when a minimal application
+Done when a module can ask for one or all implementations of an interface, hide
+its internals, and release its resources, and when a minimal application
 without HTTP runs from a release build.
 
 ### Interfaces between modules
 
-A module can depend on an interface that a module above it implements. The
-following design is agreed:
+A module can depend on an interface that any module implements. It receives a
+stable reference, which forwards each call to the current implementation and
+preserves the consumer when that is recreated. The following design is agreed for
+the rest:
 
-- The consumer receives a stable reference: a generated class that implements the
-  interface and forwards each call to the current implementation. Recreating the
-  implementing module changes the target and preserves the consumer.
 - A constructor parameter can ask for the implementation itself, for example with
   `@Direct`. Its module is then recreated together with the implementing one.
-- A parameter can ask for a list of all implementations. A parameter for a single
-  one rejects the application if there is none or more than one.
-- Objects are created in the order of their own dependencies, which can differ
-  from the order in which modules are compiled.
-- A cycle between objects rejects the application, although a reference could
-  hide it.
+- A parameter can ask for a list of all implementations.
 - Stable references exist only in development. A release passes the implementation
   itself. Code that depends on its concrete type or identity must ask for it
   directly.
 - Generated classes have reserved names. A clash with an application class is a
   compilation error that names both.
-- An object that the consumer keeps from an implementation, such as a session,
-  still belongs to the old version after a reload.
 
 Outstanding work:
 
-- [ ] Specify and implement stable and direct references between modules.
+- [ ] Specify and implement direct references between modules.
 - [ ] Specify lists of implementations: their order, and what a reload that adds
   or removes an implementation does to the consumer.
 - [ ] Define when the target of a reference changes for requests that are running
   during a reload.
-- [ ] Define references to interfaces that no application module owns, such as
-  those of the JDK or a library.
 
 ### Boundaries and identity
 
@@ -225,7 +215,7 @@ supports the Java that applications and Jolt's generated code need.
 Replacing methods in place stays in development because it preserves the state of
 the edited module.
 
-- [ ] Reconsider replacement in place once stable references make recreating a
+- [ ] Reconsider replacement in place, because stable references make recreating a
   module cheaper.
 - [ ] Avoid compiling the dependents of a recreated module when its API did not
   change. Compilation takes most of the time of a reload.

@@ -1,0 +1,13 @@
+package jolt.spi;
+
+/** What one constructor parameter asks for. */
+public sealed interface Dependency {
+    /** The object of exactly this class. */
+    record OnClass(Class<?> type) implements Dependency {}
+
+    /**
+     * The only object that implements an interface. The type is written with its type arguments and without
+     * annotations, as in the declarations of the objects that implement it.
+     */
+    record OnInterface(String type) implements Dependency {}
+}

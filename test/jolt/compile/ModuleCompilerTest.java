@@ -14,6 +14,7 @@ import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Compiles modules whose files do not exist on disk. */
@@ -60,6 +61,53 @@ class ModuleCompilerTest {
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Closed                 | a sealed interface cannot be injected",
+            "java.util.Comparator   | an injected generic interface needs type arguments",
+            "java.util.Comparator<?> | a type argument of an injected interface must not be a wildcard",
+            "java.util.Comparator<V> | an injected interface must not contain unresolved type variables",
+            "R                      | an injected interface must not be a type variable",
+            "Finalized              | an interface that declares finalize() cannot be injected",
+            "Cloned                 | clone() of an injected interface can only throw CloneNotSupportedException",
+            "Overloaded<String>     | the type arguments make overloads of put conflict",
+            "Inherited              | the type arguments make overloads of put conflict",
+            "Mixed<String>          | the type arguments make overloads of put conflict",
+            "Erased<java.util.List<String>> | the type arguments make overloads of put conflict",
+            "Bounded<String[]>      | the type arguments make an array the bound of a type variable of use",
+            "Hidden                 | an injected interface must be accessible",
+            "java.util.Comparator<Hidden> | an injected interface must be accessible",
+            "HiddenResult           | the types of use must be accessible",
+            "HiddenBound            | the types of use must be accessible"})
+    void interfaceWithoutPossibleReferenceIsAnError(String type, String reason) throws URISyntaxException {
+        List<String> errors = compile("""
+                package state;
+                @jolt.api.Service public class Store<V, R extends Runnable> {
+                public Store(
+                %s parameter) {}
+                sealed interface Closed permits Only {}
+                record Only() implements Closed {}
+                interface Finalized { void finalize(); }
+                interface Cloned { Object clone() throws Exception; }
+                interface Sink<T> { void put(T value); }
+                interface TextSink { void put(String value); }
+                interface ObjectSink { void put(Object value); }
+                interface Inherited extends Sink<String>, TextSink {}
+                interface Mixed<T> extends Sink<T>, ObjectSink {}
+                interface Overloaded<T> { void put(T value); void put(String value); }
+                interface Erased<T> { void put(T value); void put(java.util.List<Integer> value); }
+                interface Bounded<T> { <S extends T> void use(S item); }
+                private interface Hidden {}
+                interface HiddenResult { Hidden use(); }
+                interface HiddenBound { <T extends Hidden> void use(); }
+                }
+                """.formatted(type), directory.resolve("out"));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(source() + ":4:"), errors::toString);
+        assertTrue(errors.getFirst().contains(reason), errors::toString);
     }
 
     /** Nesting this deep overflows javac's stack, which it does not report as a diagnostic. */

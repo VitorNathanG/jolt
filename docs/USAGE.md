@@ -94,12 +94,67 @@ public final class GreetingService {
 }
 ```
 
-Constructor parameters are required dependencies. Jolt creates same-module
-services in dependency order and obtains dependencies exported by lower
-modules. Dependencies are matched by their exact Java type.
+Constructor parameters are required dependencies. Jolt creates every object after
+its dependencies. A parameter whose type is a class receives the object of exactly
+that class.
 
 A constructor may declare checked exceptions. If it throws, the application does
 not start, or the reload is rejected.
+
+### Interfaces
+
+A parameter whose type is an interface receives the only service or controller
+that implements it. The implementation can be in any module, also in one that
+imports the module of the consumer:
+
+```java
+package state;
+
+public interface Notifier {
+    void send(String text);
+}
+```
+
+```java
+package state;
+
+@Service
+public final class Orders {
+    public Orders(Notifier notifier) { ... }
+}
+```
+
+```java
+package mail;
+
+import state.Notifier;
+
+@Service
+public final class MailNotifier implements Notifier { ... }
+```
+
+- Type arguments count. `Repository<Order>` and `Repository<User>` are different
+  interfaces, and each needs its own implementation.
+- The application does not start, or the reload is rejected, if no object
+  implements the interface, if several do, or if objects need each other in a
+  cycle.
+- The consumer receives a reference that forwards every call, not the
+  implementation itself. A cast to the implementing class fails. `equals` and
+  `hashCode` belong to the reference, so they do not change after a reload.
+- When only the implementation is recreated, the consumer survives and uses the
+  new one from the next request on. Results that it stored earlier, such as a
+  session, still belong to the old one.
+- The constructors of a reload that has not been published yet can call surviving
+  objects. Those still use the old implementation.
+
+Some interfaces cannot be a parameter, and the compiler reports the reason:
+
+- sealed interfaces and those that declare `finalize()`;
+- generic interfaces without type arguments, with a wildcard as one, or with type
+  variables in them, and a type variable in place of the interface;
+- interfaces that use types to which the package of the module has no access;
+- interfaces whose methods cannot be written with the given type arguments, for
+  example because two overloads conflict.
 
 ## Controllers
 
@@ -247,17 +302,21 @@ Jolt chooses the smallest safe reload for each source change.
   case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
 - Deleting a module that no other module imports removes it, and its routes
-  return `404 Not Found`. Deleting one that is still imported rejects the reload.
+  return `404 Not Found`. Deleting one that is still imported, or that has the only
+  implementation of an interface that another one needs, rejects the reload.
 - An edited module that does not compile keeps its running version, and a new one
   is left out. The other edits are applied, and the log lists the module as
-  pending. Its edit is tried again at every reload.
+  pending. Its edit is tried again at every reload. The running version still
+  counts as an implementation of its interfaces, so moving an implementation out
+  of it can reject the reload.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
   cycle or a failure while the new application starts. Every edit then waits for
   the fix.
 - When you rename a module that no other module imports and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
-  until the new version compiles.
+  until the new version compiles. If the old one had the only implementation of an
+  interface that another module needs, the reload is rejected instead.
 - If sources cannot be read, Jolt reports it once and tries again until they can.
   A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.
@@ -275,10 +334,10 @@ The practical rule is that in-memory state survives only while the module
 classloader that owns it survives. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
-constructor or initializer calls a method or lambda, in the same module or a
-lower one, and an edit changes that method, lambda, or a private constant it
-uses, surviving objects and static fields keep the old result. Restart Jolt, or
-also edit the constructor or initializer, to compute it again.
+constructor or initializer calls a method or lambda of any module, and an edit
+changes that method, lambda, or a private constant it uses, surviving objects and
+static fields keep the old result. Restart Jolt, or also edit the constructor or
+initializer, to compute it again.
 
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.
@@ -324,8 +383,8 @@ Jolt starts or while the integration suite runs.
 - Source modules are coupled to top-level Java package names.
 - External classpath dependencies are not yet configurable; applications can
   use the JDK, Jolt, and other discovered source modules.
-- Dependency injection supports singleton beans and exact-type constructor
-  dependencies.
+- Dependency injection supports singleton beans. A constructor cannot ask for a
+  list of the implementations of an interface.
 - Routing uses exact paths and has no path-parameter binding.
 - Core provides a codec SPI but no bundled general-purpose serializer.
 - Jolt has no production configuration, persistence, security, graceful

@@ -26,7 +26,6 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.MirroredTypeException;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import java.lang.annotation.Annotation;
@@ -48,6 +47,8 @@ final class ApplicationModelReader {
     private final TypeMirror stringType;
     private final ProcessorDiagnostics diagnostics;
     private String moduleName;
+    private TypeRules rules;
+    private ReferenceReader references;
 
     ApplicationModelReader(Types types, Elements elements, ProcessorDiagnostics diagnostics) {
         this.types = types;
@@ -61,6 +62,8 @@ final class ApplicationModelReader {
 
     Map<String, BeanModel> read(RoundEnvironment round, String moduleName) {
         this.moduleName = moduleName;
+        rules = new TypeRules(elements, moduleName);
+        references = new ReferenceReader(types, elements, rules, diagnostics);
         Map<String, BeanModel> beans = new LinkedHashMap<>();
         collect(round.getElementsAnnotatedWith(Service.class), false, beans);
         collect(round.getElementsAnnotatedWith(Controller.class), true, beans);
@@ -79,10 +82,10 @@ final class ApplicationModelReader {
                 diagnostics.error(type, "a class cannot be both @Service and @Controller");
                 continue;
             }
-            List<String> dependencies = constructorDependencies(type);
+            List<DependencyModel> dependencies = constructorDependencies(type);
             if (dependencies == null) continue;
-            beans.put(typeName, new BeanModel(type, typeName, dependencies,
-                    controller ? routesOf(type) : List.of()));
+            beans.put(typeName, new BeanModel(type, typeName, List.copyOf(references.interfacesOf(type)),
+                    dependencies, controller ? routesOf(type) : List.of()));
         }
     }
 
@@ -99,7 +102,7 @@ final class ApplicationModelReader {
         return type;
     }
 
-    private List<String> constructorDependencies(TypeElement type) {
+    private List<DependencyModel> constructorDependencies(TypeElement type) {
         List<ExecutableElement> constructors = type.getEnclosedElements().stream()
                 .filter(element -> element.getKind() == ElementKind.CONSTRUCTOR)
                 .map(ExecutableElement.class::cast)
@@ -114,9 +117,20 @@ final class ApplicationModelReader {
             diagnostics.error(constructor, "the Jolt bean constructor must be public");
             return null;
         }
-        return constructor.getParameters().stream()
-                .map(parameter -> types.erasure(parameter.asType()).toString())
-                .toList();
+        List<DependencyModel> dependencies = new ArrayList<>();
+        for (VariableElement parameter : constructor.getParameters()) {
+            DependencyModel dependency = dependencyOf(parameter);
+            if (dependency == null) return null;
+            dependencies.add(dependency);
+        }
+        return dependencies;
+    }
+
+    private DependencyModel dependencyOf(VariableElement parameter) {
+        TypeMirror type = types.erasure(parameter.asType());
+        if (!references.isInterface(type)) return new DependencyModel.OnClass(rules.nameOf(type));
+        ReferenceModel reference = references.read(parameter);
+        return reference == null ? null : new DependencyModel.OnInterface(reference);
     }
 
     private List<RouteModel> routesOf(TypeElement controller) {
@@ -216,7 +230,7 @@ final class ApplicationModelReader {
             TypeMirror type = parameter.asType();
             ParameterKind kind = rawBodyKind(type);
             if (kind == ParameterKind.TYPED_BODY) {
-                if (!isConcrete(type)) {
+                if (!rules.isConcrete(type)) {
                     diagnostics.error(parameter, "@Body types must not contain unresolved type variables");
                     return null;
                 }
@@ -225,7 +239,7 @@ final class ApplicationModelReader {
                     return null;
                 }
             }
-            if (!isAccessiblePayload(type)) {
+            if (!rules.isAccessible(type)) {
                 diagnostics.error(parameter, "@Body types must be accessible from the generated module bootstrap");
                 return null;
             }
@@ -252,11 +266,11 @@ final class ApplicationModelReader {
             diagnostics.error(method, "the top-level HttpResponse body type must not be a wildcard");
             return null;
         }
-        if (!isConcrete(body)) {
+        if (!rules.isConcrete(body)) {
             diagnostics.error(method, "HttpResponse body types must not contain unresolved type variables");
             return null;
         }
-        if (!isAccessiblePayload(body)) {
+        if (!rules.isAccessible(body)) {
             diagnostics.error(method, "HttpResponse body types must be accessible from the generated module bootstrap");
             return null;
         }
@@ -267,56 +281,6 @@ final class ApplicationModelReader {
         if (!(returnType instanceof DeclaredType declared)) return false;
         if (declared.getTypeArguments().isEmpty()) return false;
         return rawBodyKind(declared.getTypeArguments().getFirst()) == ParameterKind.RAW_BYTES;
-    }
-
-    private boolean isConcrete(TypeMirror type) {
-        return switch (type.getKind()) {
-            case TYPEVAR -> false;
-            case ARRAY -> isConcrete(((ArrayType) type).getComponentType());
-            case DECLARED -> {
-                DeclaredType declared = (DeclaredType) type;
-                yield (declared.getEnclosingType().getKind() == TypeKind.NONE
-                        || isConcrete(declared.getEnclosingType()))
-                        && declared.getTypeArguments().stream().allMatch(this::isConcrete);
-            }
-            case WILDCARD -> {
-                WildcardType wildcard = (WildcardType) type;
-                yield (wildcard.getExtendsBound() == null || isConcrete(wildcard.getExtendsBound()))
-                        && (wildcard.getSuperBound() == null || isConcrete(wildcard.getSuperBound()));
-            }
-            default -> true;
-        };
-    }
-
-    private boolean isAccessiblePayload(TypeMirror type) {
-        return switch (type.getKind()) {
-            case ARRAY -> isAccessiblePayload(((ArrayType) type).getComponentType());
-            case DECLARED -> {
-                DeclaredType declared = (DeclaredType) type;
-                TypeElement element = (TypeElement) declared.asElement();
-                boolean accessible = accessibleElement(element)
-                        && (declared.getEnclosingType().getKind() == TypeKind.NONE
-                        || isAccessiblePayload(declared.getEnclosingType()))
-                        && declared.getTypeArguments().stream().allMatch(this::isAccessiblePayload);
-                yield accessible;
-            }
-            case WILDCARD -> {
-                WildcardType wildcard = (WildcardType) type;
-                yield (wildcard.getExtendsBound() == null || isAccessiblePayload(wildcard.getExtendsBound()))
-                        && (wildcard.getSuperBound() == null || isAccessiblePayload(wildcard.getSuperBound()));
-            }
-            default -> true;
-        };
-    }
-
-    private boolean accessibleElement(TypeElement element) {
-        for (Element current = element; current instanceof TypeElement type; current = current.getEnclosingElement()) {
-            Set<Modifier> modifiers = type.getModifiers();
-            if (modifiers.contains(Modifier.PRIVATE)) return false;
-            if (!modifiers.contains(Modifier.PUBLIC)
-                    && !elements.getPackageOf(type).getQualifiedName().contentEquals(moduleName)) return false;
-        }
-        return true;
     }
 
     private String codecType(Element element, Class<? extends Annotation> annotationType) {
@@ -340,7 +304,7 @@ final class ApplicationModelReader {
             diagnostics.error(element, "format codec must be a concrete BodyCodec class");
             return null;
         }
-        if (!accessibleElement(codecElement)) {
+        if (!rules.isAccessible(codecElement)) {
             diagnostics.error(element, "format codec must be accessible from the generated module bootstrap");
             return null;
         }

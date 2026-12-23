@@ -17,7 +17,8 @@ state. It combines two mechanisms:
 
 The second mechanism is scoped by a directed acyclic graph of source modules.
 If a module needs replacement, Jolt replaces that module and everything that
-can hold references to it. Dependencies below it remain alive.
+can use its classes. Dependencies below it remain alive, also when they use an
+object of the replaced module through an interface.
 
 This is deliberately narrower than Spring Boot DevTools, Quarkus, or a complete
 application server. The PoC owns one HTTP listener, a small programming model,
@@ -59,8 +60,9 @@ web -> greeting -> state
 ```
 
 Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
-happens in reverse. A live upper object can reference a lower object, but a
-lower object cannot reference upward without creating a rejected graph cycle.
+happens in reverse. An upper object can reference a lower object directly. A lower
+object can use an upper one only through an interface, by a reference that
+survives the replacement of the upper module.
 
 ## 3. Application programming model
 
@@ -75,7 +77,8 @@ and body formats are described by source-retained annotations:
 
 Dependencies are public constructor parameters. The annotation processor
 orders same-module construction, generates typed access to dependencies from
-lower modules, and registers controller routes as direct method references.
+lower modules and references to implementations of interfaces from any module,
+and registers controller routes as direct method references.
 
 ### 3.1 `VisitorStore`
 
@@ -208,7 +211,8 @@ which verifies at compile time that:
 - beans are public concrete classes;
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
-- constructor dependencies inside a module are acyclic;
+- constructor dependencies on classes inside a module are acyclic;
+- a reference can be generated for each interface that a constructor asks for;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -232,9 +236,27 @@ service or controller. It declares each object with its dependencies and a direc
 constructor call:
 
 ```java
-context.declare(GreetingService.class, List.of(VisitorStore.class),
-        () -> new GreetingService(context.require(VisitorStore.class)));
+context.declare(GreetingService.class, List.of(), List.of(new OnClass(VisitorStore.class)),
+        dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 ```
+
+The first list has the names of all interfaces that the class implements, with
+their type arguments. For each distinct interface that the constructors of the
+module ask for, the bootstrap contains a class that forwards its methods:
+
+```java
+context.declare(Orders.class, List.of(), List.of(new OnInterface("state.Notifier")),
+        dependencies -> new Orders(new Reference0(dependencies.reference("state.Notifier"))));
+
+private static final class Reference0 implements state.Notifier {
+    private final Supplier<state.Notifier> implementation;
+    ...
+    public void send(String p0) { implementation.get().send(p0); }
+}
+```
+
+It forwards `toString`, but not `equals` and `hashCode`, so its identity does not
+change with the implementation.
 
 It also declares the routes of each controller with the codecs that they use:
 
@@ -281,15 +303,25 @@ Tier 1.
 the small `ModuleContext` SPI used by generated code.
 
 Loading a module only collects its declarations. Once all modules are loaded, the
-container checks that every dependency and codec was declared or is preserved,
-creates the objects, and registers the routes. Constructors can change preserved
-objects, so these wiring errors are found before any constructor runs.
+container creates the objects and registers the routes. Constructors can change
+preserved objects, so wiring errors are found before any constructor runs.
+[`ObjectGraph`](../src/jolt/runtime/ObjectGraph.java) resolves the whole
+application, preserved and new objects together, and rejects it if a dependency
+has no object, an interface has several implementations, or objects form a cycle.
+It orders each object after its dependencies, which can differ from the order of
+the modules.
+
+Each interface parameter has an
+[`ImplementationReference`](../src/jolt/runtime/ImplementationReference.java), which
+holds the current implementation. References of new objects are complete before
+their constructor runs. Those of preserved objects are switched together with the
+publication of the new snapshot, after everything that can fail.
 
 Beans are keyed internally by fully qualified type name. The generated code
 still calls a generic, typed API:
 
 ```java
-context.require(VisitorStore.class)
+dependencies.require(VisitorStore.class)
 ```
 
 There is no user-authored string key or cast. A name key is necessary because
@@ -336,7 +368,9 @@ module. `dependentsOf` computes the upward affected set for Tier 2.
 `changesTo` compares two graphs by module name, imports, and the path and text of
 every source file. Added modules count as changed. An importer of a removed module
 loses that import, so it counts as changed too, and the dependents of the changed
-modules cover everything that a removal affects.
+modules cover everything that must be compiled again. An object that loses the
+only implementation of an interface is found later, when the container resolves
+the application.
 
 ## 7. Compilation
 
@@ -472,9 +506,10 @@ participates in classification.
 
 Known limits:
 
-- A constructor or initializer may call a method or lambda in the same module or
-  a lower one. If a Tier 1 reload changes that method, lambda, or a private
-  constant it uses, existing objects and static fields keep the old result.
+- A constructor or initializer may call a method or lambda of any module, also of
+  an upper one through an interface. If a Tier 1 reload changes that method,
+  lambda, or a private constant it uses, existing objects and static fields keep
+  the old result.
 - Values that methods stored before the edit stay stored, and a method already
   running finishes with the old code.
 - Swapping two lambdas or anonymous classes of the same shape inside one method
@@ -524,8 +559,9 @@ For any other change:
    candidate snapshot.
 5. Move staged outputs to unique versioned output directories.
 6. Create candidate loaders and collect the generated declarations, bottom-up.
-   Then create the objects and register the routes, in the same order.
-7. Seal the candidate container and atomically publish the complete snapshot.
+   Then resolve all dependencies, create the objects, and register the routes.
+7. Seal the candidate container. Switch the references of preserved objects to the
+   new implementations and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -545,7 +581,7 @@ code counts as such a failure. In each case the active snapshot keeps serving.
 Failed candidate output versions are deleted.
 
 Application constructors can still cause arbitrary external side effects or
-mutate preserved lower-module objects. Jolt can make publication transactional,
+mutate preserved objects. Jolt can make publication transactional,
 but it cannot roll back user code side effects.
 
 ## 12. Profiling
@@ -629,8 +665,11 @@ that uses `jolt.spi`.
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
 | `ModuleLoader` | Enforce the module graph through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
+| `ObjectGraph` | Object for each dependency, creation order, and wiring errors |
+| `ImplementationReference` | Current implementation of an interface for one parameter |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |
 | `ApplicationModelReader` / `BeanOrderer` | Compile-time model validation and dependency order |
+| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, and which types generated code can use |
 | `BootstrapGenerator` | Deterministic direct-wiring source generation |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
 | `jolt.api` | Source annotations and stable HTTP value types |
@@ -652,7 +691,8 @@ The implementation depends on these invariants:
 4. Stable/request boundary types are parent-loaded.
 5. Wiring changes alter the generated bootstrap ABI.
 6. Tier 1 never changes a class schema.
-7. Tier 2 drops every possible upward holder of a replaced type.
+7. Tier 2 replaces every module that can use a replaced class, and switches every
+   reference of a preserved object to the new implementation.
 8. Failed staging never mutates active code.
 9. Route and bean replacement is atomic relative to request dispatch.
 10. The HTTP socket is owned outside the reloadable graph.
@@ -682,9 +722,16 @@ Change detection and reloads have these limits:
   a cycle blocks every edit until it is fixed.
 - Edits applied without a held module may be only part of a change that spans
   modules. A module removed in the same reload, and imported by no other, stays
-  removed, also when its renamed version is held back.
+  removed, also when its renamed version is held back. If it had the only
+  implementation of an interface that another module needs, the reload is
+  rejected.
 - The running version of a held module can conflict with the other edits, for
-  example through an API, a route, or an import cycle. The reload is then rejected.
+  example through an API, a route, an import cycle, or an implementation that
+  moved to another module. The reload is then rejected.
+- A thread of the application can see several references change one after the other
+  when a reload is published. Requests cannot.
+- Objects that a preserved consumer obtained from a replaced implementation, or
+  results that it stored, are not updated.
 - An error in one module can cause errors in the edited modules that import it,
   which are then held back too.
 - A failure inside `javac`, such as lack of memory, counts as a compilation error

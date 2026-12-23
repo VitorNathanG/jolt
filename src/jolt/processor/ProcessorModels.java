@@ -2,22 +2,63 @@ package jolt.processor;
 
 import javax.lang.model.element.TypeElement;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Immutable compile-time application model shared by analysis and generation. */
-record BeanModel(TypeElement origin, String typeName, List<String> dependencies, List<RouteModel> routes) {
+record BeanModel(TypeElement origin, String typeName, List<String> interfaces, List<DependencyModel> dependencies,
+                 List<RouteModel> routes) {
     BeanModel {
+        interfaces = List.copyOf(interfaces);
         dependencies = List.copyOf(dependencies);
         routes = List.copyOf(routes);
     }
 
     String fingerprint() {
-        StringBuilder value = new StringBuilder(part(typeName));
-        dependencies.forEach(dependency -> value.append(part(dependency)));
-        routes.forEach(route -> value.append(part(route.fingerprint())));
-        return value.toString();
+        return part(typeName)
+                + parts(interfaces.stream())
+                + parts(dependencies.stream().map(DependencyModel::fingerprint))
+                + parts(routes.stream().map(RouteModel::fingerprint));
     }
 
     static String part(String value) { return value.length() + ":" + value; }
+
+    private static String parts(Stream<String> values) {
+        return part(values.map(BeanModel::part).collect(Collectors.joining()));
+    }
+}
+
+/** What one constructor parameter asks for. */
+sealed interface DependencyModel {
+    String fingerprint();
+
+    record OnClass(String type) implements DependencyModel {
+        @Override
+        public String fingerprint() { return "class " + type; }
+    }
+
+    record OnInterface(ReferenceModel reference) implements DependencyModel {
+        @Override
+        public String fingerprint() { return "interface " + reference.type(); }
+    }
+}
+
+/** An interface with its type arguments, and the methods that a reference to its implementation forwards. */
+record ReferenceModel(String type, List<ForwardingMethod> methods) {
+    ReferenceModel { methods = List.copyOf(methods); }
+}
+
+record ForwardingMethod(String name, List<TypeParameter> typeParameters, String returnType,
+                        List<String> parameterTypes, List<String> exceptions) {
+    ForwardingMethod {
+        typeParameters = List.copyOf(typeParameters);
+        parameterTypes = List.copyOf(parameterTypes);
+        exceptions = List.copyOf(exceptions);
+    }
+}
+
+record TypeParameter(String name, List<String> bounds) {
+    TypeParameter { bounds = List.copyOf(bounds); }
 }
 
 record RouteModel(String httpMethod, String path, String method, List<ParameterModel> parameters,

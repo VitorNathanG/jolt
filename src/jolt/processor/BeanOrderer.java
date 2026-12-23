@@ -33,6 +33,8 @@ final class BeanOrderer {
         for (BeanModel bean : beans.values()) {
             if (completed.contains(bean.typeName())) continue;
             boolean ready = bean.dependencies().stream()
+                    .filter(DependencyModel.OnClass.class::isInstance)
+                    .map(dependency -> ((DependencyModel.OnClass) dependency).type())
                     .filter(beans::containsKey)
                     .allMatch(completed::contains);
             if (ready) {

@@ -11,6 +11,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -93,10 +94,13 @@ public final class ModuleLayers {
     }
 
     /** Creates the objects and registers the routes of all modules loaded into these layers. */
-    public void createObjects() throws Throwable {
+    public void createObjects(List<String> moduleOrder) throws Throwable {
         requireMutable();
-        application.createObjects();
+        application.createObjects(moduleOrder);
     }
+
+    /** Makes the objects shared with the previous layers use the implementations of these. It cannot fail. */
+    public void switchReferences() { application.switchReferences(); }
 
     private void requireMutable() {
         if (sealed) throw new IllegalStateException("module layers are already sealed");

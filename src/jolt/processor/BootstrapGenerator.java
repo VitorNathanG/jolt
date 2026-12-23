@@ -14,7 +14,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /** Renders the validated application model as direct Java wiring code. */
@@ -48,23 +50,82 @@ final class BootstrapGenerator {
                 .append("  public static jolt.spi.ModuleBootstrap create() {\n")
                 .append("    return context -> {\n");
 
-        beans.forEach(bean -> appendBean(source, bean));
+        Map<ReferenceModel, String> references = referenceClasses(beans);
+        beans.forEach(bean -> appendBean(source, bean, references));
         beans.stream().filter(bean -> !bean.routes().isEmpty()).forEach(bean -> appendRoutes(source, bean));
 
         source.append("    };\n")
                 .append("  }\n")
-                .append("  public static void model_").append(modelHash(beans)).append("() {}\n")
-                .append("}\n");
-        return source.toString();
+                .append("  public static void model_").append(modelHash(beans)).append("() {}\n");
+        references.forEach((reference, name) -> appendReference(source, reference, name));
+        return source.append("}\n").toString();
     }
 
-    private static void appendBean(StringBuilder source, BeanModel bean) {
+    /** Names one generated class for each distinct interface that the constructors ask for. */
+    private static Map<ReferenceModel, String> referenceClasses(List<BeanModel> beans) {
+        Map<ReferenceModel, String> classes = new LinkedHashMap<>();
+        for (BeanModel bean : beans)
+            for (DependencyModel dependency : bean.dependencies())
+                if (dependency instanceof DependencyModel.OnInterface(ReferenceModel reference))
+                    classes.putIfAbsent(reference, "Reference" + classes.size());
+        return classes;
+    }
+
+    private static void appendBean(StringBuilder source, BeanModel bean, Map<ReferenceModel, String> references) {
+        String interfaces = bean.interfaces().stream().map(type -> "\"" + type + "\"")
+                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
+        String declared = bean.dependencies().stream()
+                .map(dependency -> switch (dependency) {
+                    case DependencyModel.OnClass(String type) ->
+                            "new jolt.spi.Dependency.OnClass(" + type + ".class)";
+                    case DependencyModel.OnInterface(ReferenceModel reference) ->
+                            "new jolt.spi.Dependency.OnInterface(\"" + reference.type() + "\")";
+                })
+                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
         String arguments = bean.dependencies().stream()
-                .map(dependency -> "context.require(" + dependency + ".class)")
+                .map(dependency -> switch (dependency) {
+                    case DependencyModel.OnClass(String type) -> "dependencies.require(" + type + ".class)";
+                    case DependencyModel.OnInterface(ReferenceModel reference) ->
+                            "new " + references.get(reference) + "(dependencies.reference(\"" + reference.type() + "\"))";
+                })
                 .collect(Collectors.joining(", "));
-        source.append("      context.declare(").append(bean.typeName()).append(".class, ")
-                .append(classList(bean.dependencies())).append(",\n          () -> new ")
-                .append(bean.typeName()).append('(').append(arguments).append("));\n");
+        source.append("      context.declare(").append(bean.typeName()).append(".class,\n          ")
+                .append(interfaces).append(",\n          ").append(declared)
+                .append(",\n          dependencies -> new ").append(bean.typeName())
+                .append('(').append(arguments).append("));\n");
+    }
+
+    /** A class that passes every call to the current implementation, which can change after a reload. */
+    private static void appendReference(StringBuilder source, ReferenceModel reference, String name) {
+        String supplier = "java.util.function.Supplier<" + reference.type() + ">";
+        source.append("  private static final class ").append(name).append(" implements ")
+                .append(reference.type()).append(" {\n")
+                .append("    private final ").append(supplier).append(" implementation;\n")
+                .append("    private ").append(name).append('(').append(supplier)
+                .append(" implementation) { this.implementation = implementation; }\n")
+                .append("    @java.lang.Override public java.lang.String toString() { return implementation.get().toString(); }\n");
+        reference.methods().forEach(method -> appendForwarding(source, method));
+        source.append("  }\n");
+    }
+
+    private static void appendForwarding(StringBuilder source, ForwardingMethod method) {
+        List<String> arguments = IntStream.range(0, method.parameterTypes().size()).mapToObj(i -> "p" + i).toList();
+        String parameters = IntStream.range(0, arguments.size())
+                .mapToObj(i -> method.parameterTypes().get(i) + " " + arguments.get(i))
+                .collect(Collectors.joining(", "));
+        source.append("    @java.lang.Override public ")
+                .append(typeList(method, type -> type.name() + " extends " + String.join(" & ", type.bounds())))
+                .append(' ').append(method.returnType()).append(' ').append(method.name()).append('(').append(parameters).append(')');
+        if (!method.exceptions().isEmpty())
+            source.append(" throws ").append(String.join(", ", method.exceptions()));
+        source.append(" { ").append(method.returnType().equals("void") ? "" : "return ")
+                .append("implementation.get().").append(typeList(method, TypeParameter::name)).append(method.name())
+                .append('(').append(String.join(", ", arguments)).append("); }\n");
+    }
+
+    private static String typeList(ForwardingMethod method, Function<TypeParameter, String> text) {
+        if (method.typeParameters().isEmpty()) return "";
+        return method.typeParameters().stream().map(text).collect(Collectors.joining(", ", "<", ">"));
     }
 
     private static void appendRoutes(StringBuilder source, BeanModel controller) {
