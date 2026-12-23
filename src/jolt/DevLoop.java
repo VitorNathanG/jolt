@@ -19,8 +19,8 @@ public final class DevLoop {
 
         ReloadEngine reloads = new ReloadEngine(
                 sourceRoot,
-                Files.createDirectories(workRoot.resolve("out")),
-                Files.createDirectories(workRoot.resolve("tmp")),
+                ownDirectory(workRoot.resolve("out")),
+                ownDirectory(workRoot.resolve("tmp")),
                 frameworkJar,
                 DevLoop::log);
 
@@ -45,6 +45,11 @@ public final class DevLoop {
             // An ordinary exit waits for the application's shutdown hooks, which may never finish after a fatal error.
             Runtime.getRuntime().halt(1);
         }
+    }
+
+    /** Reloads read earlier outputs, which another loop in the same directory must not replace. */
+    private static Path ownDirectory(Path parent) throws IOException {
+        return Files.createTempDirectory(Files.createDirectories(parent), "run-");
     }
 
     /** Resolves links, because the watcher does not follow a link given as its root. */

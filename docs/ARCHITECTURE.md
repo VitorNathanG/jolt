@@ -396,8 +396,9 @@ matches the runtime classloader restrictions.
 The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
 class-file API reads the compiled classes for classification.
 
-Compilation output is staged under `work/tmp`. Failed output never replaces
-the last good classes.
+Each process keeps its compilation output in its own directory under `work/out` and
+stages it in one under `work/tmp`. Both remain after it ends. Failed output never
+replaces the last good classes.
 
 ## 8. Module classloaders
 

@@ -181,8 +181,8 @@ build command, without copying Jolt's code.
 - [ ] Report why a candidate selected Tier 1 or Tier 2.
 - [ ] Add configurable JVM arguments, watcher interval, output root, and
   diagnostics options.
-- [ ] Define cleanup of retired output versions and abandoned staging
-  directories.
+- [ ] Define cleanup of retired output versions, the outputs of ended processes, and
+  abandoned staging directories.
 
 ## Other Kinds Of Applications
 

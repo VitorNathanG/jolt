@@ -109,6 +109,36 @@ class DevLoopTest {
         }
     }
 
+    /** The edited module only compiles against the output of its own process. */
+    @Test
+    void anotherLoopInTheSameDirectoryKeepsTheOutputs() throws Exception {
+        Path root = directory.resolve("source");
+        Files.createDirectories(root.resolve("state"));
+        Files.createDirectories(root.resolve("web"));
+        Files.writeString(root.resolve("state/Counter.java"), COUNTER);
+        Files.writeString(root.resolve("web/Web.java"), WEB);
+        Path other = directory.resolve("other");
+        Files.createDirectories(other.resolve("state"));
+        Files.writeString(other.resolve("state/Store.java"), STORE.formatted(""));
+        Path log = directory.resolve("log.txt");
+        Path otherLog = directory.resolve("other.txt");
+        Process process = start(root, log);
+        try {
+            await(log, process, "sources match the running application");
+            Process otherProcess = start(other, otherLog);
+            try {
+                await(otherLog, otherProcess, "sources match the running application");
+                Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
+
+                await(log, process, "profile: tier-2");
+            } finally {
+                otherProcess.destroyForcibly().waitFor();
+            }
+        } finally {
+            process.destroyForcibly().waitFor();
+        }
+    }
+
     private Process start(Path root, Path log, String... options) throws Exception {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
