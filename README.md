@@ -242,9 +242,14 @@ reflective application discovery or invocation.
 |---|---|---|
 | Method body, or a private static constant used only by methods | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, or route | Tier 2: replace changed module and transitive dependents | Lower unaffected layers survive |
+| Module deleted, and imported by no other | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
+
+A rejected edit stays pending: the next reload compares the sources with the
+running application again, so fixing the cause applies both changes. Saving the
+same content changes nothing.
 
 Generated wiring includes a model hash in the bootstrap ABI. Consequently,
 changing a route or constructor cannot be misclassified as a body-only edit.
@@ -274,7 +279,7 @@ one HTTP socket, and applies these fixtures:
 | Bootstrap failure | Make rebuilt web reject the new greeting instance | Candidate is discarded; routes, instances, and state survive |
 | Cycle | Make state import web | Reload rejected; last good code keeps serving |
 
-Each accepted reload emits a profile:
+Each reload emits a profile:
 
 ```text
 profile: tier-1 scan=1.64ms compile=44.60ms fingerprint=1.05ms apply=10.95ms total=61.41ms
@@ -344,6 +349,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Tier 1 does not recompute stored values. After an edit to a method or lambda
   that a constructor or initializer calls, existing objects and static fields
   keep the old result.
+- A module that does not compile blocks every other edit until it is fixed.
 - Requests serialize with the complete reload transaction through one runtime
   lock, including compilation and activation.
 - No graceful shutdown, production configuration, persistence, security,

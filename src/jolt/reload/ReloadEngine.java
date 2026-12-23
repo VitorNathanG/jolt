@@ -7,6 +7,7 @@ import jolt.compile.ModuleFingerprint;
 import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
+import jolt.source.SourceChanges;
 import jolt.source.SourceGraph;
 import jolt.source.SourceModule;
 
@@ -73,30 +74,33 @@ public final class ReloadEngine {
         }
     }
 
-    public void reload(Set<Path> changedPaths) {
+    /** Applies every difference between the sources on disk and the running application, or changes nothing. */
+    public void reload() {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
             try {
                 ActiveState current = active.get();
                 ApplicationGraph candidate = scanCandidate(profile);
                 if (candidate == null) return;
-                Set<String> changedModules = candidate.changedModules(changedPaths);
-                if (changedModules.isEmpty()) {
-                    profile.outcome("no-module-change");
+                SourceChanges changes = current.graph().changesTo(candidate);
+                if (changes.isEmpty()) {
+                    profile.outcome("no-change");
+                    log.accept("sources match the running application");
                     return;
                 }
+                log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
 
-                boolean tierOneCandidate = changedModules.size() == 1
+                boolean tierOneCandidate = changes.changed().size() == 1
                         && candidate.sameStructureAs(current.graph());
                 if (tierOneCandidate) {
-                    String changedModule = changedModules.iterator().next();
+                    String changedModule = changes.changed().iterator().next();
                     TierOneResult result = tryTierOne(current, candidate, changedModule, profile);
                     if (result.status() != TierOneStatus.NEEDS_TIER_TWO) return;
-                    applyTierTwo(current, candidate, changedModules,
+                    applyTierTwo(current, candidate, changes,
                             Map.of(changedModule, result.stagedOutput()),
                             Map.of(changedModule, result.fingerprint()), profile);
                 } else {
-                    applyTierTwo(current, candidate, changedModules, Map.of(), Map.of(), profile);
+                    applyTierTwo(current, candidate, changes, Map.of(), Map.of(), profile);
                 }
             } catch (VirtualMachineError fatal) {
                 throw fatal;
@@ -169,12 +173,12 @@ public final class ReloadEngine {
         return TierOneResult.applied();
     }
 
-    private boolean applyTierTwo(ActiveState current, ApplicationGraph candidate, Set<String> changedModules,
+    private boolean applyTierTwo(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
                                   Map<String, Path> precompiled,
                                   Map<String, ModuleFingerprint> precomputedFingerprints,
                                   ReloadProfile profile) throws Exception {
-        Set<String> affected = new TreeSet<>(changedModules);
-        affected.addAll(candidate.dependentsOf(changedModules));
+        Set<String> affected = new TreeSet<>(changes.changed());
+        affected.addAll(candidate.dependentsOf(changes.changed()));
         List<String> rebuildOrder = candidate.order().stream().filter(affected::contains).toList();
         List<String> preserved = candidate.order().stream().filter(module -> !affected.contains(module)).toList();
 
@@ -227,9 +231,10 @@ public final class ReloadEngine {
         }
         profile.appliedSince(phase);
         profile.outcome("tier-2");
-        log.accept("tier 2: changes in " + changedModules + " — dropped=" + rebuildOrder
+        log.accept("tier 2: changes in " + changes.changed() + " — dropped=" + rebuildOrder
                 + " (loaders, instances, state), preserved=" + preserved
-                + (preserved.isEmpty() ? "" : " (their state survives untouched)"));
+                + (preserved.isEmpty() ? "" : " (their state survives untouched)")
+                + (changes.removed().isEmpty() ? "" : ", removed=" + changes.removed()));
         return true;
     }
 

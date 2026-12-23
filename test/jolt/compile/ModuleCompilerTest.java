@@ -38,8 +38,7 @@ class ModuleCompilerTest {
 
     private List<String> compile(String text, Path output) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        SourceModule module = new SourceModule("state", source().getParent(), List.of(new SourceFile(source(), text)),
-                Set.of());
+        SourceModule module = new SourceModule("state", List.of(new SourceFile(source(), text)), Set.of());
         return new ModuleCompiler(framework).compile(module, output, List.of()).errors();
     }
 

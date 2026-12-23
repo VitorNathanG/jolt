@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import jolt.api.HttpHeaders;
 import jolt.api.HttpRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -132,7 +131,8 @@ class ReloadClassificationTest {
 
     private void edit(String file, String source, String before, String after) throws IOException {
         assertTrue(source.contains(before));
-        engine.reload(Set.of(write(file, source.replace(before, after))));
+        write(file, source.replace(before, after));
+        engine.reload();
     }
 
     private Path write(String file, String text) throws IOException {

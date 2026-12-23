@@ -28,15 +28,6 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 
 ## Graph Evolution
 
-- [ ] Diff the active and candidate graphs to identify added, removed, retained,
-  and changed modules.
-- [ ] Treat a module rename as an explicit removal plus addition.
-- [ ] Handle deletion of a module's final source file.
-- [ ] Use the active graph to compute the dependents affected by removals.
-- [ ] Use the candidate graph to compute the dependents affected by additions
-  and changed dependency edges.
-- [ ] Remove obsolete loaders, beans, routes, fingerprints, and outputs after a
-  successful commit.
 - [ ] Validate module names, package ownership, overlapping packages, and
   conflicts with stable or JDK packages.
 
@@ -80,13 +71,9 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 - [ ] Keep the full reload demo as an end-to-end acceptance test.
 - [ ] Add focused annotation-processor compile tests for diagnostics and
   generated source.
-- [ ] Add graph tests for module creation, deletion, rename, source movement,
-  and dependency changes.
 - [ ] Add reload fault-injection tests for every candidate build and commit step.
 - [ ] Verify that constructor, static-initializer, linking, route, bean, codec,
   and filesystem failures preserve the exact previous application.
-- [ ] Test compilation failure in a changed module and in an affected dependent,
-  followed by successful recovery.
 - [ ] Test route-only, annotation-only, and constructor-only changes to protect
   generated model hashing.
 - [ ] Test agent-unavailable Tier 2 fallback.

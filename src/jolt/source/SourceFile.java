@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** One source file with the exact text used for discovery and compilation. */
+/** One source file with the exact text used for discovery, comparison, and compilation. */
 public record SourceFile(Path path, String text) {
     static SourceFile read(Path path) throws IOException {
         try {

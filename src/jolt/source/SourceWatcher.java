@@ -5,15 +5,11 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -26,11 +22,12 @@ public final class SourceWatcher {
 
     private final Path sourceRoot;
     private final long intervalMillis;
-    private final Consumer<Set<Path>> listener;
+    private final Runnable listener;
     private final Map<Path, Long> unsettledSince = new HashMap<>();
+    /** Null until the first signal returns, which is different from having accepted an empty tree. */
     private Map<Path, FileStamp> accepted;
 
-    public SourceWatcher(Path sourceRoot, long intervalMillis, Consumer<Set<Path>> listener) {
+    public SourceWatcher(Path sourceRoot, long intervalMillis, Runnable listener) {
         this.sourceRoot = sourceRoot;
         this.intervalMillis = intervalMillis;
         this.listener = listener;
@@ -43,24 +40,24 @@ public final class SourceWatcher {
         }
     }
 
-    /** Signals at most once. Edits made while the listener runs differ from the accepted snapshot at the next poll. */
+    /**
+     * Signals at most once, when every file has settled and the snapshot differs from the accepted one or none was
+     * accepted yet. Edits made while the listener runs are seen by the next poll.
+     */
     void poll(long nowNanos) throws IOException {
         Map<Path, FileStamp> current = snapshot();
-        if (accepted == null) {
-            accepted = current;
-            return;
-        }
         if (!settled(current, nowNanos) || current.equals(accepted)) return;
-        listener.accept(changesBetween(accepted, current));
+        listener.run();
         accepted = current;
         unsettledSince.clear();
     }
 
     private boolean settled(Map<Path, FileStamp> current, long nowNanos) {
-        Set<Path> unsettled = new HashSet<>(accepted.keySet());
+        Map<Path, FileStamp> previous = accepted == null ? Map.of() : accepted;
+        Set<Path> unsettled = new HashSet<>(previous.keySet());
         unsettled.removeAll(current.keySet());
         current.forEach((path, stamp) -> {
-            if (stamp.size() == 0 && !stamp.equals(accepted.get(path))) unsettled.add(path);
+            if (stamp.size() == 0 && !stamp.equals(previous.get(path))) unsettled.add(path);
         });
         unsettledSince.keySet().retainAll(unsettled);
         unsettled.forEach(path -> unsettledSince.putIfAbsent(path, nowNanos));
@@ -74,15 +71,6 @@ public final class SourceWatcher {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
-    }
-
-    private static Set<Path> changesBetween(Map<Path, FileStamp> previous, Map<Path, FileStamp> current) {
-        Set<Path> changes = new TreeSet<>(Comparator.comparing(Path::toString));
-        current.forEach((path, stamp) -> {
-            if (!stamp.equals(previous.get(path))) changes.add(path);
-        });
-        previous.keySet().stream().filter(path -> !current.containsKey(path)).forEach(changes::add);
-        return Collections.unmodifiableSet(changes);
     }
 
     /** The change time, which programs cannot set, reveals a write that restores the size and modification time. */

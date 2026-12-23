@@ -156,10 +156,35 @@ class ModuleDiscoveryTest {
     void modulesWithTheSameSourcesInAnotherOrderAreEqual() {
         SourceFile first = new SourceFile(root.resolve("state/A.java"), "a");
         SourceFile second = new SourceFile(root.resolve("state/B.java"), "b");
-        Path directory = root.resolve("state");
 
-        assertEquals(new SourceModule("state", directory, List.of(first, second), Set.of()),
-                new SourceModule("state", directory, List.of(second, first), Set.of()));
+        assertEquals(new SourceModule("state", List.of(first, second), Set.of()),
+                new SourceModule("state", List.of(second, first), Set.of()));
+    }
+
+    @Test
+    void fileChangesInsideAModuleNameOnlyTheFilesInvolved() throws IOException {
+        write("state/Kept.java", "");
+        Path original = write("state/Original.java", "");
+        ApplicationGraph active = ApplicationGraph.scan(root);
+
+        Path added = write("state/Added.java", "");
+        assertStateChanged(active, added);
+        Files.writeString(added, "class Added {}");
+        assertStateChanged(active, added);
+        Files.delete(added);
+        Files.writeString(original, "class Original {}");
+        assertStateChanged(active, original);
+        Files.writeString(original, "");
+        assertTrue(active.changesTo(ApplicationGraph.scan(root)).isEmpty());
+        Path renamed = Files.move(original, root.resolve("state/Renamed.java"));
+        assertStateChanged(active, original, renamed);
+        Files.delete(renamed);
+        assertStateChanged(active, original);
+    }
+
+    private void assertStateChanged(ApplicationGraph active, Path... files) throws IOException {
+        assertEquals(new SourceChanges(Set.of("state"), Set.of(), Set.of(files)),
+                active.changesTo(ApplicationGraph.scan(root)));
     }
 
     private Set<String> importsOf(String module) throws IOException {

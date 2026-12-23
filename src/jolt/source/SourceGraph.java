@@ -26,25 +26,20 @@ public final class SourceGraph {
     private SourceGraph() {}
 
     static Map<String, SourceModule> scan(Path root) throws IOException {
-        Map<Path, List<SourceFile>> sources = new TreeMap<>();
+        Map<String, List<SourceFile>> sources = new TreeMap<>();
         try (Stream<Path> directories = Files.list(root)) {
             for (Path directory : directories.filter(Files::isDirectory).toList()) {
                 List<SourceFile> files = readSources(directory);
-                if (!files.isEmpty()) sources.put(directory, files);
+                if (!files.isEmpty()) sources.put(directory.getFileName().toString(), files);
             }
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
-        Set<String> names = sources.keySet().stream().map(SourceGraph::moduleName).collect(Collectors.toSet());
         Map<String, SourceModule> modules = new TreeMap<>();
-        sources.forEach((directory, files) -> {
-            String name = moduleName(directory);
-            modules.put(name, new SourceModule(name, directory, files, importsOf(name, files, names)));
-        });
+        sources.forEach((name, files) ->
+                modules.put(name, new SourceModule(name, files, importsOf(name, files, sources.keySet()))));
         return modules;
     }
-
-    private static String moduleName(Path directory) { return directory.getFileName().toString(); }
 
     private static List<SourceFile> readSources(Path directory) throws IOException {
         List<SourceFile> sources = new ArrayList<>();

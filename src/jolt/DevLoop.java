@@ -6,7 +6,6 @@ import jolt.source.SourceWatcher;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Set;
 
 /** Composition root for the compiler, reload engine, source watcher, and HTTP host. */
 public final class DevLoop {
@@ -37,7 +36,7 @@ public final class DevLoop {
         HttpHost http = new HttpHost(configuredPort(), reloads::dispatch, DevLoop::log);
         http.start();
 
-        new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, changes -> onChange(sourceRoot, reloads, changes)).watch();
+        new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, reloads::reload).watch();
     }
 
     private static Path sourceRoot(String[] arguments) {
@@ -53,11 +52,6 @@ public final class DevLoop {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("invalid JOLT_HTTP_PORT: " + configured, e);
         }
-    }
-
-    private static void onChange(Path sourceRoot, ReloadEngine reloads, Set<Path> changes) {
-        log("change detected: " + changes.stream().map(sourceRoot::relativize).map(Path::toString).toList());
-        reloads.reload(changes);
     }
 
     private static void log(String message) { System.out.println("[jolt] " + message); }

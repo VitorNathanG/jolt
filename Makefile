@@ -57,6 +57,11 @@ build: check-boundaries
 run: build
 	@exec "$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp work/jolt.jar jolt.DevLoop "$(SOURCE)"
 
+# Whether the log reports matching sources after the bootstrap failure. The first
+# signal at startup logs the same line, so the position matters.
+RECOVERED := awk '/intentional bootstrap failure/ { failed = 1 } \
+  failed && /sources match the running application/ { found = 1 } END { exit !found }'
+
 # Exercise every reload tier while continuously probing one HTTP listener.
 demo: build
 	@set -euo pipefail; \
@@ -145,7 +150,8 @@ demo: build
 	wait_log 'intentional bootstrap failure'; \
 	request bootstrap-survives '/api/greet?name=Ada'; \
 	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
-	wait_log 'tier 1: hot-swapped []'; \
+	for _ in $$(seq 1 500); do $(RECOVERED) "$$LOG" && break; sleep 0.01; done; \
+	$(RECOVERED) "$$LOG" || { echo 'timed out waiting for recovery' >&2; exit 1; }; \
 	request bootstrap-recovery '/api/greet?name=Ada'; \
 	cp test/fixtures/5_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dependency cycle:'; \
@@ -245,7 +251,7 @@ test: unit
 	check '[ "$$(id "$$T2" state)" != "$$(id "$$RESET" state)" ]' "state instance is replaced"; \
 	check "grep -q 'intentional bootstrap failure' '$$LOG' && grep -q 'reload rejected, previous code keeps running' '$$LOG'" "bootstrap failure rejects the candidate application"; \
 	check '[ "$$(num "$$BOOTSTRAP" requests)" = 2 ] && [ "$$(num "$$BOOTSTRAP" score)" = 20 ] && [ "$$(id "$$RESET" web)" = "$$(id "$$BOOTSTRAP" web)" ] && [ "$$(id "$$RESET" greeting)" = "$$(id "$$BOOTSTRAP" greeting)" ] && [ "$$(id "$$RESET" state)" = "$$(id "$$BOOTSTRAP" state)" ]' "bootstrap failure preserves routes, instances, and state"; \
-	check "grep -Fq 'tier 1: hot-swapped []' '$$LOG'" "reload recovers after bootstrap failure with active hashes intact"; \
+	check "$(RECOVERED) '$$LOG'" "restored source matches the running application after bootstrap failure"; \
 	check '[ "$$(num "$$RECOVERY" requests)" = 3 ] && [ "$$(num "$$RECOVERY" score)" = 30 ] && [ "$$(id "$$BOOTSTRAP" web)" = "$$(id "$$RECOVERY" web)" ] && [ "$$(id "$$BOOTSTRAP" greeting)" = "$$(id "$$RECOVERY" greeting)" ] && [ "$$(id "$$BOOTSTRAP" state)" = "$$(id "$$RECOVERY" state)" ]' "recovery keeps the published application consistent"; \
 	check "grep -q 'dependency cycle:' '$$LOG'" "dependency cycle is rejected"; \
 	check '[ "$$(num "$$CYCLE" requests)" = 4 ] && [ "$$(num "$$CYCLE" score)" = 40 ] && [ "$$(id "$$RECOVERY" state)" = "$$(id "$$CYCLE" state)" ]' "old HTTP code and state keep serving after rejection"; \

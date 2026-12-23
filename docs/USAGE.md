@@ -237,7 +237,13 @@ Jolt chooses the smallest safe reload for each source change.
   variables a lambda captures, adding the first `assert` to a class, or adding a
   case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
-- A dependency cycle or compilation error rejects the reload.
+- Deleting a module that no other module imports removes it, and its routes
+  return `404 Not Found`. Deleting one that is still imported rejects the reload.
+- A dependency cycle or compilation error rejects the reload. The edit stays
+  pending and is applied with the edit that fixes the cause. Until then, no other
+  edit is applied. Fixing it together with other edits rebuilds their modules too.
+- If Jolt reports an error scanning sources, fix the file and save it again.
+- Saving a file without changing its content reloads nothing.
 
 When a file vanishes or becomes empty, Jolt waits up to 100 ms for new content,
 because some editors save that way. Other edits made meanwhile wait with it. An

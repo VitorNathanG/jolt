@@ -28,9 +28,27 @@ class SourceWatcherTest {
     void acceptInitialSources() throws IOException {
         store = write("state/Store.java", "class Store {}");
         page = write("web/Page.java", "class Page {}");
-        watcher = new SourceWatcher(root, 5, changes -> signal());
-        signalsAt(0);
+        watcher = new SourceWatcher(root, 5, this::signal);
+        assertTrue(signalsAt(0));
         assertFalse(signalsAt(0));
+    }
+
+    @Test
+    void firstPollSignalsWithoutSources() throws IOException {
+        Files.delete(store);
+        Files.delete(page);
+        watcher = new SourceWatcher(root, 5, this::signal);
+
+        assertTrue(signalsAt(0));
+        assertFalse(signalsAt(1));
+    }
+
+    @Test
+    void emptyFileHoldsTheFirstSignal() throws IOException {
+        Files.writeString(store, "");
+        watcher = new SourceWatcher(root, 5, this::signal);
+
+        assertSignalsOnlyAfterSettling();
     }
 
     @Test

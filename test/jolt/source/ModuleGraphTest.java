@@ -21,6 +21,9 @@ class ModuleGraphTest {
     private static final List<Digraph> GRAPHS = graphsOfUpToFourModules();
     private static final List<Digraph> ACYCLIC = GRAPHS.stream().filter(graph -> !graph.isCyclic()).toList();
 
+    private static final List<Digraph> GRAPHS_OVER_SUBSETS = subsets(List.of("a", "b", "c")).stream()
+            .flatMap(names -> graphsOver(names).stream()).toList();
+
     /** The expected totals are the known counts of labelled digraphs and labelled acyclic digraphs. */
     @Test
     void enumerationCoversEveryGraph() {
@@ -85,13 +88,49 @@ class ModuleGraphTest {
         });
     }
 
-    /** Directories and source files differ in every pair, so only names and edges can make structures equal. */
+    /** Source files differ in every pair, so only names and edges can make structures equal. */
     @Test
     void structureComparesOnlyModuleNamesAndEdges() {
-        List<Digraph> graphs = subsets(List.of("a", "b", "c")).stream()
-                .flatMap(names -> graphsOver(names).stream()).toList();
-        checkEach(graphs, left -> checkEach(graphs, right ->
+        checkEach(GRAPHS_OVER_SUBSETS, left -> checkEach(GRAPHS_OVER_SUBSETS, right ->
                 assertEquals(left.equals(right), left.application("left").sameStructureAs(right.application("right")))));
+    }
+
+    /** Modules outside the changed ones and their dependents keep their class loaders, so theirs must stay the same. */
+    @Test
+    void changesAreTheEditedAddedRemovedAndRewiredModules() {
+        List<Digraph> graphs = GRAPHS_OVER_SUBSETS.stream().filter(graph -> !graph.isCyclic()).toList();
+        assertEquals(1 + 3 + 3 * 3 + 25, graphs.size());
+        checkEach(graphs, active -> checkEach(graphs, candidate -> {
+            checkChanges(active, candidate, Set.of());
+            for (String edited : candidate.names()) checkChanges(active, candidate, Set.of(edited));
+        }));
+    }
+
+    private static void checkChanges(Digraph active, Digraph candidate, Set<String> edited) {
+        Set<String> removed = new TreeSet<>(active.names());
+        removed.removeAll(candidate.names());
+        Set<String> changed = new TreeSet<>();
+        Set<Path> files = new TreeSet<>();
+        removed.forEach(module -> files.add(Digraph.source("app", module)));
+        for (String module : candidate.names()) {
+            boolean sameText = active.names().contains(module) && !edited.contains(module);
+            if (!sameText) files.add(Digraph.source("app", module));
+            if (!sameText || !active.importsOf(module).equals(candidate.importsOf(module))) changed.add(module);
+        }
+
+        ApplicationGraph after = candidate.application("app", edited);
+        SourceChanges changes = active.application("app").changesTo(after);
+
+        assertEquals(new SourceChanges(changed, removed, files), changes, () -> "after editing " + edited);
+        assertEquals(changed.isEmpty() && removed.isEmpty(), changes.isEmpty());
+        Set<String> preserved = new TreeSet<>(candidate.names());
+        preserved.removeAll(changes.changed());
+        preserved.removeAll(after.dependentsOf(changes.changed()));
+        for (String module : preserved) {
+            Set<String> dependencies = candidate.reachableFrom(module);
+            assertEquals(active.reachableFrom(module), dependencies, () -> "dependencies of preserved " + module);
+            assertTrue(preserved.containsAll(dependencies), () -> "preserved " + module + " after editing " + edited);
+        }
     }
 
     /** Names the graph in every failure, including exceptions thrown by the code under test. */
@@ -158,17 +197,24 @@ class ModuleGraphTest {
             return reachable;
         }
 
-        Map<String, SourceModule> modules(String root) {
+        static Path source(String root, String module) { return Path.of(root, module, "Source.java"); }
+
+        Map<String, SourceModule> modules(String root) { return modules(root, Set.of()); }
+
+        Map<String, SourceModule> modules(String root, Set<String> edited) {
             Map<String, SourceModule> modules = new TreeMap<>();
             for (String name : names) {
-                Path directory = Path.of(root, name);
-                modules.put(name, new SourceModule(name, directory, List.of(new SourceFile(directory.resolve("Source.java"), "")),
-                        importsOf(name)));
+                SourceFile source = new SourceFile(source(root, name), edited.contains(name) ? "edited" : "");
+                modules.put(name, new SourceModule(name, List.of(source), importsOf(name)));
             }
             return modules;
         }
 
-        ApplicationGraph application(String root) { return new ApplicationGraph(modules(root), names); }
+        ApplicationGraph application(String root) { return application(root, Set.of()); }
+
+        ApplicationGraph application(String root, Set<String> edited) {
+            return new ApplicationGraph(modules(root, edited), names);
+        }
 
         @Override
         public String toString() {

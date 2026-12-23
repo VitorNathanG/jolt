@@ -331,6 +331,11 @@ would use compiler symbol data or explicit module metadata.
 `dependenciesOf` computes the transitive classpath/loader closure for one
 module. `dependentsOf` computes the upward affected set for Tier 2.
 
+`changesTo` compares two graphs by module name, imports, and the path and text of
+every source file. Added modules count as changed. An importer of a removed module
+loses that import, so it counts as changed too, and the dependents of the changed
+modules cover everything that a removal affects.
+
 ## 7. Compilation
 
 Each module is compiled from the text that the scanner read, so an edit during a
@@ -401,16 +406,22 @@ activation run.
 
 [`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
 every 5 ms. A stamp contains the size, the modification time, and the change
-time, which programs cannot set. It compares the current map with the last
-accepted snapshot and reports created, changed, or removed `.java` paths.
+time, which programs cannot set. When the current map differs from the last
+accepted snapshot, it signals a reload.
+
+The signal carries no paths. `ReloadEngine` scans the sources and compares their
+text with the running application, so a rejected edit stays pending until it is
+fixed or reverted, and saving the same content changes nothing. The first
+settled poll signals even when nothing changed, which applies edits made during
+initialization.
 
 This is deliberate. macOS `WatchService` latency measured poorly for the PoC,
 while metadata scanning of this tiny source tree is sub-millisecond and
-predictable. Most edits are reported at the next poll, because responsiveness is
+predictable. Most edits signal at the next poll, because responsiveness is
 the experiment.
 
 Some programs save by removing or emptying a file before writing it again. A path
-that vanished, or that is empty and new or changed, therefore holds every report
+that vanished, or that is empty and new or changed, therefore holds every signal
 until it has content again or has stayed so for 100 ms. Each path has its own
 wait. Other edits wait with it, because a reload reads the whole tree.
 
@@ -473,7 +484,8 @@ identity remains the same.
 
 For any other change:
 
-1. Compute changed modules plus all transitive dependents.
+1. Compute changed modules plus all transitive dependents. Removed modules are
+   left out of the candidate, with their loaders, beans, routes, and outputs.
 2. Compile every affected module, dependencies-first, into staging.
 3. Abort without mutation if any compilation fails.
 4. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
@@ -490,11 +502,12 @@ Jolt does not compile it twice.
 
 ### 11.3 Rejected reloads
 
-Graph cycles are detected before Jolt adopts the new graph. Compilation errors
-occur against staging directories. Class loading, constructor, generated
-bootstrap, bean, route, codec, and output-promotion failures occur against a
-separate candidate. In each case the active snapshot keeps serving. Failed
-candidate output versions are deleted.
+Graph cycles are detected before Jolt adopts the new graph. Compilation errors,
+including those of modules that still import a deleted one, occur against
+staging directories. Class loading, constructor, generated bootstrap, bean,
+route, codec, and output-promotion failures occur against a separate candidate.
+In each case the active snapshot keeps serving. Failed candidate output versions
+are deleted.
 
 Application constructors can still cause arbitrary external side effects or
 mutate preserved lower-module objects. Jolt can make publication transactional,
@@ -502,13 +515,13 @@ but it cannot roll back user code side effects.
 
 ## 12. Profiling
 
-Every detected change records:
+Every reload records:
 
 - `scan`: source discovery and graph validation;
 - `compile`: warm in-process compilation;
 - `fingerprint`: class-file normalization and hashing;
 - `apply`: redefinition or loader/container replacement;
-- `total`: wall time for the complete change callback.
+- `total`: wall time for the complete reload.
 
 Typical output from the integration run is:
 
@@ -536,7 +549,8 @@ sends 200 health probes while applying five fixtures.
 4. [`test/fixtures/4_bootstrap_failure`](../test/fixtures/4_bootstrap_failure) makes the rebuilt
    web constructor reject its new greeting dependency. Candidate activation
    fails after greeting activation, and the previous routes, instances, and
-   state keep serving. Restoring the source then verifies reload recovery.
+   state keep serving. Restoring the source then matches the running application,
+   so nothing is compiled.
 5. [`test/fixtures/5_cycle`](../test/fixtures/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
@@ -575,8 +589,8 @@ that uses `jolt.spi`.
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
 | `ModuleLayers` | Active loaders, fingerprints, and generated bootstrap linking |
 | `HttpHost` | Stable HTTP transport and value adaptation |
-| `SourceWatcher` | Low-latency source metadata change detection |
-| `ApplicationGraph` | One validated, immutable module-graph snapshot |
+| `SourceWatcher` | Low-latency signal that source metadata changed |
+| `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
 | `ModuleLoader` | Enforce the module graph through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
@@ -618,13 +632,20 @@ hooks, path parameters, middleware, exception mappers, a bundled general JSON
 or XML codec, configuration binding, persistence, production shutdown, or
 security. Optional constructor dependencies are intentionally excluded.
 
-Change detection has these limits:
+Change detection and reloads have these limits:
 
 - The watch loop ends when a file vanishes during a poll, the source root
   disappears, or application code overflows the stack during a reload. HTTP keeps serving the last application until Jolt is restarted.
+- After a failure to read a source, the reload waits for another change.
+- A module that cannot be compiled or activated blocks every other edit until it
+  is fixed. Fixing it together with other edits uses Tier 2, which loses their
+  state.
+- Objects that a removed module registered inside a preserved module stay
+  reachable through it.
 - A file written slowly in several nonempty parts can be read midway, and an
   operation over many files, such as a branch switch, can be applied in parts.
-  The last part is always detected, but a module may lose its state on the way.
+  The last part is always compared again, but a module may lose its state on the
+  way.
 - Paths that vanish one after another, less than 100 ms apart, postpone reloads
   until they stop.
 - Files created and removed between two polls, and writes that keep the size

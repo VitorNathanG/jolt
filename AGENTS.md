@@ -19,6 +19,7 @@
 ## Reload and Test Contracts
 
 - An edit that leaves the module's `ModuleFingerprint` equal uses Tier 1 and preserves every object. The fingerprint ignores ordinary method code, private static constant values, debug data, and metadata derived from method bodies. Every other class-file difference forces Tier 2 for the changed module and all transitive dependents, including constants, constructors, initializers, annotations, and the route model. State survives only while its owning module classloader survives.
+- The watcher only signals. `ReloadEngine.reload()` compares the sources on disk with the active graph, compiles the text it compared, and publishes a graph only on success, so a rejected edit stays pending.
 - `test/fixtures/1_greeting_body` through `test/fixtures/5_cycle` are complete replacement source fixtures copied in sequence by `make demo`. Step 4 intentionally fails during candidate bootstrap and must leave the previous `ActiveState` untouched. `Makefile` assertions depend on fixture versions, JSON fields, instance IDs, scores, module drop order, and exact reload log fragments; update fixtures and assertions together with related baseline or logging changes.
 - Initial and reload-time application compilation happens through `ModuleCompiler` inside `DevLoop`. A successful `make build` therefore cannot detect errors in `examples/visitors/` or generated application wiring.
 
