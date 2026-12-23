@@ -176,6 +176,8 @@ $(JUNIT_JAR):
 	mv "$$PARTIAL" "$@"
 
 # Compile and run the framework's unit tests.
+# JUnit skips malformed tests, such as private @Test methods, with only a
+# warning; treating warnings as critical makes them fail the run.
 unit: compile $(JUNIT_JAR)
 	@rm -rf work/test-classes
 	@mkdir -p work/test-classes
@@ -184,6 +186,7 @@ unit: compile $(JUNIT_JAR)
 	  -d work/test-classes @work/test-sources.txt
 	@"$(JAVA_HOME)/bin/java" -jar "$(JUNIT_JAR)" execute --class-path work/test-classes:work/tool-classes \
 	  --scan-class-path=work/test-classes --include-classname='.*' --fail-if-no-tests \
+	  --config=junit.platform.discovery.issue.severity.critical=warning \
 	  --disable-banner --details=summary
 
 # Run the unit tests, then the demo, and assert reload behavior, state
