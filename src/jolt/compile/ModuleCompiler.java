@@ -46,10 +46,14 @@ public final class ModuleCompiler {
                     "-Ajolt.module=" + module.name());
             boolean successful = compiler.getTask(null, files, diagnostics, options, null, units).call();
             if (successful) return CompilationResult.success();
-            return new CompilationResult(diagnostics.getDiagnostics().stream()
+            List<String> errors = diagnostics.getDiagnostics().stream()
                     .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
                     .map(diagnostic -> "compile error [" + module.name() + "] " + diagnostic)
-                    .toList());
+                    .toList();
+            // javac can fail without a diagnostic, for example after overflowing its stack.
+            return new CompilationResult(errors.isEmpty()
+                    ? List.of("compile error [" + module.name() + "] javac failed without reporting an error")
+                    : errors);
         } catch (IOException e) {
             return new CompilationResult(List.of("compile error [" + module.name() + "] " + e));
         }

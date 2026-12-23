@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.FutureTask;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,17 @@ class ModuleCompilerTest {
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+    }
+
+    /** Nesting this deep overflows javac's stack, which it does not report as a diagnostic. */
+    @Test
+    void failureWithoutDiagnosticsIsAnError() throws Exception {
+        String nested = "(".repeat(20_000) + "1" + ")".repeat(20_000);
+        var errors = new FutureTask<>(() ->
+                compile("package state;\nclass Store { int value = " + nested + "; }", directory.resolve("out")));
+        new Thread(null, errors, "small stack", 512 * 1024).start();
+
+        assertEquals(List.of("compile error [state] javac failed without reporting an error"), errors.get());
     }
 
     private List<String> compile(String text, Path output) throws URISyntaxException {
