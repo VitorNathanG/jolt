@@ -29,6 +29,9 @@ check-java:
 	@test -x "$(JAVA_HOME)/bin/java" || { echo "JAVA_HOME does not contain bin/java: $(JAVA_HOME)" >&2; exit 1; }
 	@test -x "$(JAVA_HOME)/bin/jar" || { echo "JAVA_HOME does not contain bin/jar: $(JAVA_HOME)" >&2; exit 1; }
 	@test -x "$(JAVA_HOME)/bin/jdeps" || { echo "JAVA_HOME does not contain bin/jdeps: $(JAVA_HOME)" >&2; exit 1; }
+	@VERSION=$$("$(JAVA_HOME)/bin/javac" -version 2>&1 | grep '^javac ') || true; \
+	[[ "$$VERSION" =~ ^javac\ 25([^0-9]|$$) ]] || { \
+	  echo "Jolt needs JDK 25, but JAVA_HOME contains $${VERSION:-an unknown version}: $(JAVA_HOME)" >&2; exit 1; }
 
 compile: check-java
 	@rm -rf work/tool-classes

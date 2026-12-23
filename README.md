@@ -76,7 +76,7 @@ imports identify module edges. The graph must be acyclic.
 - `sha256sum` or `shasum`, and network access to download JUnit when tests first
   run or run after `make clean`
 
-Set `JAVA_HOME` to a JDK installation:
+The build rejects other JDK versions. Set `JAVA_HOME` to a JDK 25 installation:
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25

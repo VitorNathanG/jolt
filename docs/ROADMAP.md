@@ -37,7 +37,6 @@ tested on Linux and macOS.
 
 - [ ] Fix the defects in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 - [ ] Add CI for supported JDK 25 environments on Linux and macOS.
-- [ ] Check the version of the JDK before building.
 - [ ] Test the Tier 2 fallback when the agent is unavailable.
 
 ## Module Model And Core
