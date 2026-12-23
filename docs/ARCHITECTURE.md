@@ -47,7 +47,7 @@ system classloader (stable for process lifetime)
 
 The stable layer owns infrastructure that must survive application reloads.
 Each source module owns its class identities and singleton instances. Loader
-delegation edges mirror source imports.
+delegation edges mirror the imports and `requires` directives of the sources.
 
 The complete active graph, loaders, fingerprints, beans, routes, and versioned
 output paths are reachable through one `ActiveState`. Reload builds a separate
@@ -198,8 +198,8 @@ It creates one isolated JSR 199 compilation task per module and supplies:
 -Ajolt.module=<module-name>
 ```
 
-The processor is already compiled into `work/jolt.jar`, which is on the task's
-classpath. It runs during initial compilation and every reload compilation.
+The processor is already compiled into `work/jolt.jar`, which is the processor
+path of the task. It runs during initial compilation and every reload compilation.
 The generated source is compiled in the same task. No external `javac` process
 and no preliminary build phase are involved.
 
@@ -208,9 +208,12 @@ and no preliminary build phase are involved.
 [`JoltProcessor.java`](../src/jolt/processor/JoltProcessor.java) owns only the
 annotation-processing lifecycle. It delegates source-model reading and
 validation to
+[`DeclarationReader`](../src/jolt/processor/DeclarationReader.java) and
 [`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java),
-which verifies at compile time that:
+which verify at compile time that:
 
+- the Java module has the name of the directory, reads the module `jolt`, and
+  requires no JDK module with exported packages that the running process lacks;
 - beans are public concrete classes;
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
@@ -366,19 +369,22 @@ PoC expects its name to match its top-level Java package.
 
 The scanner reads each `.java` file once, as UTF-8. Directories and dangling
 links with that extension are ignored. It recognizes imports whose first package
-segment names another discovered module. It then performs depth-first
-topological sorting. An active node encountered twice identifies a cycle and
-produces a path such as:
+segment names another discovered module, `import module` with the name of one, and
+the `requires` directives in the `module-info.java` of a module. It then performs
+depth-first topological sorting. An active node encountered twice identifies a
+cycle and produces a path such as:
 
 ```text
 dependency cycle: greeting -> state -> web -> greeting
 ```
 
+In the rest of this document, the imports of a module include its requirements.
+
 This import parser is intentionally small. It is not a Java parser and does
 not account for every legal source construction. A production implementation
-would use compiler symbol data or explicit module metadata.
+would use compiler symbol data.
 
-`dependenciesOf` computes the transitive classpath/loader closure for one
+`dependenciesOf` computes the transitive module path and loader closure for one
 module. `dependentsOf` computes the upward affected set for Tier 2, to which
 `ReloadEngine` adds the modules that use a recreated object directly, and their
 dependents.
@@ -402,6 +408,15 @@ and see only:
 It cannot accidentally compile against an upper or unrelated module. This
 matches the runtime classloader restrictions.
 
+Every module is compiled as a Java module, with the framework and the lower
+outputs on the module path and no class path. The framework is an automatic module
+named `jolt`. If the sources contain no `module-info.java`,
+[`ModuleDeclarations`](../src/jolt/compile/ModuleDeclarations.java) supplies one that
+requires the framework, the lower modules, and every JDK module that code on a
+class path can use. After the compilation, it adds an export to the compiled
+declaration for each package with a class. Such a module therefore behaves as on a
+class path, and a module with a declaration can require it.
+
 The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
 class-file API reads the compiled classes for classification.
 
@@ -415,9 +430,12 @@ replaces the last good classes.
 source module. Its resolution policy is:
 
 1. Classes in its own top-level package come from its own output directory.
-2. Classes in imported module packages delegate to the corresponding module
-   loader.
+2. Classes in the packages of its transitive dependencies delegate to the
+   corresponding module loader.
 3. Framework and JDK classes delegate to the parent system loader.
+
+Each loader defines its classes in its unnamed module. The compiled declaration is
+never loaded, so exports are enforced only by the compiler.
 
 Therefore two builds of `greeting.GreetingService` belong to different types
 if their module loaders differ, even though the binary name is identical.
@@ -499,7 +517,8 @@ Larger projects would require a native recursive watcher or incremental index.
 
 When the set of modules and the imports between them are the same, Jolt compiles
 the changed modules to staging, dependencies first. After each one it computes the
-`ModuleFingerprint`: one SHA-256 digest per class file, taken after removing the
+`ModuleFingerprint`: one SHA-256 digest per class file, including the compiled
+module declaration, taken after removing the
 parts that can change while existing objects and compiled importers stay valid.
 
 - If the fingerprints of all changed modules are equal, they use Tier 1 together.
@@ -679,9 +698,10 @@ directions:
 | `jolt.api`, `jolt.source` | none |
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
-reference between them. Two links are strings that `jdeps` cannot see:
-`ModuleCompiler` names the processor class, and `BootstrapGenerator` emits source
-that uses `jolt.spi`.
+reference between them. Three links are strings that `jdeps` cannot see:
+`ModuleCompiler` names the processor class, `BootstrapGenerator` emits source that
+uses `jolt.spi` and `jolt.api`, and `ModuleDeclarations` requires the module `jolt`,
+whose name the manifest of the JAR defines.
 
 | Source | Responsibility |
 |---|---|
@@ -689,18 +709,20 @@ that uses `jolt.spi`.
 | `ActiveState` | One atomically published graph, layer, container, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` | Isolated in-process compilation of one source module |
+| `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
 | `ModuleLayers` | Active loaders, fingerprints, and generated bootstrap linking |
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency signal that source metadata changed |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
-| `ModuleLoader` | Enforce the module graph through classloader delegation |
+| `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
 | `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |
+| `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Compile-time model validation and dependency order |
 | `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, and which types generated code can use |
 | `BootstrapGenerator` | Deterministic direct-wiring source generation |
@@ -718,7 +740,7 @@ those mechanisms itself.
 
 The implementation depends on these invariants:
 
-1. Module imports form a DAG.
+1. The imports and requirements between modules form a DAG.
 2. A module compiles against only stable APIs and lower dependencies.
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
@@ -795,8 +817,8 @@ Change detection and reloads have these limits:
 
 The most valuable next engineering steps would be:
 
-1. Make module metadata explicit or derive it from compiler symbols rather than
-   scanning import text.
+1. Derive module edges from compiler symbols rather than scanning source text, so
+   that qualified names count too.
 2. Add compile-testing coverage for processor diagnostics and generated source.
 3. Replace the exact-path router with a generated trie while keeping direct
    handler calls.

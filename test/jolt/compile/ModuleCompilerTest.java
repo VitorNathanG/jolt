@@ -146,6 +146,17 @@ class ModuleCompilerTest {
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Missing use();", "void use(java.util.List<Missing[]> values);",
+            "<T extends Missing> void use();", "void use() throws Missing;"})
+    void unresolvedTypeInAnInjectedInterfaceIsReportedOnce(String method) throws URISyntaxException {
+        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public interface Port { "
+                + method + " } public Store(Port port) {} }", directory.resolve("out"));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+    }
+
     /** Nesting this deep overflows javac's stack, which it does not report as a diagnostic. */
     @Test
     void failureWithoutDiagnosticsIsAnError() throws Exception {

@@ -8,18 +8,19 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * One classloader per module; delegation edges mirror the compile-time
- * import DAG exactly.
+ * One classloader per module, with a delegation edge to each module in the
+ * compile-time closure of its imports and requirements.
  *
  * Resolution rule for class name {@code top.Rest}:
  *   - own package        -> define from this module's output dir
- *   - imported package   -> delegate to that module's loader
+ *   - lower module       -> delegate to that module's loader
  *   - anything else      -> parent (framework classes + JDK)
  *
  * A module's classes can therefore only ever resolve types from layers at
  * or below itself — the runtime enforces the same acyclicity the compiler
  * checked, and dropping a layer means dropping its loader (and with it,
- * every class identity and instance of that layer).
+ * every class identity and instance of that layer). Packages that a module
+ * does not export are not protected here, only by the compiler.
  */
 public final class ModuleLoader extends ClassLoader {
 

@@ -68,6 +68,43 @@ Modules depend on lower modules through normal Java imports. For example,
 `import state.VisitorStore` makes the importing module depend on `state`.
 Module dependencies must not form a cycle.
 
+The name of the directory must be a Java identifier. Java keywords, `true`, `false`,
+`null`, and `jolt` are not possible.
+
+### Hide the internals of a module
+
+By default, a module exposes all its packages. To choose them, add an ordinary
+Java module declaration directly in its directory:
+
+```java
+// state/module-info.java
+module state {
+    requires jolt;
+    exports state;
+}
+```
+
+Other modules can now use the package `state`, but not `state.internal`: naming it
+is a compilation error. An object of a class in `state.internal` can still
+implement an interface of `state` and be injected into other modules.
+
+- The declaration has the name of the directory.
+- Every module must read `jolt`, also if its sources do not use it, because Jolt
+  generates a class in every module. `requires jolt` does this, and so does a
+  required module with `requires transitive jolt`.
+- The module can use only the modules that it requires, and `java.base`. This
+  applies to other modules of the application and to those of the JDK, such as
+  `java.sql`. `requires` makes it depend on a module without an import.
+- `requires transitive` and `exports ... to` work as in Java.
+- A JDK module that exports packages and that the running process does not have,
+  such as an incubator module, is an error.
+- `opens`, `uses` and `provides` have no effect. The packages of a module are
+  protected by the compiler, not at run time.
+
+Modules with and without a declaration can depend on each other. One without can
+use every JDK module of the running process and every module that it reaches
+through its imports, as far as those export their packages.
+
 ## Services
 
 Use `@Service` for an application singleton. A service must be a public,
@@ -154,7 +191,10 @@ No reference is possible to some interfaces, and the compiler reports the reason
 - sealed interfaces and those that declare `finalize()`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
   variables in them, and a type variable in place of the interface;
-- interfaces that use types to which the package of the module has no access;
+- interfaces that use types to which the package of the module has no access. This
+  includes the types in their methods, because the reference has all of them. Other
+  modules must export the packages of those types, and a module with a declaration
+  must also read those modules;
 - interfaces whose methods cannot be written with the given type arguments, for
   example because two overloads conflict.
 
@@ -175,12 +215,12 @@ public final class Orders {
 - Use it when the code depends on the class or identity of the implementation, or
   when no reference to the interface is possible.
 - It costs state. When the implementation is recreated, the module of the consumer
-  and all modules that import it are recreated too, and so on for the objects that
+  and all modules that depend on it are recreated too, and so on for the objects that
   others use directly. The log names the modules that were recreated only for this
   reason.
 - The implementation is selected as for a reference. The interface can be sealed,
-  can declare `finalize()`, and its methods can have any signature. The other
-  restrictions remain.
+  can declare `finalize()`, and its methods can have any signature and use types to
+  which the module has no access. The other restrictions remain.
 - `@Direct` is an error on a class, whose object is always passed itself, and on a
   list.
 
@@ -352,10 +392,10 @@ Jolt chooses the smallest safe reload for each source change.
   service and controller instances remain alive. The same applies to a private
   static constant that only methods use.
 - A change to any other constant, a field or static initializer, a constructor,
-  a class member, an annotation kept in the class file, a route, or the imports
-  between modules rebuilds the changed module and the modules that depend on it.
-  It also recreates the modules that use one of their objects through `@Direct`,
-  and the modules that import those.
+  a class member, an annotation kept in the class file, a route, the imports
+  between modules, or a directive in `module-info.java` rebuilds the changed
+  module and the modules that depend on it. It also recreates the modules that use
+  one of their objects through `@Direct`, and the modules that depend on those.
   The in-memory state of all of them is lost.
 - Edits to several modules detected together update the existing classes only if
   every edit allows it. Otherwise the previous rule applies to all edited modules.
@@ -365,8 +405,8 @@ Jolt chooses the smallest safe reload for each source change.
   variables a lambda captures, adding the first `assert` to a class, or adding a
   case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
-- Deleting a module that no other module imports removes it, and its routes
-  return `404 Not Found`. Deleting one that is still imported, or that has the only
+- Deleting a module that no other module imports or requires removes it, and its
+  routes return `404 Not Found`. Deleting one that is still used, or that has the only
   implementation for a parameter that asks for a single one, rejects the reload.
 - An edited module that does not compile keeps its running version, and a new one
   is left out. The other edits are applied, and the log lists the module as
@@ -378,7 +418,7 @@ Jolt chooses the smallest safe reload for each source change.
   example when an edited API breaks a module that uses it. So does a dependency
   cycle or a failure while the new application starts. Every edit then waits for
   the fix.
-- When you rename a module that no other module imports and its new version does
+- When you rename a module that no other module uses and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
   until the new version compiles. If the old one had the only implementation for a
   parameter that asks for a single one, the reload is rejected instead.

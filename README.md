@@ -65,7 +65,10 @@ state/VisitorStore
 - `DashboardController` owns the dashboard and HTTP endpoints.
 
 The top-level directory and Java package identify a module. Ordinary Java
-imports identify module edges. The graph must be acyclic.
+imports, and the `requires` directives of an optional `module-info.java`, identify
+module edges. The graph must be acyclic. A module with a `module-info.java` exposes
+only the packages that it exports; using the others in another module is a
+compilation error.
 
 ## Requirements
 
@@ -179,7 +182,7 @@ new implementation. A missing implementation, several of them, or a cycle betwee
 objects rejects the application.
 
 With `@Direct Notifier notifier`, `Orders` receives the implementation itself
-instead of a reference to it. Its module and those that import it then lose their
+instead of a reference to it. Its module and those that depend on it then lose their
 state whenever that object is recreated.
 
 A `List<Notifier>` parameter receives all implementations, ordered by class name.
@@ -267,8 +270,8 @@ reflective application discovery or invocation.
 | Change | Mechanism | Result |
 |---|---|---|
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
-| Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
-| Module deleted, imported by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
+| Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
+| Module deleted, needed by no import or `requires` of another, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
@@ -368,7 +371,9 @@ Jolt is available under the [MIT License](LICENSE).
 ## Current limitations
 
 - Source modules and top-level packages are intentionally coupled.
-- Dependency discovery is a small import parser, not a full Java frontend.
+- Dependency discovery is a small parser of imports and `requires` directives, not
+  a full Java frontend.
+- Exports are checked when a module is compiled, not at run time.
 - Only singleton services are supported.
 - Routing supports exact paths only; path parameters are not implemented.
 - Core provides a codec SPI but no general JSON or XML implementation.

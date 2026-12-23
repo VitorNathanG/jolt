@@ -1,7 +1,6 @@
 package jolt.processor;
 
 import javax.annotation.processing.Filer;
-import javax.annotation.processing.Generated;
 import javax.lang.model.element.Element;
 import javax.tools.JavaFileObject;
 import java.io.IOException;
@@ -24,12 +23,8 @@ final class BootstrapGenerator {
     private static final String GENERATED_CLASS = "JoltModuleBootstrap";
 
     private final Filer filer;
-    private final String processorName;
 
-    BootstrapGenerator(Filer filer, String processorName) {
-        this.filer = filer;
-        this.processorName = processorName;
-    }
+    BootstrapGenerator(Filer filer) { this.filer = filer; }
 
     void generate(String module, List<BeanModel> beans) throws IOException {
         JavaFileObject source = filer.createSourceFile(
@@ -43,8 +38,6 @@ final class BootstrapGenerator {
     private String render(String module, List<BeanModel> beans) {
         StringBuilder source = new StringBuilder();
         source.append("package ").append(module).append(";\n\n")
-                .append('@').append(Generated.class.getName()).append("(\"")
-                .append(processorName).append("\")\n")
                 .append("public final class ").append(GENERATED_CLASS).append(" {\n")
                 .append("  private ").append(GENERATED_CLASS).append("() {}\n")
                 .append("  public static jolt.spi.ModuleBootstrap create() {\n")

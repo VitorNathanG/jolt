@@ -1,3 +1,4 @@
 Main-Class: jolt.DevLoop
 Premain-Class: jolt.runtime.Agent
 Can-Redefine-Classes: true
+Automatic-Module-Name: jolt

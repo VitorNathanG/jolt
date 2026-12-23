@@ -20,6 +20,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -27,6 +28,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.MirroredTypeException;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import java.lang.annotation.Annotation;
@@ -47,11 +49,12 @@ final class ApplicationModelReader {
     private final TypeMirror bodyCodecType;
     private final TypeMirror stringType;
     private final ProcessorDiagnostics diagnostics;
-    private String moduleName;
-    private TypeRules rules;
-    private ReferenceReader references;
+    private final String moduleName;
+    private final TypeRules rules;
+    private final ReferenceReader references;
 
-    ApplicationModelReader(Types types, Elements elements, ProcessorDiagnostics diagnostics) {
+    /** The module must read the framework, whose types are looked up here. */
+    ApplicationModelReader(Types types, Elements elements, ProcessorDiagnostics diagnostics, ModuleElement module) {
         this.types = types;
         this.elements = elements;
         this.requestType = elements.getTypeElement(HttpRequest.class.getName()).asType();
@@ -59,12 +62,12 @@ final class ApplicationModelReader {
         this.bodyCodecType = elements.getTypeElement(BodyCodec.class.getName()).asType();
         this.stringType = elements.getTypeElement(String.class.getName()).asType();
         this.diagnostics = diagnostics;
+        moduleName = module.getQualifiedName().toString();
+        rules = new TypeRules(elements, module);
+        references = new ReferenceReader(types, elements, rules, diagnostics);
     }
 
-    Map<String, BeanModel> read(RoundEnvironment round, String moduleName) {
-        this.moduleName = moduleName;
-        rules = new TypeRules(elements, moduleName);
-        references = new ReferenceReader(types, elements, rules, diagnostics);
+    Map<String, BeanModel> read(RoundEnvironment round) {
         Map<String, BeanModel> beans = new LinkedHashMap<>();
         collect(round.getElementsAnnotatedWith(Service.class), false, beans);
         collect(round.getElementsAnnotatedWith(Controller.class), true, beans);
@@ -134,7 +137,11 @@ final class ApplicationModelReader {
             return null;
         }
         if (parameter.getAnnotation(Direct.class) != null) return directDependencyOf(parameter, type);
-        if (!references.isInterface(type)) return new DependencyModel.OnClass(rules.nameOf(type));
+        if (!references.isInterface(type)) {
+            if (rules.isAccessible(type)) return new DependencyModel.OnClass(rules.nameOf(type));
+            diagnostics.error(parameter, "an injected class must be accessible from the generated module bootstrap");
+            return null;
+        }
         TypeMirror element = listElement(parameter.asType());
         if (element == null) {
             ReferenceModel reference = references.read(parameter, parameter.asType());
@@ -197,6 +204,10 @@ final class ApplicationModelReader {
             diagnostics.error(method, "route methods must be public");
             return List.of();
         }
+        if (!rules.isResolved(method.getReturnType())) {
+            diagnostics.errorReportedByCompiler();
+            return List.of();
+        }
         if (!(method.getReturnType() instanceof DeclaredType declaredResponse)
                 || !types.isSameType(types.erasure(declaredResponse), types.erasure(responseType))) {
             diagnostics.error(method, "route methods must return HttpResponse<T>");
@@ -243,6 +254,10 @@ final class ApplicationModelReader {
         boolean hasBody = false;
         List<ParameterModel> parameters = new ArrayList<>();
         for (VariableElement parameter : declared) {
+            if (!rules.isResolved(parameter.asType())) {
+                diagnostics.errorReportedByCompiler();
+                return null;
+            }
             boolean request = types.isSameType(parameter.asType(), requestType);
             boolean body = parameter.getAnnotation(Body.class) != null;
             if (request && body) {
@@ -334,6 +349,10 @@ final class ApplicationModelReader {
             if (annotation == null) return null;
             try { annotation.value(); } catch (MirroredTypeException e) { codec = e.getTypeMirror(); }
         }
+        if (codec != null && !rules.isResolved(codec)) {
+            diagnostics.errorReportedByCompiler();
+            return codec.toString(); // The codec is not missing, so that is not reported.
+        }
         if (codec == null || !types.isAssignable(types.erasure(codec), types.erasure(bodyCodecType))) {
             diagnostics.error(element, "format codec must implement BodyCodec");
             return null;
@@ -369,7 +388,8 @@ final class ApplicationModelReader {
     }
 
     private void validateRouteOwnership(RoundEnvironment round) {
-        for (Element root : round.getRootElements()) validateRouteOwnership(root);
+        // Modules and packages can be root elements too, and enclose the same types again.
+        ElementFilter.typesIn(round.getRootElements()).forEach(this::validateRouteOwnership);
     }
 
     private void validateRouteOwnership(Element element) {

@@ -2,6 +2,7 @@ package jolt.processor;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
@@ -16,11 +17,11 @@ import java.util.stream.Collectors;
 /** Decides whether the generated bootstrap of a module can use a type, and how it writes it. */
 final class TypeRules {
     private final Elements elements;
-    private final String moduleName;
+    private final ModuleElement module;
 
-    TypeRules(Elements elements, String moduleName) {
+    TypeRules(Elements elements, ModuleElement module) {
         this.elements = elements;
-        this.moduleName = moduleName;
+        this.module = module;
     }
 
     /** Source text of a type with qualified names and without type annotations. Equal types have equal names. */
@@ -117,13 +118,14 @@ final class TypeRules {
         };
     }
 
+    /** Whether the modifiers allow the use, and the compiled module reads the one of the type, which exports it. */
     boolean isAccessible(TypeElement element) {
         for (Element current = element; current instanceof TypeElement type; current = current.getEnclosingElement()) {
             Set<Modifier> modifiers = type.getModifiers();
             if (modifiers.contains(Modifier.PRIVATE)) return false;
             if (!modifiers.contains(Modifier.PUBLIC)
-                    && !elements.getPackageOf(type).getQualifiedName().contentEquals(moduleName)) return false;
+                    && !elements.getPackageOf(type).getQualifiedName().contentEquals(module.getQualifiedName())) return false;
         }
-        return true;
+        return elements.getTypeElement(module, element.getQualifiedName()) != null;
     }
 }

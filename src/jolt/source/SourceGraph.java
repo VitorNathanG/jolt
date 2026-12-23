@@ -21,7 +21,21 @@ import java.util.stream.Stream;
 
 /** Source discovery and dependency-DAG operations. */
 public final class SourceGraph {
-    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+(?:static\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\.");
+    private static final String NAME = "\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*";
+
+    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+"
+            + "(?:(?:static\\s+)?(?<package>" + NAME + ")\\.|module\\s+(?<module>" + NAME + ")\\s*;)");
+
+    /**
+     * Comments, text blocks, strings and character literals, which can contain text that looks like a directive. The
+     * possessive quantifiers keep the use of the stack independent of the length of the text.
+     */
+    private static final Pattern NOT_CODE = Pattern.compile("//[^\\r\\n]*|/\\*(?s:.*?)\\*/"
+            + "|\"\"\"(?:[^\\\\\"]|\\\\(?s:.)|\"(?!\"\"))*+\"\"\""
+            + "|\"(?:[^\\\\\"\\r\\n]|\\\\.)*+\"|'(?:[^\\\\'\\r\\n]|\\\\.)*+'");
+
+    private static final Pattern REQUIRES = Pattern.compile(
+            "\\brequires\\s+(?:(?:transitive|static)\\s+)*(?<module>" + NAME + ")\\s*;");
 
     private SourceGraph() {}
 
@@ -55,13 +69,22 @@ public final class SourceGraph {
     }
 
     private static Set<String> importsOf(String module, List<SourceFile> sources, Set<String> modules) {
-        return sources.stream()
+        Stream<String> imported = sources.stream()
                 .flatMap(source -> source.text().lines())
                 .map(IMPORT::matcher)
                 .filter(Matcher::find)
-                .map(match -> match.group(1))
-                .filter(name -> modules.contains(name) && !name.equals(module))
+                .map(match -> match.group("module") == null ? match.group("package") : match.group("module"));
+        Stream<String> required = sources.stream()
+                .filter(source -> SourceModule.declares(source, module, sources))
+                .flatMap(source -> requirementsOf(source.text()));
+        return Stream.concat(imported, required)
+                .filter(name -> modules.contains(name) && !name.equals(module) && SourceModule.isPossibleName(name))
                 .collect(Collectors.toSet());
+    }
+
+    private static Stream<String> requirementsOf(String declaration) {
+        return REQUIRES.matcher(NOT_CODE.matcher(declaration).replaceAll(" ")).results()
+                .map(match -> match.group("module"));
     }
 
     static List<String> topologicalOrder(Map<String, SourceModule> modules) {

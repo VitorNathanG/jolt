@@ -56,7 +56,8 @@ class ModuleDiscoveryTest {
             "import state.*;",
             "import static state.Store.LIMIT;",
             "import static state.Store.*;",
-            "import java.util.List;\nimport state.Store;"
+            "import java.util.List;\nimport state.Store;",
+            "import module state;"
     })
     void importOfAnotherModuleCreatesAnEdge(String source) throws IOException {
         write("state/Store.java", "");
@@ -73,12 +74,82 @@ class ModuleDiscoveryTest {
             "import staticstate.Store;",
             "import org.state.Store;",
             "import web.internal.Row;",
-            "import notes.Store;"
+            "import notes.Store;",
+            "import module java.sql;",
+            "import module state.sql;"
     })
     void otherImportsCreateNoEdge(String source) throws IOException {
         write("state/Store.java", "");
         write("notes/notes.txt", "");
         write("web/Page.java", source);
+
+        assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "module web { requires jolt; requires transitive static state; }",
+            "module web {\n  requires transitive\n    state;\n}",
+            "module web { requires/* data */state; }",
+            "// Pages\rmodule web { requires state; }",
+            "@Quote('\"') module web { requires state; } // \""
+    })
+    void requirementOfAnotherModuleCreatesAnEdge(String declaration) throws IOException {
+        write("state/Store.java", "");
+        write("web/module-info.java", declaration);
+
+        assertEquals(Set.of("state"), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "module web { // requires state;\n}",
+            "module web { /* requires state; */ }",
+            "@Deprecated(since = \" requires state; \") module web {}",
+            "@Deprecated(since = \"\"\"\n \" \\\"\"\"\n requires state;\n \"\"\") module web {}",
+            "module web { requires state.sql; }",
+            "module web { exports state; }"
+    })
+    void otherTextInADeclarationCreatesNoEdge(String declaration) throws IOException {
+        write("state/Store.java", "");
+        write("web/module-info.java", declaration);
+
+        assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"module web { requires data$1; }", "import module data$1;", "import data$1.Store;"})
+    void everyJavaIdentifierCanNameAModule(String declaration) throws IOException {
+        write("data$1/Store.java", "");
+        write("web/module-info.java", declaration);
+
+        assertEquals(Set.of("data$1"), importsOf("web"));
+    }
+
+    @Test
+    void longTextInADeclarationIsSkipped() throws IOException {
+        String text = "requires jobs; ".repeat(20_000);
+        write("jobs/Jobs.java", "");
+        write("state/Store.java", "");
+        write("web/module-info.java", "/* " + text + "*/ @Deprecated(since = \"" + text + "\")\n"
+                + "@SuppressWarnings(\"\"\"\n" + text + "\"\"\")\nmodule web { requires state; }");
+
+        assertEquals(Set.of("state"), importsOf("web"));
+    }
+
+    @Test
+    void misplacedDeclarationCreatesNoEdge() throws IOException {
+        write("state/Store.java", "");
+        write("web/Page.java", "");
+        write("web/web/module-info.java", "module web { requires state; }");
+
+        assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @Test
+    void directoryThatCannotBeAModuleHasNoDependents() throws IOException {
+        write("jolt/Tool.java", "import web.Page;");
+        write("web/Page.java", "import jolt.api.Service;");
 
         assertEquals(Set.of(), importsOf("web"));
     }

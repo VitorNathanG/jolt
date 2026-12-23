@@ -61,9 +61,14 @@ final class ReferenceReader {
         if (problem != null) return rejected(parameter, problem);
 
         DeclaredType type = (DeclaredType) requested;
+        List<List<ExecutableElement>> declared = equivalentMethods(type);
+        if (!declared.stream().flatMap(List::stream).allMatch(method -> isResolved(memberOf(type, method)))) {
+            diagnostics.errorReportedByCompiler();
+            return null;
+        }
         List<ForwardingMethod> methods = new ArrayList<>();
         Set<String> erasures = new HashSet<>();
-        for (List<ExecutableElement> equivalent : equivalentMethods(type)) {
+        for (List<ExecutableElement> equivalent : declared) {
             ExecutableElement first = equivalent.getFirst();
             if (first.getSimpleName().contentEquals("finalize") && first.getParameters().isEmpty())
                 return rejected(parameter, "an interface that declares finalize() cannot be injected");
@@ -224,14 +229,21 @@ final class ReferenceReader {
         return common;
     }
 
+    private boolean isResolved(ExecutableType signature) {
+        return typesIn(signature, signature.getThrownTypes()).allMatch(rules::isResolved);
+    }
+
     private boolean isAccessible(ExecutableType signature, List<TypeMirror> exceptions) {
+        return typesIn(signature, exceptions).allMatch(rules::isAccessible);
+    }
+
+    private static Stream<TypeMirror> typesIn(ExecutableType signature, List<? extends TypeMirror> exceptions) {
         return Stream.of(
                         Stream.of(signature.getReturnType()),
                         signature.getParameterTypes().stream(),
                         exceptions.stream(),
                         signature.getTypeVariables().stream().flatMap(variable -> boundsOf(variable).stream()))
-                .flatMap(part -> part)
-                .allMatch(rules::isAccessible);
+                .flatMap(part -> part);
     }
 
     private ForwardingMethod forwardingMethod(String name, ExecutableType signature, List<TypeMirror> exceptions) {

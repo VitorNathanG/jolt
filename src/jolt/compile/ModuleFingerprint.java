@@ -26,8 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Digests of a module's compiled classes, by binary class name, without the parts that can change while existing objects
- * and compiled importers stay valid. Modules with equal fingerprints can replace each other in place.
+ * Digests of a module's compiled classes and declaration, by binary class name, without the parts that can change while
+ * existing objects and compiled importers stay valid. Modules with equal fingerprints can replace each other in place.
  *
  * <p>Only known replaceable parts are removed, so an unforeseen difference recreates the module instead of leaving old
  * values in use.
@@ -53,7 +53,7 @@ public record ModuleFingerprint(Map<String, String> classDigests) {
     /** Reads every class file under a module's compilation output. */
     public static ModuleFingerprint of(Path outputDirectory) throws IOException {
         Map<String, String> digests = new HashMap<>();
-        for (Path classFile : CompiledClasses.under(outputDirectory))
+        for (Path classFile : CompiledClasses.withDeclaration(outputDirectory))
             digests.put(CompiledClasses.binaryName(outputDirectory, classFile),
                     sha256(withoutReplaceableParts(Files.readAllBytes(classFile))));
         return new ModuleFingerprint(digests);

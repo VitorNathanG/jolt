@@ -16,6 +16,9 @@ public record SourceFile(Path path, String text) {
         }
     }
 
+    /** Whether the file is the declaration of a Java module. */
+    boolean isDeclaration() { return path.endsWith("module-info.java"); }
+
     /** Whether a path is a Java source: a regular file or a link to one, but not a directory or a dangling link. */
     static boolean isSource(Path path) {
         return path.toString().endsWith(".java") && Files.isRegularFile(path);

@@ -4,6 +4,7 @@ import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.TypeElement;
 import java.io.IOException;
 import java.util.List;
@@ -15,7 +16,6 @@ public final class JoltProcessor extends AbstractProcessor {
     static final String MODULE_OPTION = "jolt.module";
 
     private ProcessorDiagnostics diagnostics;
-    private ApplicationModelReader modelReader;
     private BeanOrderer beanOrderer;
     private BootstrapGenerator generator;
     private boolean generated;
@@ -24,10 +24,8 @@ public final class JoltProcessor extends AbstractProcessor {
     public synchronized void init(ProcessingEnvironment environment) {
         super.init(environment);
         diagnostics = new ProcessorDiagnostics(environment.getMessager());
-        modelReader = new ApplicationModelReader(
-                environment.getTypeUtils(), environment.getElementUtils(), diagnostics);
         beanOrderer = new BeanOrderer(diagnostics);
-        generator = new BootstrapGenerator(environment.getFiler(), getClass().getName());
+        generator = new BootstrapGenerator(environment.getFiler());
     }
 
     /** Claims no annotation, because it receives those of the application too. */
@@ -44,7 +42,10 @@ public final class JoltProcessor extends AbstractProcessor {
             return;
         }
 
-        Map<String, BeanModel> beans = modelReader.read(round, module);
+        ModuleElement declaration = new DeclarationReader(processingEnv.getElementUtils(), diagnostics).read(round, module);
+        if (declaration == null) return;
+        Map<String, BeanModel> beans = new ApplicationModelReader(processingEnv.getTypeUtils(),
+                processingEnv.getElementUtils(), diagnostics, declaration).read(round);
         List<BeanModel> orderedBeans = beanOrderer.order(beans);
         if (diagnostics.hasErrors()) return;
         try {
