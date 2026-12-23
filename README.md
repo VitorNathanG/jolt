@@ -240,8 +240,8 @@ reflective application discovery or invocation.
 
 | Change | Mechanism | Result |
 |---|---|---|
-| Method body, or a private static constant used only by methods | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
-| Class member, other constant, constructor, field or static initializer, class-file annotation, or route | Tier 2: replace changed module and transitive dependents | Lower unaffected layers survive |
+| Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
+| Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules and their transitive dependents | Lower unaffected layers survive |
 | Module deleted, and imported by no other | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error | Discard staged output | Last good application continues serving |

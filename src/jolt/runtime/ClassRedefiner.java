@@ -7,25 +7,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 
 /** Applies compatible bytecode changes to already-loaded classes. */
 public final class ClassRedefiner {
     public boolean available() { return Agent.available(); }
 
-    public List<String> redefine(ModuleLoader loader, Path activeOutput, Path stagedOutput) throws Exception {
+    /**
+     * Replaces, in one operation, every class of the modules whose active and updated outputs differ, and returns the
+     * names of the replaced classes. A failure replaces none.
+     */
+    public List<String> redefine(Collection<String> modules, ModuleLayers active, ModuleLayers updated)
+            throws Exception {
         List<ClassDefinition> definitions = new ArrayList<>();
-        for (Path stagedClass : CompiledClasses.under(stagedOutput)) {
-            String name = CompiledClasses.binaryName(stagedOutput, stagedClass);
-            byte[] fresh = Files.readAllBytes(stagedClass);
-            byte[] active = Files.readAllBytes(activeOutput.resolve(stagedOutput.relativize(stagedClass)));
-            if (!Arrays.equals(fresh, active))
-                definitions.add(new ClassDefinition(loader.loaded(name), fresh));
+        for (String module : modules) {
+            Path output = updated.outputOf(module);
+            for (Path updatedClass : CompiledClasses.under(output)) {
+                byte[] fresh = Files.readAllBytes(updatedClass);
+                byte[] running = Files.readAllBytes(active.outputOf(module).resolve(output.relativize(updatedClass)));
+                if (!Arrays.equals(fresh, running))
+                    definitions.add(new ClassDefinition(
+                            active.loaderOf(module).loaded(CompiledClasses.binaryName(output, updatedClass)), fresh));
+            }
         }
-        if (!definitions.isEmpty()) Agent.redefine(definitions);
-        return definitions.stream()
+        List<String> names = definitions.stream()
                 .map(definition -> definition.getDefinitionClass().getName())
                 .sorted()
                 .toList();
+        if (!definitions.isEmpty()) Agent.redefine(definitions);
+        return names;
     }
 }

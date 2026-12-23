@@ -61,9 +61,9 @@ public final class ModuleLayers {
         return retained;
     }
 
-    public ModuleLayers withOutput(String module, Path output) {
+    public ModuleLayers withOutputs(Map<String, Path> replacements) {
         ModuleLayers updated = retaining(loaders.keySet());
-        updated.outputs.put(module, output);
+        updated.outputs.putAll(replacements);
         updated.seal();
         return updated;
     }
@@ -75,12 +75,6 @@ public final class ModuleLayers {
     }
 
     public boolean sealed() { return sealed; }
-
-    public Map<String, Path> outputView(Set<String> modules) {
-        Map<String, Path> outputs = new HashMap<>();
-        modules.forEach(module -> outputs.put(module, outputOf(module)));
-        return outputs;
-    }
 
     public void activate(String module, Set<String> dependencies) throws Exception {
         requireMutable();

@@ -438,12 +438,17 @@ Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
 
-After compiling a changed module to staging, Jolt computes its
+When the set of modules and the imports between them are the same, Jolt compiles
+the changed modules to staging, dependencies first. After each one it computes the
 `ModuleFingerprint`: one SHA-256 digest per class file, taken after removing the
 parts that can change while existing objects and compiled importers stay valid.
 
-- An equal fingerprint means a Tier 1 candidate.
-- A different fingerprint means Tier 2.
+- If the fingerprints of all changed modules are equal, they use Tier 1 together.
+- The first different fingerprint selects Tier 2 for all changed modules and their
+  dependents. The remaining ones are compiled against the staged outputs.
+
+Added or removed modules, changed imports between modules, and runs without the
+agent always use Tier 2.
 
 The removed parts are:
 
@@ -462,8 +467,8 @@ participates in classification.
 Known limits:
 
 - A constructor or initializer may call a method or lambda in the same module or
-  a lower one. If only that method, lambda, or a private constant it uses
-  changes, existing objects and static fields keep the old result.
+  a lower one. If a Tier 1 reload changes that method, lambda, or a private
+  constant it uses, existing objects and static fields keep the old result.
 - Values that methods stored before the edit stay stored, and a method already
   running finishes with the old code.
 - Swapping two lambdas or anonymous classes of the same shape inside one method
@@ -475,14 +480,16 @@ Known limits:
 
 ### 11.1 Tier 1
 
-For a compatible change:
+For compatible changes in one or more modules:
 
-1. Compile the changed module once into staging.
-2. Verify that the fingerprint is unchanged.
-3. Move staged output to a unique versioned output directory.
-4. Prepare a new snapshot that points at that output version.
-5. Build `ClassDefinition` values and call `Instrumentation.redefineClasses`
-   through [`Agent.java`](../src/jolt/runtime/Agent.java).
+1. Compile each changed module once into staging.
+2. Verify that every fingerprint is unchanged.
+3. Move staged outputs to unique versioned output directories.
+4. Prepare a new snapshot that points at those output versions.
+5. Build the `ClassDefinition` values of all modules and call
+   `Instrumentation.redefineClasses` once, through
+   [`Agent.java`](../src/jolt/runtime/Agent.java). The JVM replaces all of the
+   classes or none.
 6. Atomically publish the updated snapshot.
 
 No loaders, objects, handlers, or state are replaced. Existing method
@@ -506,8 +513,8 @@ For any other change:
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
-The initially compiled changed module is reused during Tier 2 classification;
-Jolt does not compile it twice.
+Modules compiled before Tier 2 was selected are reused. Jolt compiles no module
+twice in one reload.
 
 ### 11.3 Rejected reloads
 
@@ -654,8 +661,11 @@ Change detection and reloads have these limits:
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
 - A module that cannot be compiled or activated blocks every other edit until it
-  is fixed. Fixing it together with other edits uses Tier 2, which loses their
-  state.
+  is fixed.
+- If the JVM refuses a change whose fingerprints are equal, the whole reload is
+  rejected.
+- An incompatible edit in one module also recreates every other module changed in
+  the same reload, and the dependents of all of them.
 - Objects that a removed module registered inside a preserved module stay
   reachable through it.
 - A file written slowly in several nonempty parts can be read midway, and an

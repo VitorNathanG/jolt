@@ -227,10 +227,11 @@ Jolt chooses the smallest safe reload for each source change.
   service and controller instances remain alive. The same applies to a private
   static constant that only methods use.
 - A change to any other constant, a field or static initializer, a constructor,
-  a class member, an annotation kept in the class file, or a route rebuilds the
-  changed module and modules that depend on it. Their in-memory state is lost.
-- Edits to several modules detected together also rebuild them and the modules
-  that depend on them.
+  a class member, an annotation kept in the class file, a route, or the imports
+  between modules rebuilds the changed module and modules that depend on it. Their in-memory state is lost.
+- Edits to several modules detected together update the existing classes only if
+  every edit allows it. Otherwise all edited modules and the modules that depend
+  on them are rebuilt.
 - Some method-body edits also rebuild the module, because the JVM cannot apply
   them to existing classes or would not rerun the initialization they need. For
   example: adding or removing a lambda or anonymous class, changing which
@@ -241,7 +242,7 @@ Jolt chooses the smallest safe reload for each source change.
   return `404 Not Found`. Deleting one that is still imported rejects the reload.
 - A dependency cycle or compilation error rejects the reload. The edit stays
   pending and is applied with the edit that fixes the cause. Until then, no other
-  edit is applied. Fixing it together with other edits rebuilds their modules too.
+  edit is applied.
 - If sources cannot be read, Jolt reports it once and tries again until they can.
   A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.
@@ -260,9 +261,9 @@ classloader that owns it survives. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
 constructor or initializer calls a method or lambda, in the same module or a
-lower one, and only that method, lambda, or a private constant it uses changes,
-existing objects and static fields keep the old result. Restart Jolt, or also
-edit the constructor or initializer, to compute it again.
+lower one, and an edit changes that method, lambda, or a private constant it
+uses, surviving objects and static fields keep the old result. Restart Jolt, or
+also edit the constructor or initializer, to compute it again.
 
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.

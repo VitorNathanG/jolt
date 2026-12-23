@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import jolt.api.HttpHeaders;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
@@ -262,6 +263,107 @@ class ContentReloadTest {
     }
 
     @Test
+    void methodBodiesOfTwoModulesAreReplacedTogether() throws IOException {
+        String step = "package state; final class Step { static int size() { return 1; } }";
+        write("state/Step.java", step);
+        write("state/State.java", STATE.replace("return ++count", "return count += Step.size()"));
+        engine.reload();
+        assertEquals("hello 1 1 1", get("/web"), log::toString);
+
+        write("state/Step.java", step.replace("return 1", "return 10"));
+        write("state/State.java", STATE.replace("return ++count", "return count += 2 * Step.size()"));
+        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+
+        engine.reload();
+
+        assertEquals("web hello 21 2 2", get("/web"), log::toString);
+        assertEquals("admin 2", get("/admin"));
+        assertEquals(List.of("[state.State, state.Step, web.Web]"), classesReplacedInPlace());
+    }
+
+    @Test
+    void restoringEveryReplacedModuleReplacesThemAgain() throws IOException {
+        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
+        write("greeting/Greeting.java", GREETING.replace("hello", "edited"));
+        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        engine.reload();
+        assertEquals("web edited 11 2 2", get("/web"), log::toString);
+        assertEquals("edited 2", get("/admin"), log::toString);
+
+        write("state/State.java", STATE);
+        write("greeting/Greeting.java", GREETING);
+        write("web/Web.java", WEB);
+        write("admin/Admin.java", ADMIN);
+        engine.reload();
+
+        assertEquals("hello 12 3 3", get("/web"), log::toString);
+        assertEquals("admin 3", get("/admin"), log::toString);
+        String everyClass = "[admin.Admin, greeting.Greeting, state.State, web.Web]";
+        assertEquals(List.of(everyClass, everyClass), classesReplacedInPlace());
+    }
+
+    @Test
+    void incompatibleEditRecreatesEveryChangedModuleAndItsDependents() throws IOException {
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        write("greeting/Greeting.java", GREETING.replace("int count;", "int count = 100;"));
+
+        engine.reload();
+
+        assertEquals("edited 1", get("/admin"), log::toString);
+        assertEquals("hello 2 101 1", get("/web"), log::toString);
+        assertEquals(List.of(), classesReplacedInPlace());
+        assertEveryCompiledOutputWasUsed();
+    }
+
+    @Test
+    void constantCopiedByAnUneditedModuleReachesAnEditedDependent() throws IOException {
+        String state = STATE.replace("private int count;", "public static final int SIZE = 1; private int count;");
+        String web = WEB.replace("greeting.text()", "Greeting.SIZE");
+        write("state/State.java", state);
+        write("greeting/Greeting.java", GREETING.replace("private int count;",
+                "public static final int SIZE = State.SIZE; private int count;"));
+        write("web/Web.java", web);
+        engine.reload();
+        assertEquals("1 1", get("/web"), log::toString);
+
+        write("state/State.java", state.replace("SIZE = 1", "SIZE = 2"));
+        write("web/Web.java", web.replace("Greeting.SIZE", "\"size \" + Greeting.SIZE"));
+        engine.reload();
+
+        assertEquals("size 2 1", get("/web"), log::toString);
+        assertEveryCompiledOutputWasUsed();
+    }
+
+    @Test
+    void failedReplacementChangesNoModule() throws IOException {
+        Files.delete(directory.resolve("out/web/web/Web.class"));
+        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
+        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+
+        engine.reload();
+
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload:")), log::toString);
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+        try (Stream<Path> outputs = Files.list(directory.resolve("out/.versions"))) {
+            assertEquals(List.of(), outputs.toList());
+        }
+    }
+
+    @Test
+    void compileErrorInOneModuleHoldsTheEditOfAnother() throws IOException {
+        write("state/State.java", STATE.replace("return ++count", "return count += 10"));
+        write("web/Web.java", WEB.replace("greeting.text()", "greeting.missing()"));
+        engine.reload();
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+
+        write("web/Web.java", WEB.replace("greeting.text() +", "\"web \" + greeting.text() +"));
+        engine.reload();
+
+        assertEquals("web hello 12 3 3", get("/web"), log::toString);
+    }
+
+    @Test
     void logNamesDifferingFilesAndRemovedModules() throws IOException {
         write("state/State.java", STATE.replace("++count", "count += 10"));
         delete("admin/Admin.java");
@@ -270,6 +372,19 @@ class ContentReloadTest {
         assertTrue(log.contains("change detected: [admin/Admin.java, state/State.java]"), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: changes in [state]")
                 && line.contains("removed=[admin]")), log::toString);
+    }
+
+    /** Used outputs leave the staging directory, so a module compiled twice would leave one behind. */
+    private void assertEveryCompiledOutputWasUsed() throws IOException {
+        try (Stream<Path> unused = Files.list(directory.resolve("staging"))) {
+            assertEquals(List.of(), unused.toList());
+        }
+    }
+
+    private List<String> classesReplacedInPlace() {
+        String prefix = "tier 1: hot-swapped ";
+        return log.stream().filter(line -> line.startsWith(prefix))
+                .map(line -> line.substring(prefix.length(), line.indexOf(']') + 1)).toList();
     }
 
     private void assertSourcesMatchAndObjectsSurvive() {

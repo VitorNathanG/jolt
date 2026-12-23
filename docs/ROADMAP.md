@@ -49,7 +49,6 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 - [ ] Distinguish JVM redefine compatibility from compile-time ABI compatibility.
 - [ ] Fall back safely to Tier 2 when JVM redefinition rejects an otherwise
   compatible candidate.
-- [ ] Support one atomic Tier 1 operation for multiple body-only module edits.
 - [ ] Report why a candidate selected Tier 1 or Tier 2.
 
 ## Candidate Validation
