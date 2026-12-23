@@ -16,5 +16,8 @@ final class ProcessorDiagnostics {
         messager.printMessage(Diagnostic.Kind.ERROR, message, element);
     }
 
+    /** Prevents the generation because of an error that the compiler reports itself. */
+    void errorReportedByCompiler() { errors = true; }
+
     boolean hasErrors() { return errors; }
 }

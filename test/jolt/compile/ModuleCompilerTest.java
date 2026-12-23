@@ -77,6 +77,10 @@ class ModuleCompilerTest {
             "Mixed<String>          | the type arguments make overloads of put conflict",
             "Erased<java.util.List<String>> | the type arguments make overloads of put conflict",
             "Bounded<String[]>      | the type arguments make an array the bound of a type variable of use",
+            "java.util.List         | an injected generic interface needs type arguments",
+            "java.util.List<? extends Runnable> | a type argument of an injected interface must not be a wildcard",
+            "java.util.List<String> | the element type of an injected list must be an interface",
+            "java.util.List<Closed> | a sealed interface cannot be injected",
             "Hidden                 | an injected interface must be accessible",
             "java.util.Comparator<Hidden> | an injected interface must be accessible",
             "HiddenResult           | the types of use must be accessible",
@@ -108,6 +112,17 @@ class ModuleCompilerTest {
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":4:"), errors::toString);
         assertTrue(errors.getFirst().contains(reason), errors::toString);
+    }
+
+    /** Generated code would repeat the error, or define the missing type and leave out the class that needs it. */
+    @ParameterizedTest
+    @ValueSource(strings = {"JoltModuleBootstrap", "Missing", "java.util.Comparator<Missing>", "java.util.List<? extends Missing[]>"})
+    void unresolvedParameterIsReportedOnce(String type) throws URISyntaxException {
+        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public Store("
+                + type + " missing) {} }", directory.resolve("out"));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
     }
 
     /** Nesting this deep overflows javac's stack, which it does not report as a diagnostic. */

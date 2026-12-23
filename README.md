@@ -163,8 +163,9 @@ public final class BillingService {
 ```
 
 A parameter whose type is a class receives the object of exactly that class, from
-the same module or a lower one. A parameter whose type is an interface receives
-the only object that implements it, from any module, also one above:
+the same module or a lower one. A parameter whose type is an interface other than
+`List` receives the only object that implements it, from any module, also one
+above:
 
 ```java
 @Service
@@ -176,6 +177,9 @@ public final class Orders {
 When the implementing module is recreated, `Orders` keeps its state and uses the
 new implementation. A missing implementation, several of them, or a cycle between
 objects rejects the application.
+
+A `List<Notifier>` parameter receives all implementations, ordered by class name.
+The list can be empty, and it follows reloads that add or remove implementations.
 
 ### Controllers and routes
 
@@ -242,10 +246,10 @@ return context -> {
 ```
 
 The first list names the interfaces that the object implements. For a parameter
-whose type is an interface, the bootstrap also contains a class that forwards
-its methods to the current implementation.
+that asks for one or all implementations of an interface, the bootstrap also
+contains a class that forwards its methods to a current implementation.
 
-Jolt collects the declarations of all modules and finds the object for every
+Jolt collects the declarations of all modules and finds the objects for every
 dependency. Only then does it create the objects and register the routes.
 
 The actual generated file is placed in that module's compilation output under
@@ -259,7 +263,7 @@ reflective application discovery or invocation.
 |---|---|---|
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, or route, in at least one module | Tier 2: replace all changed modules and their transitive dependents | Lower unaffected layers survive |
-| Module deleted, imported by no other, and without the only implementation of an interface that another needs | Remove it with its beans and routes | Other modules survive |
+| Module deleted, imported by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
@@ -360,8 +364,7 @@ Jolt is available under the [MIT License](LICENSE).
 
 - Source modules and top-level packages are intentionally coupled.
 - Dependency discovery is a small import parser, not a full Java frontend.
-- Only singleton services are supported. A constructor cannot ask for a list of
-  the implementations of an interface.
+- Only singleton services are supported.
 - Routing supports exact paths only; path parameters are not implemented.
 - Core provides a codec SPI but no general JSON or XML implementation.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a

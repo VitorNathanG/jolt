@@ -128,9 +128,30 @@ final class ApplicationModelReader {
 
     private DependencyModel dependencyOf(VariableElement parameter) {
         TypeMirror type = types.erasure(parameter.asType());
+        if (!rules.isResolved(parameter.asType()) || !rules.isResolved(type)) {
+            diagnostics.errorReportedByCompiler();
+            return null;
+        }
         if (!references.isInterface(type)) return new DependencyModel.OnClass(rules.nameOf(type));
-        ReferenceModel reference = references.read(parameter);
-        return reference == null ? null : new DependencyModel.OnInterface(reference);
+        TypeMirror element = listElement(parameter.asType());
+        if (element == null) {
+            ReferenceModel reference = references.read(parameter, parameter.asType());
+            return reference == null ? null : new DependencyModel.OnInterface(reference);
+        }
+        if (!references.isInterface(types.erasure(element))) {
+            diagnostics.error(parameter, "the element type of an injected list must be an interface");
+            return null;
+        }
+        ReferenceModel reference = references.read(parameter, element);
+        return reference == null ? null : new DependencyModel.OnAll(reference);
+    }
+
+    /** The element type if the type is a List with one that is not a wildcard, or null. */
+    private TypeMirror listElement(TypeMirror type) {
+        if (!(type instanceof DeclaredType declared) || declared.getTypeArguments().size() != 1) return null;
+        if (!((TypeElement) declared.asElement()).getQualifiedName().contentEquals(List.class.getName())) return null;
+        TypeMirror element = declared.getTypeArguments().getFirst();
+        return element.getKind() == TypeKind.WILDCARD ? null : element;
     }
 
     private List<RouteModel> routesOf(TypeElement controller) {

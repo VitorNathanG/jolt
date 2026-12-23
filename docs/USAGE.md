@@ -103,9 +103,9 @@ not start, or the reload is rejected.
 
 ### Interfaces
 
-A parameter whose type is an interface receives the only service or controller
-that implements it. The implementation can be in any module, also in one that
-imports the module of the consumer:
+A parameter whose type is an interface other than `java.util.List` receives the
+only service or controller that implements it. The implementation can be in any
+module, also in one that imports the module of the consumer:
 
 ```java
 package state;
@@ -155,6 +155,40 @@ Some interfaces cannot be a parameter, and the compiler reports the reason:
 - interfaces that use types to which the package of the module has no access;
 - interfaces whose methods cannot be written with the given type arguments, for
   example because two overloads conflict.
+
+### Lists of implementations
+
+A parameter of type `java.util.List` receives all services and controllers that
+implement its element type, from any module:
+
+```java
+@Service
+public final class Broadcast {
+    public Broadcast(List<Notifier> notifiers) { ... }
+}
+```
+
+- The elements are references like those of a single parameter, and the element
+  type must be an interface with the same restrictions. `List<String>` is a
+  compilation error.
+- The order is that of the qualified class names.
+- The list is empty if nothing implements the interface. Check the annotations and
+  type arguments if an implementation is missing: a class that implements a
+  generic interface without type arguments, or with its own type variable, does
+  not count.
+- An implementation cannot ask for the list that contains it, because objects
+  would need each other in a cycle.
+- The list cannot be modified. It equals any list with the same elements, so its
+  hash code can change after a reload.
+- Reloads that add, remove, or recreate implementations change the list and
+  preserve the consumer. An element stays the same object while its class remains
+  a service or controller that implements the interface.
+- Keep the received list and read it when needed. A copy, or a map built from it in
+  the constructor, does not receive implementations that are added later, and an
+  element that left the list still calls the old object.
+- In a thread of your own, iterate over the list instead of combining `size` and
+  `get`, because a reload can change it between two calls. An iterator or stream
+  keeps the elements with which it started.
 
 ## Controllers
 
@@ -303,20 +337,21 @@ Jolt chooses the smallest safe reload for each source change.
 - State in unaffected lower modules remains alive.
 - Deleting a module that no other module imports removes it, and its routes
   return `404 Not Found`. Deleting one that is still imported, or that has the only
-  implementation of an interface that another one needs, rejects the reload.
+  implementation for a parameter that asks for a single one, rejects the reload.
 - An edited module that does not compile keeps its running version, and a new one
   is left out. The other edits are applied, and the log lists the module as
   pending. Its edit is tried again at every reload. The running version still
   counts as an implementation of its interfaces, so moving an implementation out
-  of it can reject the reload.
+  of it can reject the reload, and a list can contain both the old and the new
+  one. A list lacks the implementations of an edit that is pending.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
   cycle or a failure while the new application starts. Every edit then waits for
   the fix.
 - When you rename a module that no other module imports and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
-  until the new version compiles. If the old one had the only implementation of an
-  interface that another module needs, the reload is rejected instead.
+  until the new version compiles. If the old one had the only implementation for a
+  parameter that asks for a single one, the reload is rejected instead.
 - If sources cannot be read, Jolt reports it once and tries again until they can.
   A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.
@@ -383,8 +418,7 @@ Jolt starts or while the integration suite runs.
 - Source modules are coupled to top-level Java package names.
 - External classpath dependencies are not yet configurable; applications can
   use the JDK, Jolt, and other discovered source modules.
-- Dependency injection supports singleton beans. A constructor cannot ask for a
-  list of the implementations of an interface.
+- Dependency injection supports singleton beans.
 - Routing uses exact paths and has no path-parameter binding.
 - Core provides a codec SPI but no bundled general-purpose serializer.
 - Jolt has no production configuration, persistence, security, graceful

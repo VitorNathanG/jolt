@@ -59,6 +59,26 @@ final class TypeRules {
 
     private static String elementName(Element element) { return element.getSimpleName().toString(); }
 
+    /** Whether the compiler found every class that the type names. */
+    boolean isResolved(TypeMirror type) {
+        return switch (type.getKind()) {
+            case ERROR -> false;
+            case ARRAY -> isResolved(((ArrayType) type).getComponentType());
+            case DECLARED -> {
+                DeclaredType declared = (DeclaredType) type;
+                yield (declared.getEnclosingType().getKind() == TypeKind.NONE
+                        || isResolved(declared.getEnclosingType()))
+                        && declared.getTypeArguments().stream().allMatch(this::isResolved);
+            }
+            case WILDCARD -> {
+                WildcardType wildcard = (WildcardType) type;
+                yield (wildcard.getExtendsBound() == null || isResolved(wildcard.getExtendsBound()))
+                        && (wildcard.getSuperBound() == null || isResolved(wildcard.getSuperBound()));
+            }
+            default -> true;
+        };
+    }
+
     boolean isConcrete(TypeMirror type) {
         return switch (type.getKind()) {
             case TYPEVAR -> false;

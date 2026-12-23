@@ -39,9 +39,9 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can ask for one or all implementations of an interface, hide
-its internals, and release its resources, and when a minimal application
-without HTTP runs from a release build.
+Done when a module can ask for an implementation itself, hide its internals, and
+release its resources, and when a minimal application without HTTP runs from a
+release build.
 
 ### Interfaces between modules
 
@@ -52,7 +52,6 @@ the rest:
 
 - A constructor parameter can ask for the implementation itself, for example with
   `@Direct`. Its module is then recreated together with the implementing one.
-- A parameter can ask for a list of all implementations.
 - Stable references exist only in development. A release passes the implementation
   itself. Code that depends on its concrete type or identity must ask for it
   directly.
@@ -62,8 +61,6 @@ the rest:
 Outstanding work:
 
 - [ ] Specify and implement direct references between modules.
-- [ ] Specify lists of implementations: their order, and what a reload that adds
-  or removes an implementation does to the consumer.
 - [ ] Define when the target of a reference changes for requests that are running
   during a reload.
 

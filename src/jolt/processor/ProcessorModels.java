@@ -41,6 +41,11 @@ sealed interface DependencyModel {
         @Override
         public String fingerprint() { return "interface " + reference.type(); }
     }
+
+    record OnAll(ReferenceModel reference) implements DependencyModel {
+        @Override
+        public String fingerprint() { return "all " + reference.type(); }
+    }
 }
 
 /** An interface with its type arguments, and the methods that a reference to its implementation forwards. */

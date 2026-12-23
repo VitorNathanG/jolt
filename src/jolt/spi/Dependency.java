@@ -10,4 +10,7 @@ public sealed interface Dependency {
      * annotations, as in the declarations of the objects that implement it.
      */
     record OnInterface(String type) implements Dependency {}
+
+    /** All objects that implement an interface, which is written in the same way. There can be none. */
+    record OnAll(String type) implements Dependency {}
 }

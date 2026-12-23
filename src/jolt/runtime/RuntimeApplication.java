@@ -22,6 +22,7 @@ import java.util.SequencedMap;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -35,7 +36,7 @@ final class RuntimeApplication {
     private final List<Context> contexts = new ArrayList<>();
     private final List<BeanDeclaration<?>> declaredBeans = new ArrayList<>();
     private final List<RouteDeclaration<?>> declaredRoutes = new ArrayList<>();
-    private final List<ReferenceSwitch> referenceSwitches = new ArrayList<>();
+    private final List<Runnable> referenceSwitches = new ArrayList<>();
     private boolean sealed;
 
     RuntimeApplication retaining(Set<String> modules) {
@@ -77,9 +78,7 @@ final class RuntimeApplication {
         for (ObjectGraph.Node node : listed) beans.putLast(node.type(), beans.get(node.type()));
 
         declaredRoutes.forEach(this::register);
-        for (RegisteredBean bean : preserved)
-            for (ImplementationReference reference : bean.references())
-                referenceSwitches.add(new ReferenceSwitch(reference, implementationOf(reference.type(), graph)));
+        for (RegisteredBean bean : preserved) prepareSwitches(bean, graph);
         contexts.forEach(Context::detach);
         contexts.clear();
         declaredBeans.clear();
@@ -88,7 +87,16 @@ final class RuntimeApplication {
 
     /** Makes the preserved objects use this application. It cannot fail, so that it can be part of the publication. */
     void switchReferences() {
-        for (ReferenceSwitch change : referenceSwitches) change.reference().switchTo(change.implementation());
+        referenceSwitches.forEach(Runnable::run);
+    }
+
+    private void prepareSwitches(RegisteredBean bean, ObjectGraph graph) {
+        for (ImplementationReference reference : bean.references()) {
+            Object implementation = implementationOf(reference.type(), graph);
+            referenceSwitches.add(() -> reference.switchTo(implementation));
+        }
+        for (ImplementationList<?> list : bean.lists())
+            referenceSwitches.add(list.prepareSwitch(implementationsOf(list.type(), graph)));
     }
 
     private Stream<ObjectGraph.Node> nodesOf(String module) {
@@ -106,6 +114,7 @@ final class RuntimeApplication {
 
     private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph) throws Throwable {
         List<ImplementationReference> references = new ArrayList<>();
+        List<ImplementationList<?>> lists = new ArrayList<>();
         Object instance = bean.factory().create(new Dependencies() {
             @Override
             public <T> T require(Class<T> type) { return beanOf(type); }
@@ -118,12 +127,23 @@ final class RuntimeApplication {
                 references.add(reference);
                 return (Supplier<T>) reference;
             }
+
+            @Override
+            public <T> List<T> references(String type, Function<Supplier<T>, T> factory) {
+                ImplementationList<T> list = new ImplementationList<>(type, factory, implementationsOf(type, graph));
+                lists.add(list);
+                return list;
+            }
         });
-        return new RegisteredBean(bean.module(), bean.node(), references, instance);
+        return new RegisteredBean(bean.module(), bean.node(), references, lists, instance);
     }
 
     private Object implementationOf(String type, ObjectGraph graph) {
         return beans.get(graph.implementationOf(type)).instance();
+    }
+
+    private List<Object> implementationsOf(String type, ObjectGraph graph) {
+        return graph.implementationsOf(type).stream().map(name -> beans.get(name).instance()).toList();
     }
 
     private <T> void register(RouteDeclaration<T> declared) {
@@ -312,9 +332,8 @@ final class RuntimeApplication {
     }
 
     private record RegisteredBean(String module, ObjectGraph.Node node, List<ImplementationReference> references,
-                                  Object instance) {}
+                                  List<ImplementationList<?>> lists, Object instance) {}
     private record BeanDeclaration<T>(String module, ObjectGraph.Node node, ObjectFactory<T> factory) {}
-    private record ReferenceSwitch(ImplementationReference reference, Object implementation) {}
     private record RouteDeclaration<T>(Class<T> controller, List<Class<?>> codecs, Consumer<T> registration) {}
     private record RouteKey(String method, String path) {}
     private record RegisteredRoute(String module, HttpHandler handler) {}

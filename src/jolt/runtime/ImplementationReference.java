@@ -2,7 +2,7 @@ package jolt.runtime;
 
 import java.util.function.Supplier;
 
-/** The current implementation of an interface for one constructor parameter, which outlives the implementation. */
+/** The current implementation behind one constructor parameter or list element, which can outlive the implementation. */
 final class ImplementationReference implements Supplier<Object> {
     private final String type;
     /** Threads of the application read it while a reload changes it. */

@@ -55,12 +55,12 @@ final class ReferenceReader {
         return type.getKind() == TypeKind.DECLARED && ((DeclaredType) type).asElement().getKind().isInterface();
     }
 
-    /** Returns null after reporting why no reference to the interface can be generated. */
-    ReferenceModel read(VariableElement parameter) {
-        String problem = problemWith(parameter.asType());
+    /** Returns null after reporting at the parameter why no reference to the interface can be generated. */
+    ReferenceModel read(VariableElement parameter, TypeMirror requested) {
+        String problem = problemWith(requested);
         if (problem != null) return rejected(parameter, problem);
 
-        DeclaredType type = (DeclaredType) parameter.asType();
+        DeclaredType type = (DeclaredType) requested;
         List<ForwardingMethod> methods = new ArrayList<>();
         Set<String> erasures = new HashSet<>();
         for (List<ExecutableElement> equivalent : equivalentMethods(type)) {

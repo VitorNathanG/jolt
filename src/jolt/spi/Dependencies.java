@@ -1,5 +1,7 @@
 package jolt.spi;
 
+import java.util.List;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Gives a factory the declared dependencies of the object that it creates. */
@@ -11,4 +13,11 @@ public interface Dependencies {
      * use the type that the text names.
      */
     <T> Supplier<T> reference(String type);
+
+    /**
+     * Returns an unmodifiable list with a reference to each implementation of an interface, ordered by class name. Its
+     * content can change after a reload. The factory makes a reference that calls the given supplier, and is also used
+     * for implementations that later reloads add. The caller must use the type that the text names.
+     */
+    <T> List<T> references(String type, Function<Supplier<T>, T> factory);
 }

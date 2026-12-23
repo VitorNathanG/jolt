@@ -4,24 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import jolt.api.HttpHeaders;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /** The lower module state uses an object of the upper module mail through an interface. */
-class ReferenceReloadTest {
+class ReferenceReloadTest extends EngineTest {
     private static final String NOTIFIER = """
             package state;
             public interface Notifier {
@@ -96,20 +86,12 @@ class ReferenceReloadTest {
 
     private static final String RECREATED_MAIL = MAIL.replace("sent = 0", "sent = 10").replace("mail \"", "new \"");
 
-    @TempDir
-    private Path directory;
-    private final List<String> log = new ArrayList<>();
-    private ReloadEngine engine;
-
     @BeforeEach
     void startApplication() throws Throwable {
         write("state/Notifier.java", NOTIFIER);
         write("state/Orders.java", ORDERS);
         write("mail/MailNotifier.java", MAIL);
         write("mail/Mails.java", CONTROLLER);
-        Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        engine = new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, log::add);
         engine.initialize();
     }
 
@@ -304,15 +286,16 @@ class ReferenceReloadTest {
                 import jolt.api.*;
                 @Controller public final class Data {
                     private final String names;
-                    public Data(Repository<User> users, Repository<Order> orders) {
-                        names = users.name() + " " + orders.name();
+                    public Data(Repository<User> users, Repository<Order> orders,
+                                java.util.List<Repository<Order>> all) {
+                        names = users.name() + " " + orders.name() + " " + all.size() + " " + all.getFirst().name();
                     }
                     @Get("/data") public HttpResponse<byte[]> names() { return HttpResponse.text(200, names); }
                 }
                 """);
         engine.reload();
 
-        assertEquals("users orders", get("/data"), log::toString);
+        assertEquals("users orders 1 orders", get("/data"), log::toString);
     }
 
     @Test
@@ -385,29 +368,5 @@ class ReferenceReloadTest {
         engine.reload();
 
         assertEquals("shared thrown overridden private [twice, twice] 1a+b 2 [raw] static remembered", get("/calls"), log::toString);
-    }
-
-    private void assertRejectedFor(String reason) {
-        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: ") && line.contains(reason)),
-                log::toString);
-    }
-
-    private void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }
-
-    private void write(String file, String text) throws IOException {
-        Path path = directory.resolve("source").resolve(file);
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, text);
-    }
-
-    private String get(String path) {
-        try {
-            HttpResponse<byte[]> response =
-                    engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]));
-            assertEquals(200, response.status(), log::toString);
-            return new String(response.body(), StandardCharsets.UTF_8);
-        } catch (Throwable e) {
-            throw new AssertionError("request failed: " + path + " " + log, e);
-        }
     }
 }

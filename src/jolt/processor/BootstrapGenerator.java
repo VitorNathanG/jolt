@@ -66,8 +66,13 @@ final class BootstrapGenerator {
         Map<ReferenceModel, String> classes = new LinkedHashMap<>();
         for (BeanModel bean : beans)
             for (DependencyModel dependency : bean.dependencies())
-                if (dependency instanceof DependencyModel.OnInterface(ReferenceModel reference))
-                    classes.putIfAbsent(reference, "Reference" + classes.size());
+                switch (dependency) {
+                    case DependencyModel.OnClass ignored -> {}
+                    case DependencyModel.OnInterface(ReferenceModel reference) ->
+                            classes.putIfAbsent(reference, "Reference" + classes.size());
+                    case DependencyModel.OnAll(ReferenceModel reference) ->
+                            classes.putIfAbsent(reference, "Reference" + classes.size());
+                }
         return classes;
     }
 
@@ -80,6 +85,8 @@ final class BootstrapGenerator {
                             "new jolt.spi.Dependency.OnClass(" + type + ".class)";
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
                             "new jolt.spi.Dependency.OnInterface(\"" + reference.type() + "\")";
+                    case DependencyModel.OnAll(ReferenceModel reference) ->
+                            "new jolt.spi.Dependency.OnAll(\"" + reference.type() + "\")";
                 })
                 .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
         String arguments = bean.dependencies().stream()
@@ -87,6 +94,8 @@ final class BootstrapGenerator {
                     case DependencyModel.OnClass(String type) -> "dependencies.require(" + type + ".class)";
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
                             "new " + references.get(reference) + "(dependencies.reference(\"" + reference.type() + "\"))";
+                    case DependencyModel.OnAll(ReferenceModel reference) -> "dependencies.<" + reference.type()
+                            + ">references(\"" + reference.type() + "\", " + references.get(reference) + "::new)";
                 })
                 .collect(Collectors.joining(", "));
         source.append("      context.declare(").append(bean.typeName()).append(".class,\n          ")

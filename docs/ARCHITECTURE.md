@@ -77,8 +77,8 @@ and body formats are described by source-retained annotations:
 
 Dependencies are public constructor parameters. The annotation processor
 orders same-module construction, generates typed access to dependencies from
-lower modules and references to implementations of interfaces from any module,
-and registers controller routes as direct method references.
+lower modules and references to one or all implementations of interfaces from any
+module, and registers controller routes as direct method references.
 
 ### 3.1 `VisitorStore`
 
@@ -212,7 +212,8 @@ which verifies at compile time that:
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
 - constructor dependencies on classes inside a module are acyclic;
-- a reference can be generated for each interface that a constructor asks for;
+- a reference can be generated for each interface that a constructor asks for,
+  directly or as the element type of a list;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -256,7 +257,8 @@ private static final class Reference0 implements state.Notifier {
 ```
 
 It forwards `toString`, but not `equals` and `hashCode`, so its identity does not
-change with the implementation.
+change with the implementation. A `List<Notifier>` parameter uses the same class:
+`dependencies.references("state.Notifier", Reference0::new)`.
 
 It also declares the routes of each controller with the codecs that they use:
 
@@ -306,16 +308,23 @@ Loading a module only collects its declarations. Once all modules are loaded, th
 container creates the objects and registers the routes. Constructors can change
 preserved objects, so wiring errors are found before any constructor runs.
 [`ObjectGraph`](../src/jolt/runtime/ObjectGraph.java) resolves the whole
-application, preserved and new objects together, and rejects it if a dependency
-has no object, an interface has several implementations, or objects form a cycle.
-It orders each object after its dependencies, which can differ from the order of
-the modules.
+application, preserved and new objects together. It rejects the application if a
+dependency on one object has none or several, or if objects form a cycle. A list
+accepts any number of implementations. The graph orders each object after its
+dependencies, which can differ from the order of the modules.
 
-Each interface parameter has an
+Each parameter for a single implementation has an
 [`ImplementationReference`](../src/jolt/runtime/ImplementationReference.java), which
 holds the current implementation. References of new objects are complete before
 their constructor runs. Those of preserved objects are switched together with the
 publication of the new snapshot, after everything that can fail.
+
+Each list parameter has an
+[`ImplementationList`](../src/jolt/runtime/ImplementationList.java), which holds an
+immutable version with one reference for each implementation. A reload prepares the
+next version, which keeps the elements of classes that still implement the
+interface, and replaces the whole version at publication. The list keeps the
+function that makes an element, because later reloads can add implementations.
 
 Beans are keyed internally by fully qualified type name. The generated code
 still calls a generic, typed API:
@@ -368,9 +377,9 @@ module. `dependentsOf` computes the upward affected set for Tier 2.
 `changesTo` compares two graphs by module name, imports, and the path and text of
 every source file. Added modules count as changed. An importer of a removed module
 loses that import, so it counts as changed too, and the dependents of the changed
-modules cover everything that must be compiled again. An object that loses the
-only implementation of an interface is found later, when the container resolves
-the application.
+modules cover everything that must be compiled again. A parameter for a single
+implementation that loses it is found later, when the container resolves the
+application.
 
 ## 7. Compilation
 
@@ -560,8 +569,8 @@ For any other change:
 5. Move staged outputs to unique versioned output directories.
 6. Create candidate loaders and collect the generated declarations, bottom-up.
    Then resolve all dependencies, create the objects, and register the routes.
-7. Seal the candidate container. Switch the references of preserved objects to the
-   new implementations and atomically publish the complete snapshot.
+7. Seal the candidate container. Switch the references and lists of preserved
+   objects to the new implementations and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -665,8 +674,9 @@ that uses `jolt.spi`.
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
 | `ModuleLoader` | Enforce the module graph through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
-| `ObjectGraph` | Object for each dependency, creation order, and wiring errors |
-| `ImplementationReference` | Current implementation of an interface for one parameter |
+| `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
+| `ImplementationReference` | Current implementation behind one parameter or list element |
+| `ImplementationList` | Current references to all implementations of an interface for one parameter |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |
 | `ApplicationModelReader` / `BeanOrderer` | Compile-time model validation and dependency order |
 | `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, and which types generated code can use |
@@ -692,7 +702,8 @@ The implementation depends on these invariants:
 5. Wiring changes alter the generated bootstrap ABI.
 6. Tier 1 never changes a class schema.
 7. Tier 2 replaces every module that can use a replaced class, and switches every
-   reference of a preserved object to the new implementation.
+   reference and list that Jolt gave to a preserved object. Only elements that left
+   a list keep their last implementation.
 8. Failed staging never mutates active code.
 9. Route and bean replacement is atomic relative to request dispatch.
 10. The HTTP socket is owned outside the reloadable graph.
@@ -702,7 +713,7 @@ state preservation, or listener downtime.
 
 ## 16. Deliberate limitations and next steps
 
-The PoC does not yet provide qualifiers, scopes, collections of beans, lifecycle
+The PoC does not yet provide qualifiers, scopes, maps or sets of beans, lifecycle
 hooks, path parameters, middleware, exception mappers, a bundled general JSON
 or XML codec, configuration binding, persistence, production shutdown, or
 security. Optional constructor dependencies are intentionally excluded.
@@ -723,13 +734,14 @@ Change detection and reloads have these limits:
 - Edits applied without a held module may be only part of a change that spans
   modules. A module removed in the same reload, and imported by no other, stays
   removed, also when its renamed version is held back. If it had the only
-  implementation of an interface that another module needs, the reload is
+  implementation for a parameter that asks for a single one, the reload is
   rejected.
 - The running version of a held module can conflict with the other edits, for
   example through an API, a route, an import cycle, or an implementation that
-  moved to another module. The reload is then rejected.
-- A thread of the application can see several references change one after the other
-  when a reload is published. Requests cannot.
+  moved to another module. The reload is then rejected. A list instead contains
+  both the old and the new implementation, and lacks those of a held edit.
+- A thread of the application can see several references and lists change one after
+  the other when a reload is published. Requests cannot.
 - Objects that a preserved consumer obtained from a replaced implementation, or
   results that it stored, are not updated.
 - An error in one module can cause errors in the edited modules that import it,
