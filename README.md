@@ -273,7 +273,7 @@ reflective application discovery or invocation.
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
 | Module deleted, needed by no import or `requires` of another, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
-| Dependency cycle, or a package in several modules | Reject before commit | Last good application continues serving |
+| Dependency cycle, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |

@@ -44,14 +44,14 @@ file and save it to trigger compilation and reload.
 
 ## Application Source
 
-By default, Jolt watches `examples/visitors/`. A different source tree can be selected
-when starting the runtime:
+`make run` watches `examples/visitors/` by default. A different source root can be
+selected when starting the runtime:
 
 ```bash
 make run SOURCE=/path/to/application-source
 ```
 
-Each nonempty top-level directory is one source module:
+Each top-level directory with Java files is one source module:
 
 ```text
 application-source/
@@ -67,7 +67,16 @@ Modules depend on lower modules through normal Java imports. For example,
 `import state.VisitorStore` makes the importing module depend on `state`.
 Module dependencies must not form a cycle.
 
-The name of the directory must be a Java identifier. Java keywords, `true`, `false`,
+An application has one source root:
+
+- A Java file directly in it, including a `module-info.java`, belongs to no module.
+  Jolt does not start with one, and rejects every reload until it is moved.
+- Links to directories are not followed at any depth. At the start, the log names
+  those directly in the root.
+- An empty root is valid. The log says that there are no modules, and the first one
+  can be added while Jolt runs.
+
+The name of a module's directory must be a Java identifier. Java keywords, `true`, `false`,
 `null`, `java`, and `jolt` are not possible.
 
 ### Packages
@@ -444,8 +453,8 @@ Jolt chooses the smallest safe reload for each source change.
   A source without a package, or with a reserved one, counts as such an error.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
-  cycle, a package in more than one module, or a failure while the new application
-  starts. Every edit then waits for the fix.
+  cycle, a package in more than one module, a Java file outside of a module, or a
+  failure while the new application starts. Every edit then waits for the fix.
 - A package can move to another module in one edit. If only its old module does
   not compile, both modules have the package, and the reload is rejected.
 - When you rename a module that no other module uses and its new version does

@@ -1,6 +1,7 @@
 package jolt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -16,8 +17,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Runs the development loop as its own process. */
 class DevLoopTest {
@@ -98,6 +104,8 @@ class DevLoopTest {
         try (HttpClient client = HttpClient.newHttpClient()) {
             await(log, process, "sources match the running application");
             assertTrue(read(log).contains("tier-1 hot swap: UNAVAILABLE"), () -> read(log));
+            assertFalse(read(log).contains("ignored links"), () -> read(log));
+            assertFalse(read(log).contains("no modules"), () -> read(log));
             assertEquals("first 1 1", get(client, log));
 
             Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
@@ -139,11 +147,93 @@ class DevLoopTest {
         }
     }
 
+    static Stream<Arguments> invalidArguments() {
+        return Stream.of(
+                Arguments.of(List.of(), "usage: jolt.DevLoop <source root>"),
+                Arguments.of(List.of(""), "usage: jolt.DevLoop <source root>"),
+                Arguments.of(List.of("source", "source"), "usage: jolt.DevLoop <source root>"),
+                Arguments.of(List.of("missing"), "source root not found: /.*/missing"),
+                Arguments.of(List.of("dangling"), "source root not found: /.*/dangling"),
+                Arguments.of(List.of("file"), "source root is not a directory: /.*/file"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidArguments")
+    void invalidRootEndsTheProcessBeforeItCreatesDirectories(List<String> arguments, String message) throws Exception {
+        Files.createDirectory(directory.resolve("source"));
+        Files.createFile(directory.resolve("file"));
+        Files.createSymbolicLink(directory.resolve("dangling"), directory.resolve("nothing"));
+        Path log = directory.resolve("log.txt");
+        Process process = run(log, List.of(), arguments);
+        try {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS), () -> "still running\n" + read(log));
+            assertEquals(1, process.exitValue(), () -> read(log));
+            assertTrue(Pattern.compile(message + "$", Pattern.MULTILINE).matcher(read(log)).find(), () -> read(log));
+            assertFalse(Files.exists(directory.resolve("work")));
+        } finally {
+            process.destroyForcibly().waitFor();
+        }
+    }
+
+    @Test
+    void firstModuleCanBeAddedToAnEmptyRoot() throws Exception {
+        Path root = Files.createDirectory(directory.resolve("source"));
+        Path log = directory.resolve("log.txt");
+        Process process = start(root, log);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            await(log, process, "sources match the running application");
+            assertTrue(read(log).contains("no modules in " + root.toRealPath()
+                    + " — each directory with Java files is a module"), () -> read(log));
+
+            Files.createDirectory(root.resolve("web"));
+            Files.writeString(root.resolve("web/Web.java"), """
+                    package web;
+                    import jolt.api.*;
+                    @Controller
+                    public final class Web {
+                        @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "added"); }
+                    }
+                    """);
+
+            await(log, process, "tier 2: changes in [web]");
+            assertEquals("added", get(client, log));
+        } finally {
+            process.destroyForcibly().waitFor();
+        }
+    }
+
+    @Test
+    void linkedModuleIsNamedWhenItsImporterDoesNotCompile() throws Exception {
+        Path root = directory.resolve("source");
+        Files.createDirectories(root.resolve("web"));
+        Files.writeString(root.resolve("web/Page.java"), "package web;\nimport mail.Mail;\nclass Page { Mail mail; }");
+        Files.createDirectory(directory.resolve("shared"));
+        Files.writeString(directory.resolve("shared/Mail.java"), "package mail; public class Mail {}");
+        Files.createSymbolicLink(root.resolve("mail"), directory.resolve("shared"));
+        Files.createSymbolicLink(root.resolve("file"), directory.resolve("shared/Mail.java"));
+        Path log = directory.resolve("log.txt");
+        Process process = start(root, log);
+        try {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS), () -> "still running\n" + read(log));
+            assertTrue(read(log).contains("ignored links to directories: [mail] — a module must be a directory itself"),
+                    () -> read(log));
+            assertTrue(read(log).contains("initial application compilation failed"), () -> read(log));
+        } finally {
+            process.destroyForcibly().waitFor();
+        }
+    }
+
     private Process start(Path root, Path log, String... options) throws Exception {
+        return run(log, List.of(options), List.of(root.toString()));
+    }
+
+    private Process run(Path log, List<String> options, List<String> arguments) throws Exception {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-        command.addAll(List.of(options));
-        command.addAll(List.of("-cp", framework().toString(), "jolt.DevLoop", root.toString()));
+        command.addAll(options);
+        command.addAll(List.of("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                "-cp", framework().toString(), "jolt.DevLoop"));
+        command.addAll(arguments);
         ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().put("JOLT_HTTP_PORT", "0");

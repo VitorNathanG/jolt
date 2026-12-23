@@ -61,6 +61,7 @@ public final class ReloadEngine {
 
     public void initialize() throws Throwable {
         ApplicationSources sources = ApplicationSources.read(sourceRoot);
+        sources.requireOnlyModules();
         requireNone(sources.packageErrors().values().stream().flatMap(List::stream).toList());
         ApplicationGraph discovered = sources.graph();
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
@@ -96,6 +97,8 @@ public final class ReloadEngine {
             Optional<ApplicationSources> sources = readSources(profile);
             try {
                 if (sources.isPresent()) apply(sources.get(), profile);
+            } catch (SourceGraph.RootException e) {
+                rejectGraph(e, "root-rejected", profile);
             } catch (SourceGraph.ConflictException e) {
                 rejectGraph(e, "conflict-rejected", profile);
             } catch (SourceGraph.CycleException e) {
@@ -145,6 +148,7 @@ public final class ReloadEngine {
     }
 
     private void apply(ApplicationSources sources, ReloadProfile profile) throws Throwable {
+        sources.requireOnlyModules();
         ActiveState current = active.get();
         Map<String, List<String>> packageErrors = timedScan(sources::packageErrors, profile);
         Set<String> pending = new TreeSet<>(packageErrors.keySet());

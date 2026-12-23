@@ -364,13 +364,15 @@ or `400` without invoking the controller when conversion cannot proceed.
 ## 6. Source graph
 
 [`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns source discovery and
-all graph algorithms. A top-level directory under `examples/visitors` is a module. It
+all graph algorithms. A directory in the source root is a module if it has Java files. It
 owns the packages that its sources declare, and the package with its own name, which
 contains the generated bootstrap.
 
-The scanner reads each `.java` file once, as UTF-8. Directories and dangling
-links with that extension are ignored. The graph is then built in these steps:
+The scanner reads each `.java` file of a module once, as UTF-8. Directories and
+dangling links with that extension are ignored. The graph is then built in these steps:
 
+- `ApplicationSources` fails if a Java file is directly in the source root, where it
+  belongs to no module.
 - [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) finds the errors of
   single modules: a source with code but without a package, and a package reserved
   for the JDK or Jolt. The JDK packages are those of the boot layer, exported or not.
@@ -645,8 +647,8 @@ changes its imports or those of its dependencies.
 
 ### 11.3 Rejected reloads
 
-Graph cycles, packages with several owners and sources that are not valid UTF-8 are
-detected before Jolt adopts the new graph. A cycle or a second owner can also appear
+Java files outside of a module, graph cycles, packages with several owners and
+sources that are not valid UTF-8 are detected before Jolt adopts the new graph. A cycle or a second owner can also appear
 when an edited module is held back. Compilation errors in modules that were not edited, including those that
 still import a deleted one, occur against staging directories. Class loading,
 constructor, generated bootstrap, bean, route, codec, and output-promotion
@@ -738,7 +740,7 @@ whose name the manifest of the JAR defines.
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency signal that source metadata changed |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
-| `ApplicationSources` | Sources before their graph is known, and the errors of single modules in them |
+| `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
 | `PackageOwners` / `PackageDeclaration` | Unique owner of each package, owners of imported names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
@@ -802,7 +804,9 @@ Change detection and reloads have these limits:
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
 - A module that cannot be activated, an unedited module that does not compile, a
-  package with several owners, or a cycle blocks every edit until it is fixed.
+  package with several owners, a cycle, or a Java file directly in the source root
+  blocks every edit until it is fixed. The last rule keeps the state of a module
+  whose file was moved there by mistake.
 - If an edit leaves a package without a source, or a file whose nested types or static
   members are imported changes its name or package, importers can lose their edge to
   the module. They can then be compiled first, and their error can reject the reload
@@ -843,7 +847,8 @@ Change detection and reloads have these limits:
 - Paths that vanish one after another, less than 100 ms apart, postpone reloads
   until they stop.
 - Files created and removed between two polls, and writes that keep the size
-  within one tick of the file system clock, may be missed until another change.
+  within one tick of the file system clock, may be missed until another change. Such
+  a file can also cause a rejection that is not tried again until then.
 
 The most valuable next engineering steps would be:
 

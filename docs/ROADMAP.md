@@ -20,8 +20,8 @@ in this file are provisional.
 - Dependencies between modules form no cycle, and neither do the constructor
   dependencies between objects. Jolt adds no other restriction to Java, except that
   a `module-info.java` must have the name of its directory and read `jolt`, that
-  every source with code declares a package, and that a package belongs to one
-  module and is not reserved for the JDK or Jolt.
+  every source is in the directory of a module and declares a package if it has code,
+  and that a package belongs to one module and is not reserved for the JDK or Jolt.
 - Creation is eager. Every class is loaded and every object is created before the
   application, or a reloaded version of it, is published. An error in the wiring
   therefore appears at startup or rejects the reload, never on first use.
@@ -66,7 +66,6 @@ Outstanding work:
 
 ### Boundaries and identity
 
-- [ ] Make source roots explicit and diagnosable.
 - [ ] Derive dependencies from compiler symbols instead of scanning imports and
   `requires` directives, so that qualified references also count.
 

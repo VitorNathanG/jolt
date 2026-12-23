@@ -1,6 +1,8 @@
 package jolt.source;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -12,17 +14,39 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** The sources of each module, before their dependencies are known. */
-public record ApplicationSources(Map<String, List<SourceFile>> modules) {
-    public ApplicationSources { modules = Collections.unmodifiableMap(new TreeMap<>(modules)); }
+/**
+ * The sources of each module, before their dependencies are known, and the names of the Java files in the source root,
+ * which belong to no module.
+ */
+public record ApplicationSources(Map<String, List<SourceFile>> modules, List<String> outside) {
+    public ApplicationSources {
+        modules = Collections.unmodifiableMap(new TreeMap<>(modules));
+        outside = outside.stream().sorted().toList();
+    }
 
+    /** Does not read the content of files outside of a module. */
     public static ApplicationSources read(Path root) throws IOException {
-        return new ApplicationSources(SourceGraph.readModules(root));
+        try (Stream<Path> listing = Files.list(root)) {
+            List<Path> entries = listing.toList();
+            return new ApplicationSources(SourceGraph.readModules(entries), entries.stream()
+                    .filter(SourceFile::isSource)
+                    .map(entry -> entry.getFileName().toString())
+                    .toList());
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+    }
+
+    /** Fails if a Java file belongs to no module. */
+    public void requireOnlyModules() {
+        if (!outside.isEmpty())
+            throw new SourceGraph.RootException("Java files outside of a module: " + outside
+                    + " — each module is a directory in the source root");
     }
 
     static ApplicationSources of(ApplicationGraph graph) {
         return new ApplicationSources(graph.modules().values().stream()
-                .collect(Collectors.toMap(SourceModule::name, SourceModule::sources)));
+                .collect(Collectors.toMap(SourceModule::name, SourceModule::sources)), List.of());
     }
 
     /**
@@ -66,7 +90,7 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules) {
             if (running.names().contains(module)) result.put(module, running.module(module).sources());
             else result.remove(module);
         }
-        return new ApplicationSources(result);
+        return new ApplicationSources(result, outside);
     }
 
     /** The files that were added, removed or edited from one state to the other. */

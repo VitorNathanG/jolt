@@ -1,7 +1,6 @@
 package jolt.source;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -44,15 +43,12 @@ public final class SourceGraph {
 
     private SourceGraph() {}
 
-    static Map<String, List<SourceFile>> readModules(Path root) throws IOException {
+    /** The sources of each directory that has any. */
+    static Map<String, List<SourceFile>> readModules(List<Path> entries) throws IOException {
         Map<String, List<SourceFile>> sources = new TreeMap<>();
-        try (Stream<Path> directories = Files.list(root)) {
-            for (Path directory : directories.filter(Files::isDirectory).toList()) {
-                List<SourceFile> files = readSources(directory);
-                if (!files.isEmpty()) sources.put(directory.getFileName().toString(), files);
-            }
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
+        for (Path directory : entries.stream().filter(Files::isDirectory).toList()) {
+            List<SourceFile> files = readSources(directory);
+            if (!files.isEmpty()) sources.put(directory.getFileName().toString(), files);
         }
         return sources;
     }
@@ -156,6 +152,11 @@ public final class SourceGraph {
 
     public static final class CycleException extends RuntimeException {
         CycleException(String message) { super(message); }
+    }
+
+    /** Java files are directly in the source root. */
+    public static final class RootException extends RuntimeException {
+        RootException(String message) { super(message); }
     }
 
     /** A package has more than one owner. */
