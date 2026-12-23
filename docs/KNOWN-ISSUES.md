@@ -4,19 +4,6 @@ Open defects in the current code. Remove an entry when its defect is fixed.
 Impact and frequency range from 0 to 10. Frequencies are estimates for local
 development.
 
-## A module without Jolt annotations prevents startup
-
-- **Symptom:** startup ends with `ClassNotFoundException: <module>.JoltModuleBootstrap`.
-  Adding such a module to a running application rejects the reload, and every
-  other edit waits.
-- **Cause:** the annotation processor generates a bootstrap only for modules that
-  use Jolt annotations, but activation requires one from every module.
-- **Impact 8:** the application does not start. **Frequency 4:** modules that hold
-  only utilities or data types are common.
-- **Workaround:** keep at least one annotated class in the module.
-- **Revisit:** before other work on the module model. These modules must work
-  like any other.
-
 ## An incomplete request body blocks requests and reloads
 
 - **Symptom:** while a client has sent only part of a body that a handler reads,

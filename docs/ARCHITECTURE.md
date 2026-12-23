@@ -227,7 +227,8 @@ diagnostics.
 
 For each module,
 [`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
-`<module>.JoltModuleBootstrap`. Generated code contains direct operations:
+`<module>.JoltModuleBootstrap`, which does nothing if the module declares no
+service or controller. Generated code contains direct operations:
 
 ```java
 VisitorStore bean0 = new VisitorStore();
@@ -691,6 +692,8 @@ Change detection and reloads have these limits:
   operation over many files, such as a branch switch, can be applied in parts.
   The last part is always compared again, but a module may lose its state on the
   way.
+- A module whose files stay empty for 100 ms is a valid module without beans, so
+  it loses its routes and state.
 - Paths that vanish one after another, less than 100 ms apart, postpone reloads
   until they stop.
 - Files created and removed between two polls, and writes that keep the size

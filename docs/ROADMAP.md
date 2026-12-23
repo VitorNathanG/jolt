@@ -35,8 +35,7 @@ in this file are provisional.
 Done when no known issue stops or blocks an application, and every change is
 tested on Linux and macOS.
 
-- [ ] Fix the defects in [KNOWN-ISSUES.md](KNOWN-ISSUES.md). Modules without Jolt
-  annotations must work like any other.
+- [ ] Fix the defects in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 - [ ] Add CI for supported JDK 25 environments on Linux and macOS.
 - [ ] Check the version of the JDK before building.
 - [ ] Test the Tier 2 fallback when the agent is unavailable.

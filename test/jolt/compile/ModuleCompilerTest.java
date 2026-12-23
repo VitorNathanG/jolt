@@ -13,6 +13,8 @@ import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Compiles modules whose files do not exist on disk. */
 class ModuleCompilerTest {
@@ -26,6 +28,29 @@ class ModuleCompilerTest {
         assertEquals(List.of(), compile("package state;\n@jolt.api.Service public class Store {}", output));
 
         assertTrue(Files.isRegularFile(output.resolve("state/Store.class")));
+        assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "package state; public final class Store { public static String first() { return \"a\"; } }",
+            "package state; public interface Store { String name(); }",
+            "package state; @FunctionalInterface public interface Store { @Deprecated String name(); }",
+            "// no type yet"})
+    void moduleWithoutJoltAnnotationsHasABootstrap(String text) throws URISyntaxException {
+        Path output = directory.resolve("out");
+
+        assertEquals(List.of(), compile(text, output));
+
+        assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
+    }
+
+    @Test
+    void moduleWithOnlyPackageInfoHasABootstrap() throws URISyntaxException {
+        Path output = directory.resolve("out");
+
+        assertEquals(List.of(), compile(directory.resolve("state/package-info.java"), "package state;", output));
+
         assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
     }
 
@@ -49,8 +74,12 @@ class ModuleCompilerTest {
     }
 
     private List<String> compile(String text, Path output) throws URISyntaxException {
+        return compile(source(), text, output);
+    }
+
+    private static List<String> compile(Path source, String text, Path output) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        SourceModule module = new SourceModule("state", List.of(new SourceFile(source(), text)), Set.of());
+        SourceModule module = new SourceModule("state", List.of(new SourceFile(source, text)), Set.of());
         return new ModuleCompiler(framework).compile(module, output, List.of()).errors();
     }
 

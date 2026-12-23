@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,9 +88,7 @@ class ContentReloadTest {
         write("greeting/Greeting.java", GREETING);
         write("web/Web.java", WEB);
         write("admin/Admin.java", ADMIN);
-        Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        engine = new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, log::add);
+        engine = newEngine();
         engine.initialize();
         assertEquals("hello 1 1 1", get("/web"));
         assertEquals("admin 1", get("/admin"));
@@ -522,6 +521,49 @@ class ContentReloadTest {
     }
 
     @Test
+    void moduleWithoutAnnotationsIsPartOfTheApplication() throws Exception {
+        String text = "package text; public final class Text { public static String of(String s) { return s + \"!\"; } }";
+        write("text/Text.java", text);
+        write("web/Web.java", WEB.replace("package web;", "package web;\nimport text.Text;")
+                .replace("greeting.text() +", "Text.of(greeting.text()) +"));
+        engine = newEngine();
+        engine.initialize();
+        assertEquals("hello 1 1! 1", get("/web"));
+
+        write("text/Text.java", text.replace("!", "?"));
+        engine.reload();
+        assertEquals("hello 2 2? 2", get("/web"), log::toString);
+
+        write("text/Text.java", text.replace("{ public", "{ public static final int SIZE = 1; public"));
+        engine.reload();
+        assertEquals("hello 3 3! 1", get("/web"), log::toString);
+    }
+
+    @Test
+    void moduleAddedWithoutAnnotationsCanGainAndLoseAController() throws IOException {
+        write("jobs/Jobs.java", "package jobs; public final class Jobs {}");
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        engine.reload();
+        assertEquals("edited 1", get("/admin"), log::toString);
+
+        write("jobs/Jobs.java", ADMIN.replace("Admin", "Jobs").replace("admin", "jobs"));
+        engine.reload();
+
+        assertEquals("jobs 1", get("/jobs"), log::toString);
+        assertEquals("edited 2", get("/admin"), log::toString);
+
+        write("jobs/Jobs.java", "package jobs; public final class Jobs {}");
+        engine.reload();
+        assertEquals(404, dispatch("/jobs").status(), log::toString);
+
+        delete("jobs/Jobs.java");
+        log.clear();
+        engine.reload();
+        assertTrue(log.stream().anyMatch(line -> line.contains("removed=[jobs]")), log::toString);
+        assertEquals("edited 3", get("/admin"), log::toString);
+    }
+
+    @Test
     void logNamesDifferingFilesAndRemovedModules() throws IOException {
         write("state/State.java", STATE.replace("++count", "count += 10"));
         delete("admin/Admin.java");
@@ -553,6 +595,12 @@ class ContentReloadTest {
         assertTrue(log.contains(SOURCES_MATCH), log::toString);
         assertEquals("hello 2 2 2", get("/web"), log::toString);
         assertEquals("admin 2", get("/admin"), log::toString);
+    }
+
+    private ReloadEngine newEngine() throws URISyntaxException {
+        Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
+                framework, log::add);
     }
 
     private void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }
