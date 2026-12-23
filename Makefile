@@ -3,7 +3,13 @@ SHELL := /bin/bash
 
 SOURCE ?= examples/visitors
 
-.PHONY: all build run demo test clean check-java compile check-boundaries
+.PHONY: all build run demo unit test clean check-java compile check-boundaries
+
+JUNIT_VERSION := 6.1.3
+JUNIT_SHA256 := e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec
+JUNIT_NAME := junit-platform-console-standalone
+JUNIT_JAR := work/lib/$(JUNIT_NAME)-$(JUNIT_VERSION).jar
+JUNIT_URL := https://repo1.maven.org/maven2/org/junit/platform/$(JUNIT_NAME)/$(JUNIT_VERSION)/$(notdir $(JUNIT_JAR))
 
 # Allowed dependencies between framework packages, as from:to.
 PACKAGE_EDGES := \
@@ -152,8 +158,37 @@ demo: build
 	cat "$$HTTP_LOG" >> "$$LOG"; \
 	cat "$$LOG"
 
-# Run the demo and assert reload behavior, state durability, and availability.
-test:
+# The jar gets its final name only after its digest matches. GNU Make 3.81
+# ignores .SHELLFLAGS, so the recipe enables strict error handling itself.
+$(JUNIT_JAR):
+	@set -euo pipefail; \
+	mkdir -p "$(@D)"; \
+	PARTIAL="$@.$$$$"; \
+	trap 'rm -f "$$PARTIAL"' EXIT; \
+	echo "downloading $(JUNIT_URL)"; \
+	curl -fsS --proto '=https' --connect-timeout 10 --max-time 120 -o "$$PARTIAL" "$(JUNIT_URL)"; \
+	if command -v sha256sum > /dev/null; then DIGEST=$$(sha256sum "$$PARTIAL"); \
+	elif command -v shasum > /dev/null; then DIGEST=$$(shasum -a 256 "$$PARTIAL"); \
+	else echo "sha256sum or shasum is required to verify JUnit" >&2; exit 1; fi; \
+	if [ "$${DIGEST%% *}" != "$(JUNIT_SHA256)" ]; then \
+	  echo "JUnit SHA-256 mismatch: expected $(JUNIT_SHA256), got $${DIGEST%% *}" >&2; exit 1; \
+	fi; \
+	mv "$$PARTIAL" "$@"
+
+# Compile and run the framework's unit tests.
+unit: compile $(JUNIT_JAR)
+	@rm -rf work/test-classes
+	@mkdir -p work/test-classes
+	@find test/jolt -name '*.java' > work/test-sources.txt
+	@"$(JAVA_HOME)/bin/javac" -Xlint:all -Werror -proc:none -cp "work/tool-classes:$(JUNIT_JAR)" \
+	  -d work/test-classes @work/test-sources.txt
+	@"$(JAVA_HOME)/bin/java" -jar "$(JUNIT_JAR)" execute --class-path work/test-classes:work/tool-classes \
+	  --scan-class-path=work/test-classes --include-classname='.*' --fail-if-no-tests \
+	  --disable-banner --details=summary
+
+# Run the unit tests, then the demo, and assert reload behavior, state
+# durability, and availability.
+test: unit
 	@$(MAKE) --no-print-directory demo > /dev/null
 	@set -euo pipefail; \
 	LOG=work/demo.log; \

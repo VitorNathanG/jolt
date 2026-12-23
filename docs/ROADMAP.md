@@ -85,7 +85,7 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
 - [ ] Add focused annotation-processor compile tests for diagnostics and
   generated source.
 - [ ] Add graph tests for module creation, deletion, rename, source movement,
-  dependency changes, and cycles.
+  and dependency changes.
 - [ ] Add reload fault-injection tests for every candidate build and commit step.
 - [ ] Verify that constructor, static-initializer, linking, route, bean, codec,
   and filesystem failures preserve the exact previous application.

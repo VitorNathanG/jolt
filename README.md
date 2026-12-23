@@ -71,7 +71,9 @@ imports identify module edges. The graph must be acyclic.
 
 - JDK 25 with `javac`, `javap`, `jdeps`, and JVM class redefinition support
 - GNU Make and Bash
-- `curl` for the demo and integration tests
+- `curl` for the demo and tests
+- `sha256sum` or `shasum`, and network access to download JUnit when tests first
+  run or run after `make clean`
 
 Set `JAVA_HOME` to a JDK installation:
 
@@ -284,13 +286,18 @@ spawned.
 make test
 ```
 
+This runs the JUnit tests of the framework, then the integration suite. Run only
+the JUnit tests with `make unit`. JUnit is used only by tests and is not part of
+`work/jolt.jar`.
+
 The integration suite verifies the stable listener, generated wiring, typed
 body codecs, all supported HTTP methods, aliases, negotiation failures, both
 reload tiers, state preservation, failed-bootstrap rollback, cycle rejection,
 phase profiles, and zero failed health requests during reloads.
 
 The Makefile also provides `make build` to create `work/jolt.jar` without
-starting Jolt and `make clean` to remove generated artifacts and logs.
+starting Jolt and `make clean` to remove generated artifacts, logs, and
+the downloaded JUnit jar.
 
 ## Repository layout
 
@@ -310,9 +317,10 @@ src/jolt/
   processor/                     model validation and wiring generation
   api/                           application annotations and HTTP values
   spi/                           generated-code/runtime contracts
+test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
 docs/                            architecture, usage, and roadmap
-Makefile                         build, run, demo, test, and clean targets
+Makefile                         build, run, demo, unit, test, and clean targets
 ```
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.

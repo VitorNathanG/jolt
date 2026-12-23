@@ -15,7 +15,9 @@ experimentation, not production deployment.
 
 - JDK 25 with `java`, `javac`, `jar`, `javap`, and `jdeps`.
 - GNU Make and Bash.
-- `curl` for the demonstration and integration tests.
+- `curl` for the demonstration and tests.
+- `sha256sum` or `shasum`, and network access to download JUnit when tests first
+  run or run after `make clean`.
 - `JAVA_HOME` set to the JDK 25 installation.
 
 ```bash
@@ -247,13 +249,19 @@ Run the deterministic reload demonstration:
 make demo
 ```
 
-Run the complete integration suite:
+Run the framework's unit tests:
+
+```bash
+make unit
+```
+
+Run the unit tests and the complete integration suite:
 
 ```bash
 make test
 ```
 
-Remove generated classes, temporary sources, and logs:
+Remove generated classes, temporary sources, logs, and the downloaded JUnit jar:
 
 ```bash
 make clean

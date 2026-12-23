@@ -2,11 +2,12 @@
 
 ## Toolchain and Commands
 
-- Set `JAVA_HOME` to JDK 25. Jolt needs that JDK's `java`, `javac`, `jar`, `jdeps`, in-process compiler, and `javap`; the integration suite also needs GNU Make, Bash, and `curl`.
+- Set `JAVA_HOME` to JDK 25. Jolt needs that JDK's `java`, `javac`, `jar`, `jdeps`, in-process compiler, and `javap`; the tests also need GNU Make, Bash, `curl`, and `sha256sum` or `shasum`.
 - `make build` compiles only `src/` into ignored `work/jolt.jar`; it does not compile `examples/visitors/`.
 - `make run` builds the JAR, compiles `examples/visitors/` in the running JVM, starts HTTP on `127.0.0.1:8080`, and watches indefinitely. Override with `SOURCE=/path/to/src make run` and/or `JOLT_HTTP_PORT=9090 make run`.
-- `make test` is the only automated suite. It runs the complete reload demo on a temporary port and writes `work/demo.log`, `work/http-demo.log`, and `work/http-failures.log`. There are no unit, single-test, lint, formatter, or separate typecheck commands.
-- Use `make build` for a focused framework/processor compile check; use `make test` whenever application wiring, reload behavior, HTTP output, or fixtures may be affected. `make clean` removes all generated files under `work/`.
+- `make unit` compiles and runs the JUnit tests in `test/jolt/`, which mirror the framework packages. When `work/lib/` lacks the pinned JUnit jar, it downloads it, which needs network access. JUnit is a test-only dependency; `make build` never uses it.
+- `make test` runs `make unit`, then the complete reload demo on a temporary port, and writes `work/demo.log`, `work/http-demo.log`, and `work/http-failures.log`. There are no single-test, lint, formatter, or separate typecheck commands.
+- Use `make build` for a focused framework/processor compile check; use `make unit` for module discovery and graph logic; use `make test` whenever application wiring, reload behavior, HTTP output, or fixtures may be affected. `make clean` removes everything under `work/`, including the JUnit jar.
 
 ## Architecture Boundaries
 
