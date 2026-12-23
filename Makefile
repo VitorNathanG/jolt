@@ -175,16 +175,19 @@ $(JUNIT_JAR):
 	fi; \
 	mv "$$PARTIAL" "$@"
 
-# Compile and run the framework's unit tests.
+# Compile and run the framework's unit tests with the agent that Tier 1 needs.
+# Tests and framework share the application class loader, as package-private
+# access requires.
 # JUnit skips malformed tests, such as private @Test methods, with only a
 # warning; treating warnings as critical makes them fail the run.
-unit: compile $(JUNIT_JAR)
+unit: build $(JUNIT_JAR)
 	@rm -rf work/test-classes
 	@mkdir -p work/test-classes
 	@find test/jolt -name '*.java' > work/test-sources.txt
 	@"$(JAVA_HOME)/bin/javac" -Xlint:all -Werror -proc:none -cp "work/tool-classes:$(JUNIT_JAR)" \
 	  -d work/test-classes @work/test-sources.txt
-	@"$(JAVA_HOME)/bin/java" -jar "$(JUNIT_JAR)" execute --class-path work/test-classes:work/tool-classes \
+	@"$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp "$(JUNIT_JAR):work/jolt.jar:work/test-classes" \
+	  org.junit.platform.console.ConsoleLauncher execute \
 	  --scan-class-path=work/test-classes --include-classname='.*' --fail-if-no-tests \
 	  --config=junit.platform.discovery.issue.severity.critical=warning \
 	  --disable-banner --details=summary
