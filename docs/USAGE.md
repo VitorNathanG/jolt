@@ -98,6 +98,9 @@ Constructor parameters are required dependencies. Jolt creates same-module
 services in dependency order and obtains dependencies exported by lower
 modules. Dependencies are matched by their exact Java type.
 
+A constructor may declare checked exceptions. If it throws, the application does
+not start, or the reload is rejected.
+
 ## Controllers
 
 Use `@Controller` for a public singleton that handles HTTP requests. Controllers
@@ -167,6 +170,9 @@ Jolt reads the whole body into memory before it calls a handler, so a handler ma
 access it more than once. There is no limit on its size or on the time that a
 client takes to send it. Every response waits for the complete body, also when no
 route uses it.
+
+A route method may declare checked exceptions. Any exception or error that it
+throws is logged and produces a `500` response.
 
 ## Responses
 

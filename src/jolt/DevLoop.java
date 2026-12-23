@@ -12,7 +12,7 @@ import java.nio.file.Path;
 public final class DevLoop {
     private static final long WATCH_INTERVAL_MILLIS = 5;
 
-    public static void main(String[] arguments) throws Exception {
+    public static void main(String[] arguments) throws Throwable {
         Path sourceRoot = sourceRoot(arguments);
         Path workRoot = Path.of("work").toAbsolutePath();
         Path frameworkJar = Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());

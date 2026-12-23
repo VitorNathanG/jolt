@@ -14,15 +14,20 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /** Stable HTTP transport adapter around the reloadable application dispatcher. */
 public final class HttpHost {
+    /** Answers one request with an encoded response. */
+    @FunctionalInterface
+    public interface Dispatcher {
+        HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable;
+    }
+
     private final HttpServer server;
-    private final Function<HttpRequest, HttpResponse<byte[]>> dispatcher;
+    private final Dispatcher dispatcher;
     private final Consumer<String> log;
 
-    public HttpHost(int port, Function<HttpRequest, HttpResponse<byte[]>> dispatcher, Consumer<String> log) throws IOException {
+    public HttpHost(int port, Dispatcher dispatcher, Consumer<String> log) throws IOException {
         this.dispatcher = dispatcher;
         this.log = log;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -40,7 +45,7 @@ public final class HttpHost {
     private void handle(HttpExchange exchange) throws IOException {
         HttpResponse<byte[]> response;
         try {
-            response = dispatcher.apply(toRequest(exchange));
+            response = dispatcher.dispatch(toRequest(exchange));
         } catch (Throwable e) {
             log.accept("HTTP request failed: " + describe(e));
             response = HttpResponse.text(500, "internal server error\n");

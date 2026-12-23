@@ -47,12 +47,9 @@ class HttpHostTest {
         client.close();
     }
 
-    private synchronized HttpResponse<byte[]> dispatch(HttpRequest request) {
+    private synchronized HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
         dispatched.add(request.path());
-        if (request.path().equals("/failure")) {
-            if (failure instanceof Error error) throw error;
-            throw (RuntimeException) failure;
-        }
+        if (request.path().equals("/failure")) throw failure;
         return HttpResponse.text(200, request.path() + " " + request.bodyText());
     }
 
@@ -85,6 +82,7 @@ class HttpHostTest {
     static List<Arguments> failures() {
         return List.of(
                 Arguments.of(new IllegalStateException("broken"), "java.lang.IllegalStateException: broken"),
+                Arguments.of(new IOException("broken"), "java.io.IOException: broken"),
                 Arguments.of(new AssertionError("broken"), "java.lang.AssertionError: broken"),
                 Arguments.of(new StackOverflowError(), "java.lang.StackOverflowError"),
                 Arguments.of(new OutOfMemoryError("broken"), "java.lang.OutOfMemoryError: broken"),

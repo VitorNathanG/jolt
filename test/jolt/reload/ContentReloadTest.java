@@ -19,6 +19,8 @@ import jolt.api.HttpResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Reloads after changes on disk; a counter that continues shows that its object survived. */
 class ContentReloadTest {
@@ -82,7 +84,7 @@ class ContentReloadTest {
     private ReloadEngine engine;
 
     @BeforeEach
-    void startApplication() throws Exception {
+    void startApplication() throws Throwable {
         write("state/State.java", STATE);
         write("greeting/Greeting.java", GREETING);
         write("web/Web.java", WEB);
@@ -520,7 +522,7 @@ class ContentReloadTest {
     }
 
     @Test
-    void moduleWithoutAnnotationsIsPartOfTheApplication() throws Exception {
+    void moduleWithoutAnnotationsIsPartOfTheApplication() throws Throwable {
         String text = "package text; public final class Text { public static String of(String s) { return s + \"!\"; } }";
         write("text/Text.java", text);
         write("web/Web.java", WEB.replace("package web;", "package web;\nimport text.Text;")
@@ -560,6 +562,72 @@ class ContentReloadTest {
         engine.reload();
         assertTrue(log.stream().anyMatch(line -> line.contains("removed=[jobs]")), log::toString);
         assertEquals("edited 3", get("/admin"), log::toString);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"java.io.IOException, java.io.IOException", "Throwable, jobs.Jobs$Broken"})
+    void constructorCanDeclareAnyException(String declared, String thrown) throws IOException {
+        String jobs = """
+                package jobs;
+                import jolt.api.*;
+                @Controller public final class Jobs {
+                  public static final class Broken extends Throwable { Broken(String message) { super(message); } }
+                  public Jobs() throws DECLARED { FAILURE }
+                  @Get("/jobs") public HttpResponse<byte[]> jobs() { return HttpResponse.text(200, "jobs"); }
+                }
+                """.replace("DECLARED", declared);
+        write("jobs/Jobs.java", jobs.replace("FAILURE", ""));
+        engine.reload();
+        assertEquals("jobs", get("/jobs"), log::toString);
+
+        write("jobs/Jobs.java", jobs.replace("FAILURE", "throw new " + thrown.replace('$', '.') + "(\"no jobs\");"));
+        log.clear();
+        engine.reload();
+
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: " + thrown + ": no jobs")),
+                log::toString);
+        assertEquals("jobs", get("/jobs"), log::toString);
+    }
+
+    @Test
+    void routeMethodCanDeclareAnyException() throws IOException {
+        write("jobs/Text.java", """
+                package jobs;
+                import jolt.api.*;
+                import java.lang.reflect.Type;
+                @Service public final class Text implements BodyCodec {
+                  public String mediaType() { return "text/plain"; }
+                  public byte[] encode(Object value, String mediaType, Type type) { return value.toString().getBytes(); }
+                  public Object decode(byte[] body, String mediaType, Type type) { return new String(body); }
+                }
+                """);
+        write("jobs/Jobs.java", """
+                package jobs;
+                import jolt.api.*;
+                import java.io.IOException;
+                @Controller public final class Jobs {
+                  private static void check(HttpRequest request) throws IOException {
+                    if (request.method().equals("POST")) throw new IOException("no jobs");
+                  }
+                  @Get("/raw") @Post("/raw") public HttpResponse<byte[]> raw(HttpRequest request) throws Throwable {
+                    check(request);
+                    return HttpResponse.text(200, "raw");
+                  }
+                  @Get("/typed") @Post("/typed") @Produces(Text.class)
+                  public HttpResponse<Integer> typed(HttpRequest request) throws Throwable {
+                    check(request);
+                    return HttpResponse.ok(7);
+                  }
+                }
+                """);
+        engine.reload();
+
+        assertEquals("raw", get("/raw"), log::toString);
+        assertEquals("7", get("/typed"), log::toString);
+        for (String path : List.of("/raw", "/typed")) {
+            HttpRequest failing = new HttpRequest("POST", path, Map.of(), HttpHeaders.empty(), new byte[0]);
+            assertEquals("no jobs", assertThrows(IOException.class, () -> engine.dispatch(failing)).getMessage());
+        }
     }
 
     @Test
@@ -617,7 +685,10 @@ class ContentReloadTest {
     }
 
     private HttpResponse<byte[]> dispatch(String path) {
-        return engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(),
-                new byte[0]));
+        try {
+            return engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]));
+        } catch (Throwable e) {
+            throw new AssertionError("request failed: " + path, e);
+        }
     }
 }

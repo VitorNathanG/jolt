@@ -23,7 +23,7 @@ class ClassRedefinerTest {
     private ModuleLayers active;
 
     @BeforeEach
-    void activateModules() throws Exception {
+    void activateModules() throws Throwable {
         active = new ModuleLayers(directory);
         for (String module : MODULES) {
             active.recordOutput(module, compile(module, "return 1;"));

@@ -13,7 +13,7 @@ record ActiveState(ApplicationGraph graph, ModuleLayers layers) {
         if (!layers.sealed()) throw new IllegalArgumentException("active module layers must be sealed");
     }
 
-    HttpResponse<byte[]> dispatch(HttpRequest request) { return layers.dispatch(request); }
+    HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable { return layers.dispatch(request); }
     String graphDescription() { return graph.description(); }
     List<String> moduleOrder() { return graph.order(); }
 }

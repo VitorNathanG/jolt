@@ -34,7 +34,7 @@ public final class ModuleLayers {
         this.application = application;
     }
 
-    public HttpResponse<byte[]> dispatch(HttpRequest request) { return application.dispatch(request); }
+    public HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable { return application.dispatch(request); }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public Path outputOf(String module) { return outputs.get(module); }
     public ModuleLoader loaderOf(String module) { return loaders.get(module); }
@@ -76,7 +76,7 @@ public final class ModuleLayers {
 
     public boolean sealed() { return sealed; }
 
-    public void activate(String module, Set<String> dependencies) throws Exception {
+    public void activate(String module, Set<String> dependencies) throws Throwable {
         requireMutable();
         Map<String, ModuleLoader> dependencyLoaders = new HashMap<>();
         dependencies.forEach(dependency -> dependencyLoaders.put(dependency, loaders.get(dependency)));

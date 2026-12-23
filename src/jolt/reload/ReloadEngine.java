@@ -55,7 +55,7 @@ public final class ReloadEngine {
     public String graphDescription() { return active.get().graphDescription(); }
     public List<String> moduleOrder() { return active.get().moduleOrder(); }
 
-    public void initialize() throws Exception {
+    public void initialize() throws Throwable {
         ApplicationGraph discovered = ApplicationGraph.scan(sourceRoot);
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
@@ -72,7 +72,7 @@ public final class ReloadEngine {
         active.set(new ActiveState(discovered, initialLayers));
     }
 
-    public HttpResponse<byte[]> dispatch(HttpRequest request) {
+    public HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
         synchronized (lock) {
             return active.get().dispatch(request);
         }
@@ -137,7 +137,7 @@ public final class ReloadEngine {
         }
     }
 
-    private void apply(ApplicationGraph candidate, ReloadProfile profile) throws Exception {
+    private void apply(ApplicationGraph candidate, ReloadProfile profile) throws Throwable {
         ActiveState current = active.get();
         SourceChanges changes = current.graph().changesTo(candidate);
         if (changes.isEmpty()) {
@@ -174,7 +174,7 @@ public final class ReloadEngine {
 
     /** Applies the changes, or changes nothing and returns the first module that does not compile. */
     private Optional<String> tryApply(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
-                                      Map<String, StagedModule> staged, ReloadProfile profile) throws Exception {
+                                      Map<String, StagedModule> staged, ReloadProfile profile) throws Throwable {
         List<String> changed = candidate.order().stream().filter(changes.changed()::contains).toList();
         boolean compatible = redefiner.available() && candidate.sameStructureAs(current.graph());
         for (String module : changed) {
@@ -245,7 +245,7 @@ public final class ReloadEngine {
 
     private void applyTierTwo(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
                               List<String> rebuildOrder, Map<String, StagedModule> staged, ReloadProfile profile)
-            throws Exception {
+            throws Throwable {
         List<String> preserved = candidate.order().stream().filter(module -> !rebuildOrder.contains(module)).toList();
         long phase = System.nanoTime();
         ModuleLayers candidateLayers = current.layers().retaining(Set.copyOf(preserved));

@@ -87,7 +87,7 @@ class ReloadClassificationTest {
     private ReloadEngine engine;
 
     @BeforeEach
-    void startApplication() throws Exception {
+    void startApplication() throws Throwable {
         write("state/State.java", STATE);
         write("greeting/Greeting.java", GREETING);
         write("web/Web.java", WEB);
@@ -143,6 +143,10 @@ class ReloadClassificationTest {
     private String get(String path) {
         HttpRequest request = new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(),
                 new byte[0]);
-        return new String(engine.dispatch(request).body(), StandardCharsets.UTF_8);
+        try {
+            return new String(engine.dispatch(request).body(), StandardCharsets.UTF_8);
+        } catch (Throwable e) {
+            throw new AssertionError("request failed: " + path, e);
+        }
     }
 }

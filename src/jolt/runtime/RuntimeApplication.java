@@ -16,7 +16,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Supplier;
 
 /** Stable, reflection-free bean and route table populated by generated code. */
 final class RuntimeApplication {
@@ -43,7 +42,7 @@ final class RuntimeApplication {
         return retained;
     }
 
-    void initialize(String module, jolt.spi.ModuleBootstrap bootstrap) {
+    void initialize(String module, jolt.spi.ModuleBootstrap bootstrap) throws Throwable {
         requireMutable();
         Context context = new Context(this, module);
         try {
@@ -55,7 +54,7 @@ final class RuntimeApplication {
 
     void seal() { sealed = true; }
 
-    HttpResponse<byte[]> dispatch(HttpRequest request) {
+    HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
         String method = request.method().toUpperCase(Locale.ROOT);
         RegisteredRoute route = routes.get(new RouteKey(method, request.path()));
         if (route == null && method.equals("HEAD"))
@@ -217,12 +216,11 @@ final class RuntimeApplication {
         }
 
         @Override
-        public HttpResponse<byte[]> encode(HttpRequest request,
-                                           Supplier<? extends HttpResponse<?>> responseSupplier,
-                                           BodyCodec codec, Type sourceType) {
+        public HttpResponse<byte[]> encode(HttpRequest request, RouteCall route, BodyCodec codec, Type sourceType)
+                throws Throwable {
             if (!accepts(request, codec.mediaType()))
                 throw new RequestFailure(HttpResponse.text(406, "not acceptable\n"));
-            HttpResponse<?> response = responseSupplier.get();
+            HttpResponse<?> response = route.invoke();
             byte[] encoded = codec.encode(response.body(), codec.mediaType(), sourceType);
             if (encoded == null) throw new IllegalStateException("body codec returned null bytes");
             return response.body(encoded).header("Content-Type", codec.mediaType());
