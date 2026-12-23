@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 
 /** Source discovery and dependency-DAG operations. */
 public final class SourceGraph {
-    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+([A-Za-z_][A-Za-z0-9_]*)\\.");
+    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+(?:static\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\.");
 
     private SourceGraph() {}
 

@@ -52,6 +52,8 @@ class ModuleDiscoveryTest {
     @ValueSource(strings = {
             "import state.Store;",
             "import state.*;",
+            "import static state.Store.LIMIT;",
+            "import static state.Store.*;",
             "import java.util.List;\nimport state.Store;"
     })
     void importOfAnotherModuleCreatesAnEdge(String source) throws IOException {
@@ -64,7 +66,9 @@ class ModuleDiscoveryTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "import java.util.List;",
+            "import static java.util.Map.entry;",
             "import statement.Store;",
+            "import staticstate.Store;",
             "import org.state.Store;",
             "import web.internal.Row;",
             "import notes.Store;"

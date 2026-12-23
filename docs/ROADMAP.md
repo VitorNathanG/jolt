@@ -46,8 +46,8 @@ covering API shape, ownership, lifetime, failure behavior, and reload semantics.
   dependencies derived from compiler symbols.
 - [ ] Separate module identity from the first Java package segment.
 - [ ] Support conventional packages such as `com.acme.greeting`.
-- [ ] Detect static imports, fully qualified cross-module references, and all
-  other supported Java dependency forms correctly.
+- [ ] Detect fully qualified cross-module references and all other supported Java
+  dependency forms correctly.
 - [ ] Make source roots, owned packages, and module dependencies explicit and
   diagnosable.
 - [ ] Preserve alignment between compile-time visibility and runtime loader
