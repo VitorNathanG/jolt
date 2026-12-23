@@ -1,4 +1,4 @@
-package jolt;
+package jolt.runtime;
 
 import jolt.api.BodyCodec;
 import jolt.api.BodyDecodeException;

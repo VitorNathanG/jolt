@@ -1,4 +1,6 @@
-package jolt;
+package jolt.compile;
+
+import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -15,18 +17,18 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Runs one isolated, in-process javac task for a source module. */
-final class ModuleCompiler {
+public final class ModuleCompiler {
     private final JavaCompiler compiler;
     private final Path frameworkJar;
 
-    ModuleCompiler(Path frameworkJar) {
+    public ModuleCompiler(Path frameworkJar) {
         this.compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("Jolt requires a JDK with an in-process compiler");
         this.frameworkJar = frameworkJar;
     }
 
-    CompilationResult compile(SourceModule module, Path outputDirectory,
-                              Collection<Path> dependencyOutputs) {
+    public CompilationResult compile(SourceModule module, Path outputDirectory,
+                                     Collection<Path> dependencyOutputs) {
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         String classpath = Stream.concat(Stream.of(frameworkJar), dependencyOutputs.stream())
                 .map(Path::toString)
@@ -51,9 +53,9 @@ final class ModuleCompiler {
         }
     }
 
-    record CompilationResult(List<String> errors) {
-        CompilationResult { errors = List.copyOf(errors); }
+    public record CompilationResult(List<String> errors) {
+        public CompilationResult { errors = List.copyOf(errors); }
         static CompilationResult success() { return new CompilationResult(List.of()); }
-        boolean successful() { return errors.isEmpty(); }
+        public boolean successful() { return errors.isEmpty(); }
     }
 }

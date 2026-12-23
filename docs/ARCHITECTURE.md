@@ -26,7 +26,7 @@ an in-process compiler, and a reload transaction.
 ```text
 system classloader (stable for process lifetime)
   jolt.DevLoop
-  jolt.RuntimeApplication
+  jolt.runtime.RuntimeApplication
   jolt.api.* / jolt.spi.*
   HttpServer and listening socket
          │
@@ -77,7 +77,7 @@ lower modules, and registers controller routes as direct method references.
 
 ### 3.1 `VisitorStore`
 
-[`app-src/state/VisitorStore.java`](app-src/state/VisitorStore.java) is the
+[`examples/visitors/state/VisitorStore.java`](../examples/visitors/state/VisitorStore.java) is the
 bottom module:
 
 ```java
@@ -107,7 +107,7 @@ that consumes it.
 
 ### 3.2 `GreetingService`
 
-[`app-src/greeting/GreetingService.java`](app-src/greeting/GreetingService.java)
+[`examples/visitors/greeting/GreetingService.java`](../examples/visitors/greeting/GreetingService.java)
 is a normal constructor-injected service:
 
 ```java
@@ -133,7 +133,7 @@ dependency-free PoC, though a real framework would integrate a serializer.
 
 ### 3.3 `DashboardController`
 
-[`app-src/web/DashboardController.java`](app-src/web/DashboardController.java)
+[`examples/visitors/web/DashboardController.java`](../examples/visitors/web/DashboardController.java)
 declares the HTTP surface:
 
 ```java
@@ -160,8 +160,8 @@ polling design.
 
 ### 3.4 Stable HTTP values
 
-[`HttpRequest.java`](tool/src/jolt/api/HttpRequest.java) and
-[`HttpResponse.java`](tool/src/jolt/api/HttpResponse.java) are loaded by the
+[`HttpRequest.java`](../src/jolt/api/HttpRequest.java) and
+[`HttpResponse.java`](../src/jolt/api/HttpResponse.java) are loaded by the
 system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
@@ -177,7 +177,7 @@ discovery occurs during compilation.
 
 ### 4.1 Where the processor runs
 
-[`ModuleCompiler`](tool/src/jolt/ModuleCompiler.java) obtains the compiler with:
+[`ModuleCompiler`](../src/jolt/compile/ModuleCompiler.java) obtains the compiler with:
 
 ```java
 JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
@@ -197,10 +197,10 @@ and no preliminary build phase are involved.
 
 ### 4.2 Processor validation
 
-[`JoltProcessor.java`](tool/src/jolt/processor/JoltProcessor.java) owns only the
+[`JoltProcessor.java`](../src/jolt/processor/JoltProcessor.java) owns only the
 annotation-processing lifecycle. It delegates source-model reading and
 validation to
-[`ApplicationModelReader`](tool/src/jolt/processor/ApplicationModelReader.java),
+[`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java),
 which verifies at compile time that:
 
 - beans are public concrete classes;
@@ -215,8 +215,8 @@ which verifies at compile time that:
 - route methods accept at most one `HttpRequest` and one `@Body` parameter;
 - typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
-[`BeanOrderer`](tool/src/jolt/processor/BeanOrderer.java) validates same-module
-constructor ordering and cycles. [`ProcessorDiagnostics`](tool/src/jolt/processor/ProcessorDiagnostics.java)
+[`BeanOrderer`](../src/jolt/processor/BeanOrderer.java) validates same-module
+constructor ordering and cycles. [`ProcessorDiagnostics`](../src/jolt/processor/ProcessorDiagnostics.java)
 collects errors and prevents source generation after an invalid model. These
 checks move mistakes out of startup and request handling into normal compiler
 diagnostics.
@@ -224,7 +224,7 @@ diagnostics.
 ### 4.3 Generated bootstrap
 
 For each module,
-[`BootstrapGenerator`](tool/src/jolt/processor/BootstrapGenerator.java) creates
+[`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`. Generated code contains direct operations:
 
 ```java
@@ -278,7 +278,7 @@ Tier 1.
 
 ## 5. Stable runtime container and router
 
-[`RuntimeApplication.java`](tool/src/jolt/RuntimeApplication.java) implements
+[`RuntimeApplication.java`](../src/jolt/runtime/RuntimeApplication.java) implements
 the small `ModuleContext` SPI used by generated code.
 
 Beans are keyed internally by fully qualified type name. The generated code
@@ -308,8 +308,8 @@ or `400` without invoking the controller when conversion cannot proceed.
 
 ## 6. Source graph
 
-[`SourceGraph.java`](tool/src/jolt/SourceGraph.java) owns source discovery and
-all graph algorithms. A top-level directory under `app-src` is a module. The
+[`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns source discovery and
+all graph algorithms. A top-level directory under `examples/visitors` is a module. The
 PoC expects its name to match its top-level Java package.
 
 The scanner walks `.java` files and recognizes imports whose first package
@@ -348,7 +348,7 @@ the last good classes.
 
 ## 8. Module classloaders
 
-[`ModuleLoader.java`](tool/src/jolt/ModuleLoader.java) creates one loader per
+[`ModuleLoader.java`](../src/jolt/runtime/ModuleLoader.java) creates one loader per
 source module. Its resolution policy is:
 
 1. Classes in its own top-level package come from its own output directory.
@@ -367,7 +367,7 @@ search.
 
 ## 9. HTTP host
 
-[`HttpHost`](tool/src/jolt/HttpHost.java) creates one JDK `HttpServer` bound to
+[`HttpHost`](../src/jolt/http/HttpHost.java) creates one JDK `HttpServer` bound to
 `127.0.0.1`. The port defaults to 8080 and can be set with `JOLT_HTTP_PORT`.
 The server uses a virtual-thread executor and owns exchange/request/response
 adaptation.
@@ -389,14 +389,14 @@ HttpExchange
   -> write exchange
 ```
 
-The lock in [`ReloadEngine`](tool/src/jolt/ReloadEngine.java) makes the complete
+The lock in [`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) makes the complete
 reload transaction atomic relative to requests. This is simple and safe,
 though requests can wait while source scanning, compilation, hashing, and
 activation run.
 
 ## 10. Change detection
 
-[`SourceWatcher`](tool/src/jolt/SourceWatcher.java) scans Java file metadata
+[`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
 every 5 ms. A stamp contains nanosecond mtime and size. It compares the current
 map with the previous snapshot and reports created, changed, or removed
 `.java` paths.
@@ -427,7 +427,7 @@ For a body-only change:
 3. Move staged output to a unique versioned output directory.
 4. Prepare a new snapshot that points at that output version.
 5. Build `ClassDefinition` values and call `Instrumentation.redefineClasses`
-   through [`Agent.java`](tool/src/jolt/Agent.java).
+   through [`Agent.java`](../src/jolt/runtime/Agent.java).
 6. Atomically publish the updated snapshot.
 
 No loaders, objects, handlers, or state are replaced. Existing method
@@ -488,21 +488,21 @@ startup. OS caches, JIT state, source size, and hardware still affect results.
 
 ## 13. Deterministic proof
 
-The [`Makefile`](Makefile) `demo` target builds Jolt, copies `app-src` to a
+The [`Makefile`](../Makefile) `demo` target builds Jolt, copies `examples/visitors` to a
 scratch tree, chooses a temporary local port, starts the stable server, and
 sends 200 health probes while applying five fixtures.
 
-1. [`steps/1_greeting_body`](steps/1_greeting_body) changes only behavior and
+1. [`test/fixtures/1_greeting_body`](../test/fixtures/1_greeting_body) changes only behavior and
    takes Tier 1. All three instance IDs survive.
-2. [`steps/2_greeting_api`](steps/2_greeting_api) adds `mode()`. Greeting and
+2. [`test/fixtures/2_greeting_api`](../test/fixtures/2_greeting_api) adds `mode()`. Greeting and
    web rebuild; state identity and accumulated score survive.
-3. [`steps/3_state_change`](steps/3_state_change) adds `generation()`. The full
+3. [`test/fixtures/3_state_change`](../test/fixtures/3_state_change) adds `generation()`. The full
    application DAG rebuilds and counters reset.
-4. [`steps/4_bootstrap_failure`](steps/4_bootstrap_failure) makes the rebuilt
+4. [`test/fixtures/4_bootstrap_failure`](../test/fixtures/4_bootstrap_failure) makes the rebuilt
    web constructor reject its new greeting dependency. Candidate activation
    fails after greeting activation, and the previous routes, instances, and
    state keep serving. Restoring the source then verifies reload recovery.
-5. [`steps/5_cycle`](steps/5_cycle) imports `web` from `state`. The cycle is
+5. [`test/fixtures/5_cycle`](../test/fixtures/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
 The `test` target also asserts generated method routing, route aliases, typed
@@ -510,6 +510,25 @@ codec input/output, content negotiation failures, identity transitions,
 profiles, cycle rejection, and zero health failures.
 
 ## 14. Framework source responsibilities
+
+Compiled class references between framework packages follow only these
+directions:
+
+| Package | Depends on |
+|---|---|
+| `jolt` | `api`, `http`, `reload`, `source` |
+| `jolt.reload` | `api`, `compile`, `runtime`, `source` |
+| `jolt.runtime` | `api`, `compile`, `spi` |
+| `jolt.compile` | `source` |
+| `jolt.http` | `api` |
+| `jolt.processor` | `api` |
+| `jolt.spi` | `api` |
+| `jolt.api`, `jolt.source` | none |
+
+`make build` runs `jdeps` over the compiled classes and fails on any other
+reference between them. Two links are strings that `jdeps` cannot see:
+`ModuleCompiler` names the processor class, and `BootstrapGenerator` emits source
+that uses `jolt.spi`.
 
 | Source | Responsibility |
 |---|---|

@@ -1,5 +1,9 @@
 package jolt;
 
+import jolt.http.HttpHost;
+import jolt.reload.ReloadEngine;
+import jolt.source.SourceWatcher;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
@@ -38,7 +42,7 @@ public final class DevLoop {
     }
 
     private static Path sourceRoot(String[] arguments) {
-        Path root = Path.of(arguments.length > 0 ? arguments[0] : "app-src").toAbsolutePath().normalize();
+        Path root = Path.of(arguments.length > 0 ? arguments[0] : "examples/visitors").toAbsolutePath().normalize();
         if (!Files.isDirectory(root)) throw new IllegalArgumentException("source root not found: " + root);
         return root;
     }

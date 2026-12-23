@@ -1,4 +1,4 @@
-package jolt;
+package jolt.source;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,16 +15,16 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Low-latency metadata watcher for Java source files. */
-final class SourceWatcher {
+public final class SourceWatcher {
     private final Path sourceRoot;
     private final long intervalMillis;
 
-    SourceWatcher(Path sourceRoot, long intervalMillis) {
+    public SourceWatcher(Path sourceRoot, long intervalMillis) {
         this.sourceRoot = sourceRoot;
         this.intervalMillis = intervalMillis;
     }
 
-    void watch(Consumer<Set<Path>> listener) throws Exception {
+    public void watch(Consumer<Set<Path>> listener) throws Exception {
         Map<Path, FileStamp> previous = snapshot();
         while (true) {
             Thread.sleep(intervalMillis);

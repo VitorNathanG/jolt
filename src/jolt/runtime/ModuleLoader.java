@@ -1,4 +1,4 @@
-package jolt;
+package jolt.runtime;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,7 +21,7 @@ import java.util.Map;
  * checked, and dropping a layer means dropping its loader (and with it,
  * every class identity and instance of that layer).
  */
-final class ModuleLoader extends ClassLoader {
+public final class ModuleLoader extends ClassLoader {
 
     private final String module;
     private final Path outDir;

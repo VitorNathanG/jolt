@@ -1,4 +1,4 @@
-package jolt;
+package jolt.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -17,12 +17,12 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Stable HTTP transport adapter around the reloadable application dispatcher. */
-final class HttpHost {
+public final class HttpHost {
     private final HttpServer server;
     private final Function<HttpRequest, HttpResponse<byte[]>> dispatcher;
     private final Consumer<String> log;
 
-    HttpHost(int port, Function<HttpRequest, HttpResponse<byte[]>> dispatcher, Consumer<String> log) throws IOException {
+    public HttpHost(int port, Function<HttpRequest, HttpResponse<byte[]>> dispatcher, Consumer<String> log) throws IOException {
         this.dispatcher = dispatcher;
         this.log = log;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -30,7 +30,7 @@ final class HttpHost {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
     }
 
-    void start() {
+    public void start() {
         server.start();
         log.accept("HTTP ready at http://127.0.0.1:" + server.getAddress().getPort());
     }

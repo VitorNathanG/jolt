@@ -1,7 +1,14 @@
-package jolt;
+package jolt.reload;
 
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
+import jolt.compile.ApiHasher;
+import jolt.compile.ModuleCompiler;
+import jolt.runtime.ClassRedefiner;
+import jolt.runtime.ModuleLayers;
+import jolt.source.ApplicationGraph;
+import jolt.source.SourceGraph;
+import jolt.source.SourceModule;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -16,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** Coordinates initial activation and atomic DAG-scoped reload transactions. */
-final class ReloadEngine {
+public final class ReloadEngine {
     private final Path sourceRoot;
     private final Path outputRoot;
     private final Path stagingRoot;
@@ -27,8 +34,8 @@ final class ReloadEngine {
     private final Consumer<String> log;
     private final AtomicReference<ActiveState> active;
 
-    ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
-                 Consumer<String> log) {
+    public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
+                        Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
@@ -41,11 +48,11 @@ final class ReloadEngine {
         this.active = new AtomicReference<>(new ActiveState(ApplicationGraph.empty(), emptyLayers));
     }
 
-    boolean hotSwapAvailable() { return redefiner.available(); }
-    String graphDescription() { return active.get().graphDescription(); }
-    List<String> moduleOrder() { return active.get().moduleOrder(); }
+    public boolean hotSwapAvailable() { return redefiner.available(); }
+    public String graphDescription() { return active.get().graphDescription(); }
+    public List<String> moduleOrder() { return active.get().moduleOrder(); }
 
-    void initialize() throws Exception {
+    public void initialize() throws Exception {
         ApplicationGraph discovered = ApplicationGraph.scan(sourceRoot);
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
@@ -62,13 +69,13 @@ final class ReloadEngine {
         active.set(new ActiveState(discovered, initialLayers));
     }
 
-    HttpResponse<byte[]> dispatch(HttpRequest request) {
+    public HttpResponse<byte[]> dispatch(HttpRequest request) {
         synchronized (lock) {
             return active.get().dispatch(request);
         }
     }
 
-    void reload(Set<Path> changedPaths) {
+    public void reload(Set<Path> changedPaths) {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
             try {

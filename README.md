@@ -41,7 +41,7 @@ Runtime request dispatch is a route-table lookup followed by an `HttpHandler`
 interface call.
 
 > Jolt remains a focused PoC, not a production application server. See
-> [ARCHITECTURE.md](ARCHITECTURE.md) for its complete design and limitations.
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for its complete design and limitations.
 
 ## The demo
 
@@ -69,7 +69,7 @@ imports identify module edges. The graph must be acyclic.
 
 ## Requirements
 
-- JDK 25 with `javac`, `javap`, and JVM class redefinition support
+- JDK 25 with `javac`, `javap`, `jdeps`, and JVM class redefinition support
 - GNU Make and Bash
 - `curl` for the demo and integration tests
 
@@ -94,10 +94,10 @@ JOLT_HTTP_PORT=9090 make run
 To watch another source tree, pass it as a Make variable:
 
 ```bash
-make run SOURCE=/path/to/app-src
+make run SOURCE=/path/to/application-source
 ```
 
-Jolt watches `app-src/` every 5 ms. The dashboard requests live stats again 1 ms
+Jolt watches `examples/visitors/` every 5 ms. The dashboard requests live stats again 1 ms
 after each previous request completes. Browsers may clamp the timer, but the
 frontend never overlaps its requests. This is a development demo, not a
 production polling pattern.
@@ -256,7 +256,7 @@ lower layers untouched.
 make demo
 ```
 
-The target copies `app-src/` to `work/demo-src`, keeps traffic flowing through
+The target copies `examples/visitors/` to `work/demo-src`, keeps traffic flowing through
 one HTTP socket, and applies these fixtures:
 
 | Step | Edit | Expected result |
@@ -295,33 +295,24 @@ starting Jolt and `make clean` to remove generated artifacts and logs.
 ## Repository layout
 
 ```text
-app-src/
+examples/visitors/
   state/VisitorStore.java
   greeting/GreetingService.java
   web/DashboardController.java
   web/DemoJsonCodec.java
-tool/src/jolt/
-  DevLoop.java                 process composition root
-  ActiveState.java             atomically published application snapshot
-  ReloadEngine.java            reload transaction coordination
-  ModuleCompiler.java          isolated in-process javac tasks
-  ApiHasher.java               compiled API classification
-  ClassRedefiner.java          Tier 1 bytecode activation
-  ModuleLayers.java            active classloaders and bootstraps
-  HttpHost.java                stable HTTP transport adapter
-  SourceWatcher.java           5 ms metadata change detection
-  SourceGraph.java             source discovery and DAG operations
-  ModuleLoader.java            one classloader per source module
-  RuntimeApplication.java      stable typed beans and direct route table
-  processor/
-    JoltProcessor.java         processing lifecycle coordinator
-    ApplicationModelReader.java model validation
-    BeanOrderer.java           constructor dependency ordering
-    BootstrapGenerator.java    direct wiring source generation
-  api/                         application annotations and HTTP values
-  spi/                         generated-code/runtime contracts
-steps/                         scripted reload fixtures
-Makefile                       build, run, demo, test, and clean targets
+src/jolt/
+  DevLoop.java                   process composition root
+  source/                        discovery, module DAG, and change detection
+  compile/                       in-process javac and API classification
+  runtime/                       classloaders, bean and route tables, JVM agent
+  reload/                        reload transaction and active snapshot
+  http/                          stable HTTP transport adapter
+  processor/                     model validation and wiring generation
+  api/                           application annotations and HTTP values
+  spi/                           generated-code/runtime contracts
+test/fixtures/                   scripted reload fixtures
+docs/                            architecture, usage, and roadmap
+Makefile                         build, run, demo, test, and clean targets
 ```
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.

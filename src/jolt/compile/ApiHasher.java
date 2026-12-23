@@ -1,4 +1,4 @@
-package jolt;
+package jolt.compile;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -11,11 +11,11 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /** Calculates a stable public/private member-signature hash for compiled classes. */
-final class ApiHasher {
+public final class ApiHasher {
     private final java.util.spi.ToolProvider javap = java.util.spi.ToolProvider.findFirst("javap")
             .orElseThrow(() -> new IllegalStateException("Jolt requires the JDK javap tool"));
 
-    Map<String, String> hashesUnder(Path outputDirectory) throws IOException {
+    public Map<String, String> hashesUnder(Path outputDirectory) throws IOException {
         Map<String, String> hashes = new TreeMap<>();
         for (Path classFile : CompiledClasses.under(outputDirectory)) {
             StringWriter standardOutput = new StringWriter();

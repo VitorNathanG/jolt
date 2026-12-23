@@ -1,7 +1,8 @@
-package jolt;
+package jolt.runtime;
 
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
+import jolt.compile.CompiledClasses;
 import jolt.spi.ModuleBootstrap;
 
 import java.lang.invoke.MethodHandle;
@@ -13,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Builds and owns one candidate or sealed set of module layers. */
-final class ModuleLayers {
+public final class ModuleLayers {
     private static final MethodType BOOTSTRAP_FACTORY = MethodType.methodType(ModuleBootstrap.class);
 
     private final Path outputRoot;
@@ -23,7 +24,7 @@ final class ModuleLayers {
     private final Map<String, Path> outputs = new HashMap<>();
     private boolean sealed;
 
-    ModuleLayers(Path outputRoot) {
+    public ModuleLayers(Path outputRoot) {
         this(outputRoot, new RuntimeApplication());
     }
 
@@ -32,23 +33,23 @@ final class ModuleLayers {
         this.application = application;
     }
 
-    HttpResponse<byte[]> dispatch(HttpRequest request) { return application.dispatch(request); }
-    Path initialOutputOf(String module) { return outputRoot.resolve(module); }
-    Path outputOf(String module) { return outputs.get(module); }
-    ModuleLoader loaderOf(String module) { return loaders.get(module); }
-    Map<String, String> apiHashesOf(String module) { return apiHashes.get(module); }
+    public HttpResponse<byte[]> dispatch(HttpRequest request) { return application.dispatch(request); }
+    public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
+    public Path outputOf(String module) { return outputs.get(module); }
+    public ModuleLoader loaderOf(String module) { return loaders.get(module); }
+    public Map<String, String> apiHashesOf(String module) { return apiHashes.get(module); }
 
-    void recordOutput(String module, Path output) {
+    public void recordOutput(String module, Path output) {
         requireMutable();
         outputs.put(module, output);
     }
 
-    void recordApiHashes(String module, Map<String, String> hashes) {
+    public void recordApiHashes(String module, Map<String, String> hashes) {
         requireMutable();
         apiHashes.put(module, hashes);
     }
 
-    ModuleLayers retaining(Set<String> modules) {
+    public ModuleLayers retaining(Set<String> modules) {
         if (!sealed) throw new IllegalStateException("cannot copy module layers before they are sealed");
         ModuleLayers retained = new ModuleLayers(outputRoot, application.retaining(modules));
         modules.forEach(module -> {
@@ -59,28 +60,28 @@ final class ModuleLayers {
         return retained;
     }
 
-    ModuleLayers withOutput(String module, Path output) {
+    public ModuleLayers withOutput(String module, Path output) {
         ModuleLayers updated = retaining(loaders.keySet());
         updated.outputs.put(module, output);
         updated.seal();
         return updated;
     }
 
-    void seal() {
+    public void seal() {
         requireMutable();
         application.seal();
         sealed = true;
     }
 
-    boolean sealed() { return sealed; }
+    public boolean sealed() { return sealed; }
 
-    Map<String, Path> outputView(Set<String> modules) {
+    public Map<String, Path> outputView(Set<String> modules) {
         Map<String, Path> outputs = new HashMap<>();
         modules.forEach(module -> outputs.put(module, outputOf(module)));
         return outputs;
     }
 
-    void activate(String module, Set<String> dependencies) throws Exception {
+    public void activate(String module, Set<String> dependencies) throws Exception {
         requireMutable();
         Map<String, ModuleLoader> dependencyLoaders = new HashMap<>();
         dependencies.forEach(dependency -> dependencyLoaders.put(dependency, loaders.get(dependency)));

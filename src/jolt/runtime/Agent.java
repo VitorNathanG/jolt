@@ -1,4 +1,4 @@
-package jolt;
+package jolt.runtime;
 
 import java.lang.instrument.ClassDefinition;
 import java.lang.instrument.Instrumentation;

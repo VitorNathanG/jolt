@@ -13,7 +13,7 @@ experimentation, not production deployment.
 
 ## Requirements
 
-- JDK 25 with `java`, `javac`, `jar`, and `javap`.
+- JDK 25 with `java`, `javac`, `jar`, `javap`, and `jdeps`.
 - GNU Make and Bash.
 - `curl` for the demonstration and integration tests.
 - `JAVA_HOME` set to the JDK 25 installation.
@@ -41,7 +41,7 @@ file and save it to trigger compilation and reload.
 
 ## Application Source
 
-By default, Jolt watches `app-src/`. A different source tree can be selected
+By default, Jolt watches `examples/visitors/`. A different source tree can be selected
 when starting the runtime:
 
 ```bash
@@ -52,7 +52,7 @@ Each nonempty top-level directory is one source module. The directory name must
 match the first segment of the Java package used by its source files.
 
 ```text
-app-src/
+application-source/
   state/
     VisitorStore.java       package state;
   greeting/
@@ -208,7 +208,7 @@ such as `List<Item>`.
 
 Jolt core does not include a general JSON codec. Applications currently provide
 their own codec implementation, as demonstrated by
-`app-src/web/DemoJsonCodec.java`.
+`examples/visitors/web/DemoJsonCodec.java`.
 
 Typed body handling can return:
 

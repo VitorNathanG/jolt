@@ -1,4 +1,6 @@
-package jolt;
+package jolt.runtime;
+
+import jolt.compile.CompiledClasses;
 
 import java.lang.instrument.ClassDefinition;
 import java.nio.file.Files;
@@ -8,10 +10,10 @@ import java.util.Arrays;
 import java.util.List;
 
 /** Applies schema-compatible bytecode changes to already-loaded classes. */
-final class ClassRedefiner {
-    boolean available() { return Agent.available(); }
+public final class ClassRedefiner {
+    public boolean available() { return Agent.available(); }
 
-    List<String> redefine(ModuleLoader loader, Path activeOutput, Path stagedOutput) throws Exception {
+    public List<String> redefine(ModuleLoader loader, Path activeOutput, Path stagedOutput) throws Exception {
         List<ClassDefinition> definitions = new ArrayList<>();
         for (Path stagedClass : CompiledClasses.under(stagedOutput)) {
             String name = CompiledClasses.binaryName(stagedOutput, stagedClass);

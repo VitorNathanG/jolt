@@ -1,9 +1,19 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-SOURCE ?= app-src
+SOURCE ?= examples/visitors
 
-.PHONY: all build run demo test clean check-java
+.PHONY: all build run demo test clean check-java compile check-boundaries
+
+# Allowed dependencies between framework packages, as from:to.
+PACKAGE_EDGES := \
+  jolt:jolt.api jolt:jolt.http jolt:jolt.reload jolt:jolt.source \
+  jolt.compile:jolt.source \
+  jolt.http:jolt.api \
+  jolt.processor:jolt.api \
+  jolt.reload:jolt.api jolt.reload:jolt.compile jolt.reload:jolt.runtime jolt.reload:jolt.source \
+  jolt.runtime:jolt.api jolt.runtime:jolt.compile jolt.runtime:jolt.spi \
+  jolt.spi:jolt.api
 
 all: build
 
@@ -12,13 +22,28 @@ check-java:
 	@test -x "$(JAVA_HOME)/bin/javac" || { echo "JAVA_HOME does not contain bin/javac: $(JAVA_HOME)" >&2; exit 1; }
 	@test -x "$(JAVA_HOME)/bin/java" || { echo "JAVA_HOME does not contain bin/java: $(JAVA_HOME)" >&2; exit 1; }
 	@test -x "$(JAVA_HOME)/bin/jar" || { echo "JAVA_HOME does not contain bin/jar: $(JAVA_HOME)" >&2; exit 1; }
+	@test -x "$(JAVA_HOME)/bin/jdeps" || { echo "JAVA_HOME does not contain bin/jdeps: $(JAVA_HOME)" >&2; exit 1; }
 
-# Build the dev loop, agent, and framework API into work/jolt.jar.
-build: check-java
+compile: check-java
 	@rm -rf work/tool-classes
 	@mkdir -p work/tool-classes
-	@find tool/src -name '*.java' > work/sources.txt
+	@find src -name '*.java' > work/sources.txt
 	@"$(JAVA_HOME)/bin/javac" -d work/tool-classes @work/sources.txt
+
+# Reject framework package dependencies missing from PACKAGE_EDGES.
+check-boundaries: compile
+	@"$(JAVA_HOME)/bin/jdeps" -verbose:package -filter:none work/tool-classes > work/package-deps.txt
+	@awk -v allowed="$(PACKAGE_EDGES)" ' \
+	  BEGIN { count = split(allowed, edges, " "); for (i = 1; i <= count; i++) permitted[edges[i]] = 1 } \
+	  $$1 ~ /^jolt(\.|$$)/ && $$2 == "->" && $$3 ~ /^jolt(\.|$$)/ { \
+	    seen++; edge = $$1 ":" $$3; \
+	    if ($$1 != $$3 && !(edge in permitted)) { print "forbidden package dependency: " $$1 " -> " $$3 > "/dev/stderr"; failed = 1 } \
+	  } \
+	  END { if (!seen) { print "no framework package dependencies found" > "/dev/stderr"; exit 1 } exit failed }' \
+	  work/package-deps.txt
+
+# Build the dev loop, agent, and framework API into work/jolt.jar.
+build: check-boundaries
 	@"$(JAVA_HOME)/bin/jar" cfm work/jolt.jar MANIFEST.MF -C work/tool-classes .
 	@echo "built work/jolt.jar"
 
@@ -37,7 +62,7 @@ demo: build
 	BASE="http://127.0.0.1:$$PORT"; \
 	rm -rf "$$SCRATCH"; \
 	mkdir -p "$$SCRATCH"; \
-	cp -r app-src/. "$$SCRATCH"/; \
+	cp -r examples/visitors/. "$$SCRATCH"/; \
 	: > "$$HTTP_LOG"; \
 	: > "$$FAILURES"; \
 	JOLT_HTTP_PORT="$$PORT" "$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp work/jolt.jar \
@@ -101,22 +126,22 @@ demo: build
 	  done; \
 	) & \
 	LOAD_PID=$$!; \
-	cp steps/1_greeting_body/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp test/fixtures/1_greeting_body/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
 	wait_log 'tier 1: hot-swapped [greeting.GreetingService]'; \
 	request tier1 '/api/greet?name=Ada'; \
-	cp steps/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
 	wait_log 'tier 2: API change in [greeting]'; \
 	request tier2 '/api/greet?name=Ada'; \
-	cp steps/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	cp test/fixtures/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dropped=[state, greeting, web]'; \
 	request state-reset '/api/greet?name=Ada'; \
-	cp steps/4_bootstrap_failure/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp test/fixtures/4_bootstrap_failure/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
 	wait_log 'intentional bootstrap failure'; \
 	request bootstrap-survives '/api/greet?name=Ada'; \
-	cp steps/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
 	wait_log 'tier 1: hot-swapped []'; \
 	request bootstrap-recovery '/api/greet?name=Ada'; \
-	cp steps/5_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	cp test/fixtures/5_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
 	wait_log 'dependency cycle:'; \
 	request cycle-survives '/api/greet?name=Ada'; \
 	wait "$$LOAD_PID"; \

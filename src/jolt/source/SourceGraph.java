@@ -1,4 +1,4 @@
-package jolt;
+package jolt.source;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Source discovery and dependency-DAG operations. */
-final class SourceGraph {
+public final class SourceGraph {
     private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+([A-Za-z_][A-Za-z0-9_]*)\\.");
 
     private SourceGraph() {}
@@ -107,7 +107,7 @@ final class SourceGraph {
                 .collect(Collectors.joining(", "));
     }
 
-    static final class CycleException extends RuntimeException {
+    public static final class CycleException extends RuntimeException {
         CycleException(String message) { super(message); }
     }
 

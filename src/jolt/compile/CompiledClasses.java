@@ -1,4 +1,4 @@
-package jolt;
+package jolt.compile;
 
 import java.io.File;
 import java.io.IOException;
@@ -8,18 +8,18 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /** Naming and discovery for compiled class files. */
-final class CompiledClasses {
+public final class CompiledClasses {
     private static final String SUFFIX = ".class";
 
     private CompiledClasses() {}
 
-    static List<Path> under(Path outputDirectory) throws IOException {
+    public static List<Path> under(Path outputDirectory) throws IOException {
         try (Stream<Path> files = Files.walk(outputDirectory)) {
             return files.filter(path -> path.toString().endsWith(SUFFIX)).sorted().toList();
         }
     }
 
-    static String binaryName(Path outputDirectory, Path classFile) {
+    public static String binaryName(Path outputDirectory, Path classFile) {
         String relative = outputDirectory.relativize(classFile).toString();
         return relative.substring(0, relative.length() - SUFFIX.length())
                 .replace(File.separatorChar, '.');
