@@ -425,6 +425,15 @@ that vanished, or that is empty and new or changed, therefore holds every signal
 until it has content again or has stayed so for 100 ms. Each path has its own
 wait. Other edits wait with it, because a reload reads the whole tree.
 
+A failure to list or read sources, or any unexpected error, keeps the accepted
+snapshot and the waits. The next poll tries again, and repeated failures are
+logged once. Only a fatal JVM error, such as lack of memory, ends the loop.
+`DevLoop` then logs it and halts the process with status 1, so that old code does
+not keep serving. It does not wait for shutdown hooks registered by the
+application, which may never finish after such an error.
+
+`DevLoop` resolves links in the source root once, at startup.
+
 Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
@@ -502,10 +511,11 @@ Jolt does not compile it twice.
 
 ### 11.3 Rejected reloads
 
-Graph cycles are detected before Jolt adopts the new graph. Compilation errors,
-including those of modules that still import a deleted one, occur against
-staging directories. Class loading, constructor, generated bootstrap, bean,
+Graph cycles and sources that are not valid UTF-8 are detected before Jolt adopts
+the new graph. Compilation errors, including those of modules that still import a
+deleted one, occur against staging directories. Class loading, constructor, generated bootstrap, bean,
 route, codec, and output-promotion failures occur against a separate candidate.
+A stack overflow in application code counts as such a failure.
 In each case the active snapshot keeps serving. Failed candidate output versions
 are deleted.
 
@@ -582,7 +592,7 @@ that uses `jolt.spi`.
 
 | Source | Responsibility |
 |---|---|
-| `DevLoop` | Composition root and process configuration |
+| `DevLoop` | Composition root, process configuration, and exit after a fatal error |
 | `ActiveState` | One atomically published graph, layer, container, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` | Isolated in-process compilation of one source module |
@@ -634,9 +644,15 @@ security. Optional constructor dependencies are intentionally excluded.
 
 Change detection and reloads have these limits:
 
-- The watch loop ends when a file vanishes during a poll, the source root
-  disappears, or application code overflows the stack during a reload. HTTP keeps serving the last application until Jolt is restarted.
-- After a failure to read a source, the reload waits for another change.
+- While a source cannot be read, no edit is applied, and Jolt scans again every
+  5 ms. Requests wait during each scan.
+- Pointing a linked source root to another directory, or replacing the root with a
+  link, needs a restart.
+- Lack of memory inside `javac` is reported as a failed compilation, and a fatal
+  error in an HTTP handler does not end the process.
+- A stack overflow that crosses the first initialization of a class that the
+  reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
+  class unusable until Jolt is restarted.
 - A module that cannot be compiled or activated blocks every other edit until it
   is fixed. Fixing it together with other edits uses Tier 2, which loses their
   state.

@@ -108,6 +108,8 @@ public final class ModuleLayers {
                 .findStatic(generated, "create", BOOTSTRAP_FACTORY);
         try {
             return (ModuleBootstrap) factory.invokeExact();
+        } catch (Error e) {
+            throw e;
         } catch (Throwable e) {
             throw new IllegalStateException("cannot create generated bootstrap for " + module, e);
         }

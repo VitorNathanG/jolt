@@ -8,6 +8,7 @@ import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
 import jolt.source.SourceChanges;
+import jolt.source.SourceEncodingException;
 import jolt.source.SourceGraph;
 import jolt.source.SourceModule;
 
@@ -18,6 +19,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,6 +27,8 @@ import java.util.function.Consumer;
 
 /** Coordinates initial activation and atomic DAG-scoped reload transactions. */
 public final class ReloadEngine {
+    private static final String REJECTED = " — reload rejected, previous code keeps running";
+
     private final Path sourceRoot;
     private final Path outputRoot;
     private final Path stagingRoot;
@@ -74,60 +78,80 @@ public final class ReloadEngine {
         }
     }
 
-    /** Applies every difference between the sources on disk and the running application, or changes nothing. */
-    public void reload() {
+    /**
+     * Applies every difference between the sources on disk and the running application, or changes nothing. Fails when
+     * the sources cannot be read, in which case the caller can try again.
+     */
+    public void reload() throws IOException {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
+            Optional<ApplicationGraph> candidate = scanCandidate(profile);
             try {
-                ActiveState current = active.get();
-                ApplicationGraph candidate = scanCandidate(profile);
-                if (candidate == null) return;
-                SourceChanges changes = current.graph().changesTo(candidate);
-                if (changes.isEmpty()) {
-                    profile.outcome("no-change");
-                    log.accept("sources match the running application");
-                    return;
-                }
-                log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
-
-                boolean tierOneCandidate = changes.changed().size() == 1
-                        && candidate.sameStructureAs(current.graph());
-                if (tierOneCandidate) {
-                    String changedModule = changes.changed().iterator().next();
-                    TierOneResult result = tryTierOne(current, candidate, changedModule, profile);
-                    if (result.status() != TierOneStatus.NEEDS_TIER_TWO) return;
-                    applyTierTwo(current, candidate, changes,
-                            Map.of(changedModule, result.stagedOutput()),
-                            Map.of(changedModule, result.fingerprint()), profile);
-                } else {
-                    applyTierTwo(current, candidate, changes, Map.of(), Map.of(), profile);
-                }
-            } catch (VirtualMachineError fatal) {
-                throw fatal;
+                if (candidate.isPresent()) apply(candidate.get(), profile);
+            } catch (VirtualMachineError e) {
+                if (!(e instanceof StackOverflowError)) throw e;
+                reject(e, profile);
             } catch (Throwable e) {
-                profile.outcome("reload-error");
-                log.accept("ERROR during reload: " + e
-                        + " — reload rejected, previous code keeps running");
+                reject(e, profile);
             } finally {
                 log.accept(profile.summary());
             }
         }
     }
 
-    private ApplicationGraph scanCandidate(ReloadProfile profile) {
+    private void reject(Throwable failure, ReloadProfile profile) {
+        profile.outcome("reload-error");
+        log.accept("ERROR during reload: " + describe(failure) + REJECTED);
+    }
+
+    /** Application exceptions can fail to describe themselves. */
+    private static String describe(Throwable failure) {
+        try {
+            return failure.toString();
+        } catch (Exception | StackOverflowError broken) {
+            return failure.getClass().getName();
+        }
+    }
+
+    /** Returns nothing when the sources were read but are not a valid application graph. */
+    private Optional<ApplicationGraph> scanCandidate(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
         try {
-            return ApplicationGraph.scan(sourceRoot);
+            return Optional.of(ApplicationGraph.scan(sourceRoot));
         } catch (SourceGraph.CycleException e) {
             profile.outcome("cycle-rejected");
-            log.accept("ERROR " + e.getMessage() + " — reload rejected, previous code keeps running");
-            return null;
-        } catch (IOException e) {
-            profile.outcome("scan-error");
-            log.accept("ERROR scanning sources: " + e);
-            return null;
+            log.accept("ERROR " + e.getMessage() + REJECTED);
+            return Optional.empty();
+        } catch (SourceEncodingException e) {
+            profile.outcome("encoding-rejected");
+            log.accept("ERROR " + e.getMessage() + REJECTED);
+            return Optional.empty();
         } finally {
             profile.scannedSince(phase);
+        }
+    }
+
+    private void apply(ApplicationGraph candidate, ReloadProfile profile) throws Exception {
+        ActiveState current = active.get();
+        SourceChanges changes = current.graph().changesTo(candidate);
+        if (changes.isEmpty()) {
+            profile.outcome("no-change");
+            log.accept("sources match the running application");
+            return;
+        }
+        log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
+
+        boolean tierOneCandidate = changes.changed().size() == 1
+                && candidate.sameStructureAs(current.graph());
+        if (tierOneCandidate) {
+            String changedModule = changes.changed().iterator().next();
+            TierOneResult result = tryTierOne(current, candidate, changedModule, profile);
+            if (result.status() != TierOneStatus.NEEDS_TIER_TWO) return;
+            applyTierTwo(current, candidate, changes,
+                    Map.of(changedModule, result.stagedOutput()),
+                    Map.of(changedModule, result.fingerprint()), profile);
+        } else {
+            applyTierTwo(current, candidate, changes, Map.of(), Map.of(), profile);
         }
     }
 

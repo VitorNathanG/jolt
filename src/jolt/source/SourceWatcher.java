@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -22,34 +23,62 @@ public final class SourceWatcher {
 
     private final Path sourceRoot;
     private final long intervalMillis;
-    private final Runnable listener;
+    private final Listener listener;
+    private final Consumer<String> log;
+    /** Failures logged since the listener last returned, so that retries do not repeat them. */
+    private final Set<String> reportedFailures = new HashSet<>();
     private final Map<Path, Long> unsettledSince = new HashMap<>();
     /** Null until the first signal returns, which is different from having accepted an empty tree. */
     private Map<Path, FileStamp> accepted;
 
-    public SourceWatcher(Path sourceRoot, long intervalMillis, Runnable listener) {
+    public SourceWatcher(Path sourceRoot, long intervalMillis, Listener listener, Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.intervalMillis = intervalMillis;
         this.listener = listener;
+        this.log = log;
     }
 
-    public void watch() throws Exception {
+    /** Ends only with a fatal error of the JVM. */
+    public void watch() {
         while (true) {
-            poll(System.nanoTime());
-            Thread.sleep(intervalMillis);
+            attempt(System.nanoTime());
+            try {
+                Thread.sleep(intervalMillis);
+            } catch (InterruptedException interruptedByApplication) {
+                log.accept("watching was interrupted — continuing");
+            }
         }
+    }
+
+    /** Polls once. After a failure the accepted snapshot and the waits are kept, so the next attempt tries again. */
+    void attempt(long nowNanos) {
+        try {
+            poll(nowNanos);
+        } catch (VirtualMachineError e) {
+            if (!(e instanceof StackOverflowError)) throw e;
+            report(e);
+        } catch (Exception | Error e) {
+            report(e);
+        }
+    }
+
+    private void report(Throwable failure) {
+        String text = failure.toString();
+        if (reportedFailures.add(text)) log.accept("ERROR watching sources: " + text + " — retrying");
     }
 
     /**
      * Signals at most once, when every file has settled and the snapshot differs from the accepted one or none was
-     * accepted yet. Edits made while the listener runs are seen by the next poll.
+     * accepted yet. Edits made while the listener runs are seen by the next poll. A failure also causes a signal, because
+     * a listener that read the sources meanwhile may have missed some.
      */
-    void poll(long nowNanos) throws IOException {
+    private void poll(long nowNanos) throws IOException {
         Map<Path, FileStamp> current = snapshot();
-        if (!settled(current, nowNanos) || current.equals(accepted)) return;
-        listener.run();
+        if (!settled(current, nowNanos) || current.equals(accepted) && reportedFailures.isEmpty()) return;
+        listener.sourcesChanged();
         accepted = current;
         unsettledSince.clear();
+        reportedFailures.clear();
     }
 
     private boolean settled(Map<Path, FileStamp> current, long nowNanos) {
@@ -72,6 +101,9 @@ public final class SourceWatcher {
             throw e.getCause();
         }
     }
+
+    /** Reacts to changed sources. The watcher signals again if this fails. */
+    public interface Listener { void sourcesChanged() throws IOException; }
 
     /** The change time, which programs cannot set, reveals a write that restores the size and modification time. */
     private record FileStamp(long size, FileTime modified, FileTime changed) {

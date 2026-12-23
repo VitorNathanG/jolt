@@ -1,6 +1,7 @@
 package jolt.reload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -182,13 +183,82 @@ class ContentReloadTest {
     void undecodableSourceIsRejectedAndItsReplacementApplied() throws IOException {
         Path admin = Files.write(directory.resolve("source/admin/Admin.java"), new byte[] {(byte) 0xFF});
         engine.reload();
-        assertTrue(log.stream().anyMatch(line -> line.contains("not valid UTF-8: " + admin)), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.equals("ERROR not valid UTF-8: " + admin
+                + " — reload rejected, previous code keeps running")), log::toString);
         assertEquals("admin 2", get("/admin"));
 
         write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
         engine.reload();
 
         assertEquals("edited 3", get("/admin"), log::toString);
+    }
+
+    @Test
+    void endlessRecursionInAConstructorIsRejected() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("{ this.state = state; }",
+                "{ this.state = state; new Greeting(state); }"));
+        engine.reload();
+        assertTrue(log.stream().anyMatch(line -> line.contains("StackOverflowError")), log::toString);
+        assertEquals("hello 2 2 2", get("/web"));
+
+        write("greeting/Greeting.java", GREETING.replace("hello", "edited"));
+        engine.reload();
+
+        assertEquals("edited 3 3 3", get("/web"), log::toString);
+    }
+
+    @Test
+    void exceptionThatCannotDescribeItselfIsRejected() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("{ this.state = state; }", """
+                {
+                    this.state = state;
+                    if (true) throw new RuntimeException() {
+                        @Override public String toString() { throw new IllegalStateException(); }
+                    };
+                }"""));
+
+        engine.reload();
+
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: greeting.Greeting$1 ")),
+                log::toString);
+        assertEquals("hello 2 2 2", get("/web"));
+    }
+
+    @Test
+    void fatalErrorLeavesTheReloadAndTheRunningApplicationUntouched() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("{ this.state = state; }",
+                "{ this.state = state; if (true) throw new OutOfMemoryError(\"test\"); }"));
+
+        assertThrows(OutOfMemoryError.class, engine::reload);
+
+        assertEquals("hello 2 2 2", get("/web"));
+    }
+
+    @Test
+    void unreadableSourcesLeaveTheReloadForAnotherAttempt() throws IOException {
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+        Path source = directory.resolve("source");
+        Path away = Files.move(source, directory.resolve("away"));
+
+        assertThrows(IOException.class, engine::reload);
+        assertEquals(List.of(), log);
+        assertEquals("admin 2", get("/admin"));
+
+        Files.move(away, source);
+        engine.reload();
+
+        assertEquals("edited 3", get("/admin"), log::toString);
+    }
+
+    @Test
+    void failureToWriteCompiledOutputIsRejected() throws IOException {
+        Files.writeString(directory.resolve("staging"), "not a directory");
+        write("admin/Admin.java", ADMIN.replace("admin \"", "edited \""));
+
+        engine.reload();
+
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload:")), log::toString);
+        assertEquals("admin 2", get("/admin"));
     }
 
     @Test

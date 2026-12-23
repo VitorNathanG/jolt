@@ -4,6 +4,7 @@ import jolt.http.HttpHost;
 import jolt.reload.ReloadEngine;
 import jolt.source.SourceWatcher;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -36,13 +37,21 @@ public final class DevLoop {
         HttpHost http = new HttpHost(configuredPort(), reloads::dispatch, DevLoop::log);
         http.start();
 
-        new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, reloads::reload).watch();
+        try {
+            new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, reloads::reload, DevLoop::log).watch();
+        } catch (Throwable fatal) {
+            log("FATAL " + fatal + " — stopping");
+        } finally {
+            // An ordinary exit waits for the application's shutdown hooks, which may never finish after a fatal error.
+            Runtime.getRuntime().halt(1);
+        }
     }
 
-    private static Path sourceRoot(String[] arguments) {
-        Path root = Path.of(arguments.length > 0 ? arguments[0] : "examples/visitors").toAbsolutePath().normalize();
+    /** Resolves links, because the watcher does not follow a link given as its root. */
+    private static Path sourceRoot(String[] arguments) throws IOException {
+        Path root = Path.of(arguments.length > 0 ? arguments[0] : "examples/visitors").toAbsolutePath();
         if (!Files.isDirectory(root)) throw new IllegalArgumentException("source root not found: " + root);
-        return root;
+        return root.toRealPath();
     }
 
     private static int configuredPort() {

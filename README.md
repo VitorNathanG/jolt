@@ -246,6 +246,7 @@ reflective application discovery or invocation.
 | Dependency cycle | Reject before commit | Last good application continues serving |
 | Compilation error | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
+| Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
 
 A rejected edit stays pending: the next reload compares the sources with the
 running application again, so fixing the cause applies both changes. Saving the

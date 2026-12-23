@@ -257,7 +257,7 @@ test: unit
 	check '[ "$$(num "$$CYCLE" requests)" = 4 ] && [ "$$(num "$$CYCLE" score)" = 40 ] && [ "$$(id "$$RECOVERY" state)" = "$$(id "$$CYCLE" state)" ]' "old HTTP code and state keep serving after rejection"; \
 	check "[ ! -s work/http-failures.log ]" "health traffic has zero failures across reloads"; \
 	check "grep -q 'profile: tier-1' '$$LOG' && grep -q 'profile: tier-2' '$$LOG'" "reload phase profiles are emitted"; \
-	check "! grep -q 'HTTP request failed' '$$LOG' && ! grep 'ERROR during reload:' '$$LOG' | grep -v 'intentional bootstrap failure'" "no unexpected runtime errors"; \
+	check "! grep -Eq 'HTTP request failed|ERROR watching sources' '$$LOG' && ! grep 'ERROR during reload:' '$$LOG' | grep -v 'intentional bootstrap failure'" "no unexpected runtime errors"; \
 	echo; \
 	if [ "$$FAIL" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 

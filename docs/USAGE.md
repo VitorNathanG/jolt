@@ -242,7 +242,8 @@ Jolt chooses the smallest safe reload for each source change.
 - A dependency cycle or compilation error rejects the reload. The edit stays
   pending and is applied with the edit that fixes the cause. Until then, no other
   edit is applied. Fixing it together with other edits rebuilds their modules too.
-- If Jolt reports an error scanning sources, fix the file and save it again.
+- If sources cannot be read, Jolt reports it once and tries again until they can.
+  A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.
 
 When a file vanishes or becomes empty, Jolt waits up to 100 ms for new content,
@@ -250,9 +251,9 @@ because some editors save that way. Other edits made meanwhile wait with it. An
 operation over many files, such as a branch switch, can be applied in parts, and
 a module may lose its state on the way.
 
-If a file vanishes at the moment Jolt checks it, or the source root disappears,
-Jolt stops watching and keeps serving the last application. Restart it to resume
-reloads.
+A fatal JVM error during a reload, such as lack of memory, ends the process with
+status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
+link, or after such a link is pointed to another directory.
 
 The practical rule is that in-memory state survives only while the module
 classloader that owns it survives. Jolt does not serialize or migrate state.

@@ -1,6 +1,7 @@
 package jolt.reload;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -25,6 +26,8 @@ final class Directories {
         if (!Files.exists(path)) return;
         try (Stream<Path> entries = Files.walk(path)) {
             for (Path entry : entries.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
         }
     }
 }

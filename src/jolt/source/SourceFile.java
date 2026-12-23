@@ -12,7 +12,7 @@ public record SourceFile(Path path, String text) {
         try {
             return new SourceFile(path, Files.readString(path, StandardCharsets.UTF_8));
         } catch (CharacterCodingException e) {
-            throw new IOException("not valid UTF-8: " + path, e);
+            throw new SourceEncodingException(path, e);
         }
     }
 

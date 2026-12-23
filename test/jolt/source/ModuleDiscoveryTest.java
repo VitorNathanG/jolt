@@ -120,7 +120,7 @@ class ModuleDiscoveryTest {
     void moduleSourceThatIsNotUtf8FailsNamingTheFile() throws IOException {
         Path store = Files.write(write("state/Store.java", ""), new byte[] {(byte) 0xFF});
 
-        IOException failure = assertThrows(IOException.class, () -> ApplicationGraph.scan(root));
+        var failure = assertThrows(SourceEncodingException.class, () -> ApplicationGraph.scan(root));
 
         assertTrue(failure.getMessage().contains(store.toString()), failure::getMessage);
     }

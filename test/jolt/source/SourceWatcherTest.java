@@ -3,32 +3,43 @@ package jolt.source;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Polls real files at explicit times, in milliseconds. */
 class SourceWatcherTest {
     @TempDir
+    private Path directory;
     private Path root;
     private Path store;
     private Path page;
     private SourceWatcher watcher;
+    private final List<String> log = new ArrayList<>();
     private int signals;
     private Edit duringSignal = () -> {};
 
     @BeforeEach
     void acceptInitialSources() throws IOException {
+        root = directory.resolve("source");
         store = write("state/Store.java", "class Store {}");
         page = write("web/Page.java", "class Page {}");
-        watcher = new SourceWatcher(root, 5, this::signal);
+        watcher = new SourceWatcher(root, 5, this::signal, log::add);
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(0));
     }
@@ -37,7 +48,7 @@ class SourceWatcherTest {
     void firstPollSignalsWithoutSources() throws IOException {
         Files.delete(store);
         Files.delete(page);
-        watcher = new SourceWatcher(root, 5, this::signal);
+        watcher = new SourceWatcher(root, 5, this::signal, log::add);
 
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(1));
@@ -46,7 +57,7 @@ class SourceWatcherTest {
     @Test
     void emptyFileHoldsTheFirstSignal() throws IOException {
         Files.writeString(store, "");
-        watcher = new SourceWatcher(root, 5, this::signal);
+        watcher = new SourceWatcher(root, 5, this::signal, log::add);
 
         assertSignalsOnlyAfterSettling();
     }
@@ -200,7 +211,93 @@ class SourceWatcherTest {
 
         assertFalse(signalsAt(1));
         assertFalse(signalsAt(200));
+        assertEquals(List.of(), log);
     }
+
+    @Test
+    void missingRootIsReportedOnceAndItsEditsAreSeenWhenItReturns() throws IOException {
+        for (int outage = 1; outage <= 2; outage++) {
+            log.clear();
+            Path away = Files.move(root, directory.resolve("away"));
+            assertFalse(signalsAt(1));
+            assertFalse(signalsAt(2));
+            assertEquals(1, log.size(), log::toString);
+            assertTrue(log.getFirst().contains("NoSuchFileException"), log::toString);
+
+            Files.writeString(away.resolve("state/Store.java"), "class Store { int outage" + outage + "; }");
+            Files.move(away, root);
+
+            assertTrue(signalsAt(3));
+            assertFalse(signalsAt(4));
+        }
+    }
+
+    @Test
+    void outageWithoutChangesSignalsOnce() throws IOException {
+        Path away = Files.move(root, directory.resolve("away"));
+        assertFalse(signalsAt(1));
+        Files.move(away, root);
+
+        assertTrue(signalsAt(2));
+        assertFalse(signalsAt(3));
+    }
+
+    @Test
+    void outageKeepsTheWaitOfAMissingFile() throws IOException {
+        Files.delete(store);
+        assertFalse(signalsAt(0));
+        Path away = Files.move(root, directory.resolve("away"));
+        assertFalse(signalsAt(50));
+        Files.move(away, root);
+
+        assertFalse(signalsAt(99));
+        assertTrue(signalsAt(100));
+    }
+
+    static Stream<Throwable> survivableFailures() {
+        return Stream.of(new IOException("unreadable"), new IllegalStateException("unexpected"),
+                new StackOverflowError(), new AssertionError("broken"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("survivableFailures")
+    void failedListenerIsCalledAgainWithoutRepeatingTheReport(Throwable failure) throws IOException {
+        Files.delete(store);
+        assertFalse(signalsAt(0));
+        duringSignal = () -> SourceWatcherTest.<IOException>throwUnchecked(failure);
+        assertTrue(signalsAt(100));
+        assertTrue(signalsAt(101));
+        assertEquals(List.of("ERROR watching sources: " + failure + " — retrying"), log);
+        duringSignal = () -> { throw new IOException("another"); };
+        assertTrue(signalsAt(102));
+        duringSignal = () -> SourceWatcherTest.<IOException>throwUnchecked(failure);
+        assertTrue(signalsAt(103));
+        assertEquals(2, log.size(), log::toString);
+        duringSignal = () -> {};
+
+        assertTrue(signalsAt(104));
+        assertFalse(signalsAt(105));
+    }
+
+    @Test
+    void watchingSurvivesAnInterruptionAndEndsWithAFatalError() {
+        duringSignal = () -> {
+            if (signals == 2) throw new OutOfMemoryError("fatal");
+            Thread.currentThread().interrupt();
+            Files.writeString(store, "class Store { int edited; }");
+        };
+        signals = 0;
+        watcher = new SourceWatcher(root, 1, this::signal, log::add);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> assertThrows(OutOfMemoryError.class, watcher::watch));
+
+        assertEquals(2, signals);
+        assertEquals(List.of("watching was interrupted — continuing"), log);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void throwUnchecked(Throwable failure) throws T { throw (T) failure; }
 
     private void assertSignalsOnlyAfterSettling() throws IOException {
         assertFalse(signalsAt(1000));
@@ -211,18 +308,14 @@ class SourceWatcherTest {
 
     private boolean signalsAt(long millis) throws IOException {
         signals = 0;
-        watcher.poll(TimeUnit.MILLISECONDS.toNanos(millis));
+        watcher.attempt(TimeUnit.MILLISECONDS.toNanos(millis));
         assertTrue(signals <= 1);
         return signals == 1;
     }
 
-    private void signal() {
+    private void signal() throws IOException {
         signals++;
-        try {
-            duringSignal.apply();
-        } catch (IOException e) {
-            throw new AssertionError(e);
-        }
+        duringSignal.apply();
     }
 
     private Path write(String file, String text) throws IOException {
