@@ -228,24 +228,20 @@ diagnostics.
 For each module,
 [`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service or controller. Generated code contains direct operations:
+service or controller. It declares each object with its dependencies and a direct
+constructor call:
 
 ```java
-VisitorStore bean0 = new VisitorStore();
-context.export(VisitorStore.class, bean0);
+context.declare(GreetingService.class, List.of(VisitorStore.class),
+        () -> new GreetingService(context.require(VisitorStore.class)));
 ```
 
-For a dependency from a lower module:
+It also declares the routes of each controller with the codecs that they use:
 
 ```java
-GreetingService bean0 = new GreetingService(
-        context.require(VisitorStore.class));
-```
-
-For a raw route:
-
-```java
-context.route("GET", "/api/greet", request -> bean0.greet(request));
+context.declareRoutes(DashboardController.class, List.of(DemoJsonCodec.class), controller -> {
+    context.route("GET", "/api/greet", request -> controller.greet(request));
+});
 ```
 
 Typed routes add generated calls to `context.decode` and `context.encode` around
@@ -284,6 +280,11 @@ Tier 1.
 [`RuntimeApplication.java`](../src/jolt/runtime/RuntimeApplication.java) implements
 the small `ModuleContext` SPI used by generated code.
 
+Loading a module only collects its declarations. Once all modules are loaded, the
+container checks that every dependency and codec was declared or is preserved,
+creates the objects, and registers the routes. Constructors can change preserved
+objects, so these wiring errors are found before any constructor runs.
+
 Beans are keyed internally by fully qualified type name. The generated code
 still calls a generic, typed API:
 
@@ -296,7 +297,7 @@ the stable runtime cannot statically depend on reloadable application classes,
 and class identities change when a layer is rebuilt.
 
 Routes are immutable pairs of method and exact path associated with a direct
-`HttpHandler`. The container also records which module exported each bean and
+`HttpHandler`. The container also records which module declared each bean and
 route. A candidate container copies registrations and object references from
 preserved modules, then adds rebuilt modules without mutating the active
 container. Bootstrap contexts detach from the container after initialization,
@@ -522,7 +523,8 @@ For any other change:
 4. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
    candidate snapshot.
 5. Move staged outputs to unique versioned output directories.
-6. Create candidate loaders and run generated bootstraps, bottom-up.
+6. Create candidate loaders and collect the generated declarations, bottom-up.
+   Then create the objects and register the routes, in the same order.
 7. Seal the candidate container and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A

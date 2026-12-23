@@ -23,11 +23,11 @@ class ClassRedefinerTest {
     private ModuleLayers active;
 
     @BeforeEach
-    void activateModules() throws Throwable {
+    void loadModules() throws Exception {
         active = new ModuleLayers(directory);
         for (String module : MODULES) {
             active.recordOutput(module, compile(module, "return 1;"));
-            active.activate(module, dependenciesOf(module));
+            active.load(module, dependenciesOf(module));
         }
         active.seal();
     }

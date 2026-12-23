@@ -8,11 +8,14 @@ import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.HashMap;
+import java.util.Collection;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Renders the validated application model as direct Java wiring code. */
 final class BootstrapGenerator {
@@ -45,11 +48,8 @@ final class BootstrapGenerator {
                 .append("  public static jolt.spi.ModuleBootstrap create() {\n")
                 .append("    return context -> {\n");
 
-        Map<String, String> variables = new HashMap<>();
-        for (int index = 0; index < beans.size(); index++)
-            appendBean(source, beans.get(index), "bean" + index, variables);
-        for (BeanModel bean : beans)
-            bean.routes().forEach(route -> appendRoute(source, route, variables.get(bean.typeName()), variables));
+        beans.forEach(bean -> appendBean(source, bean));
+        beans.stream().filter(bean -> !bean.routes().isEmpty()).forEach(bean -> appendRoutes(source, bean));
 
         source.append("    };\n")
                 .append("  }\n")
@@ -58,35 +58,44 @@ final class BootstrapGenerator {
         return source.toString();
     }
 
-    private static void appendBean(StringBuilder source, BeanModel bean, String variable,
-                                   Map<String, String> variables) {
+    private static void appendBean(StringBuilder source, BeanModel bean) {
         String arguments = bean.dependencies().stream()
-                .map(dependency -> variables.getOrDefault(dependency,
-                        "context.require(" + dependency + ".class)"))
+                .map(dependency -> "context.require(" + dependency + ".class)")
                 .collect(Collectors.joining(", "));
-        source.append("      ").append(bean.typeName()).append(' ').append(variable)
-                .append(" = new ").append(bean.typeName()).append('(').append(arguments).append(");\n")
-                .append("      context.export(").append(bean.typeName()).append(".class, ")
-                .append(variable).append(");\n");
-        variables.put(bean.typeName(), variable);
+        source.append("      context.declare(").append(bean.typeName()).append(".class, ")
+                .append(classList(bean.dependencies())).append(",\n          () -> new ")
+                .append(bean.typeName()).append('(').append(arguments).append("));\n");
     }
 
-    private static void appendRoute(StringBuilder source, RouteModel route, String variable,
-                                     Map<String, String> variables) {
-        String consumes = route.consumesCodec() == null ? null
-                : beanReference(source, route.consumesCodec(), variables);
-        String produces = route.producesCodec() == null ? null
-                : beanReference(source, route.producesCodec(), variables);
+    private static void appendRoutes(StringBuilder source, BeanModel controller) {
+        Map<String, String> codecs = new LinkedHashMap<>();
+        for (RouteModel route : controller.routes())
+            Stream.of(route.consumesCodec(), route.producesCodec()).filter(Objects::nonNull)
+                    .forEach(codec -> codecs.putIfAbsent(codec, "codec" + codecs.size()));
+        source.append("      context.declareRoutes(").append(controller.typeName()).append(".class, ")
+                .append(classList(codecs.keySet())).append(", controller -> {\n");
+        codecs.forEach((type, variable) -> source.append("        ").append(type).append(' ').append(variable)
+                .append(" = context.require(").append(type).append(".class);\n"));
+        controller.routes().forEach(route -> appendRoute(source, route, codecs));
+        source.append("      });\n");
+    }
+
+    private static void appendRoute(StringBuilder source, RouteModel route, Map<String, String> codecs) {
         String arguments = route.parameters().stream()
-                .map(parameter -> routeArgument(parameter, consumes))
+                .map(parameter -> routeArgument(parameter, codecs.get(route.consumesCodec())))
                 .collect(Collectors.joining(", "));
-        String invocation = variable + "." + route.method() + "(" + arguments + ")";
+        String invocation = "controller." + route.method() + "(" + arguments + ")";
         String response = route.responseBodyType() == null ? invocation
                 : "context.encode(request, () -> " + invocation + ", "
-                + produces + ", "
+                + codecs.get(route.producesCodec()) + ", "
                 + typeExpression(route.responseBodyType()) + ")";
-        source.append("      context.route(\"").append(route.httpMethod()).append("\", \"")
+        source.append("        context.route(\"").append(route.httpMethod()).append("\", \"")
                 .append(escape(route.path())).append("\", request -> ").append(response).append(");\n");
+    }
+
+    private static String classList(Collection<String> types) {
+        return types.stream().map(type -> type + ".class")
+                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
     }
 
     private static String routeArgument(ParameterModel parameter, String consumes) {
@@ -97,16 +106,6 @@ final class BootstrapGenerator {
             case TYPED_BODY -> "(" + parameter.type() + ") context.decode(request, "
                     + consumes + ", " + typeExpression(parameter.type()) + ")";
         };
-    }
-
-    private static String beanReference(StringBuilder source, String type, Map<String, String> variables) {
-        String existing = variables.get(type);
-        if (existing != null) return existing;
-        String variable = "bean" + variables.size();
-        source.append("      ").append(type).append(' ').append(variable)
-                .append(" = context.require(").append(type).append(".class);\n");
-        variables.put(type, variable);
-        return variable;
     }
 
     private static String typeExpression(String type) {

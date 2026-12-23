@@ -5,51 +5,86 @@ import jolt.api.BodyDecodeException;
 import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
 import jolt.spi.HttpHandler;
+import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
+import jolt.spi.ObjectFactory;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 /** Stable, reflection-free bean and route table populated by generated code. */
 final class RuntimeApplication {
     private static final List<String> METHOD_ORDER = List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE");
 
-    private final Map<String, Object> beans = new HashMap<>();
-    private final Map<String, Set<String>> beansByModule = new HashMap<>();
+    private final Map<String, RegisteredBean> beans = new HashMap<>();
     private final Map<RouteKey, RegisteredRoute> routes = new LinkedHashMap<>();
+    private final List<Context> contexts = new ArrayList<>();
+    private final Map<String, BeanDeclaration<?>> declaredBeans = new LinkedHashMap<>();
+    private final List<RouteDeclaration<?>> declaredRoutes = new ArrayList<>();
     private boolean sealed;
 
     RuntimeApplication retaining(Set<String> modules) {
         if (!sealed) throw new IllegalStateException("cannot copy an application before it is sealed");
         RuntimeApplication retained = new RuntimeApplication();
-        for (String module : modules) {
-            Set<String> types = beansByModule.get(module);
-            if (types == null) continue;
-            Set<String> retainedTypes = new LinkedHashSet<>(types);
-            retained.beansByModule.put(module, retainedTypes);
-            retainedTypes.forEach(type -> retained.beans.put(type, beans.get(type)));
-        }
+        beans.forEach((type, bean) -> {
+            if (modules.contains(bean.module())) retained.beans.put(type, bean);
+        });
         routes.forEach((key, route) -> {
             if (modules.contains(route.module())) retained.routes.put(key, route);
         });
         return retained;
     }
 
-    void initialize(String module, jolt.spi.ModuleBootstrap bootstrap) throws Throwable {
+    /** Collects the declarations of a module without creating objects. */
+    void declare(String module, ModuleBootstrap bootstrap) {
         requireMutable();
         Context context = new Context(this, module);
-        try {
-            bootstrap.initialize(context);
-        } finally {
-            context.detach();
-        }
+        contexts.add(context);
+        bootstrap.initialize(context);
+    }
+
+    /** Creates the declared objects, in the order of their declarations, and then registers the declared routes. */
+    void createObjects() throws Throwable {
+        requireMutable();
+        requireDependencies();
+        for (BeanDeclaration<?> bean : declaredBeans.values())
+            beans.put(bean.type().getName(), new RegisteredBean(bean.module(), bean.factory().create()));
+        declaredRoutes.forEach(this::register);
+        contexts.forEach(Context::detach);
+        contexts.clear();
+        declaredBeans.clear();
+        declaredRoutes.clear();
+    }
+
+    /** Constructors can change objects of the running application, so wiring errors are found before any of them runs. */
+    private void requireDependencies() {
+        declaredBeans.values().forEach(bean -> requireDeclared(bean.dependencies(), bean.type()));
+        declaredRoutes.forEach(declared -> requireDeclared(declared.codecs(), declared.controller()));
+    }
+
+    private void requireDeclared(List<Class<?>> types, Class<?> consumer) {
+        for (Class<?> type : types)
+            if (!beans.containsKey(type.getName()) && !declaredBeans.containsKey(type.getName()))
+                throw new IllegalStateException("no bean of type " + type.getName()
+                        + " required by " + consumer.getName());
+    }
+
+    private <T> void register(RouteDeclaration<T> declared) {
+        declared.registration().accept(beanOf(declared.controller()));
+    }
+
+    private <T> T beanOf(Class<T> type) {
+        RegisteredBean bean = beans.get(type.getName());
+        if (bean == null) throw new IllegalStateException("undeclared dependency " + type.getName());
+        return type.cast(bean.instance());
     }
 
     void seal() { sealed = true; }
@@ -174,23 +209,24 @@ final class RuntimeApplication {
         private void detach() { application = null; }
 
         @Override
-        public <T> T require(Class<T> type) {
-            Object bean = application().beans.get(type.getName());
-            if (bean == null)
-                throw new IllegalStateException("no bean of type " + type.getName() + " required by " + module);
-            return type.cast(bean);
+        public <T> void declare(Class<T> type, List<Class<?>> dependencies, ObjectFactory<T> factory) {
+            RuntimeApplication application = application();
+            application.requireMutable();
+            BeanDeclaration<T> bean = new BeanDeclaration<>(module, type, dependencies, factory);
+            if (application.beans.containsKey(type.getName())
+                    || application.declaredBeans.putIfAbsent(type.getName(), bean) != null)
+                throw new IllegalStateException("duplicate bean type " + type.getName());
         }
 
         @Override
-        public <T> T export(Class<T> type, T instance) {
+        public <T> void declareRoutes(Class<T> controller, List<Class<?>> codecs, Consumer<T> registration) {
             RuntimeApplication application = application();
             application.requireMutable();
-            Object previous = application.beans.putIfAbsent(type.getName(), instance);
-            if (previous != null)
-                throw new IllegalStateException("duplicate bean type " + type.getName());
-            application.beansByModule.computeIfAbsent(module, ignored -> new LinkedHashSet<>()).add(type.getName());
-            return instance;
+            application.declaredRoutes.add(new RouteDeclaration<>(controller, codecs, registration));
         }
+
+        @Override
+        public <T> T require(Class<T> type) { return application().beanOf(type); }
 
         @Override
         public void route(String method, String path, HttpHandler handler) {
@@ -227,6 +263,10 @@ final class RuntimeApplication {
         }
     }
 
+    private record RegisteredBean(String module, Object instance) {}
+    private record BeanDeclaration<T>(String module, Class<T> type, List<Class<?>> dependencies,
+                                      ObjectFactory<T> factory) {}
+    private record RouteDeclaration<T>(Class<T> controller, List<Class<?>> codecs, Consumer<T> registration) {}
     private record RouteKey(String method, String path) {}
     private record RegisteredRoute(String module, HttpHandler handler) {}
     private record MediaType(String base, Map<String, String> parameters) {}

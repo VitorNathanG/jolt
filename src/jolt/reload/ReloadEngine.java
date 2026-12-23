@@ -66,8 +66,9 @@ public final class ReloadEngine {
                     discovered.dependenciesOf(moduleName).stream().map(initialLayers::outputOf).toList());
             requireSuccessful(result);
             initialLayers.recordFingerprint(moduleName, ModuleFingerprint.of(output));
-            initialLayers.activate(moduleName, discovered.dependenciesOf(moduleName));
+            initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
         }
+        initialLayers.createObjects();
         initialLayers.seal();
         active.set(new ActiveState(discovered, initialLayers));
     }
@@ -259,7 +260,8 @@ public final class ReloadEngine {
                 candidateLayers.recordFingerprint(moduleName, staged.get(moduleName).fingerprint());
             }
             for (String moduleName : rebuildOrder)
-                candidateLayers.activate(moduleName, candidate.dependenciesOf(moduleName));
+                candidateLayers.load(moduleName, candidate.dependenciesOf(moduleName));
+            candidateLayers.createObjects();
             candidateLayers.seal();
             active.set(new ActiveState(candidate, candidateLayers));
             committed = true;

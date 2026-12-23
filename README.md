@@ -201,35 +201,37 @@ scanner.
 ### Generated code
 
 Every module compilation produces `<module>.JoltModuleBootstrap`. The generated
-bootstrap for `state` constructs and exports its local service:
+bootstrap for `state` declares its service and how to create it:
 
 ```java
 return context -> {
-    VisitorStore store = new VisitorStore();
-    context.export(VisitorStore.class, store);
+    context.declare(VisitorStore.class, List.of(), () -> new VisitorStore());
 };
 ```
 
-The `greeting` bootstrap obtains its lower-module dependency by type:
+The `greeting` bootstrap also declares a dependency on the lower module:
 
 ```java
 return context -> {
-    GreetingService service = new GreetingService(
-            context.require(VisitorStore.class));
-    context.export(GreetingService.class, service);
+    context.declare(GreetingService.class, List.of(VisitorStore.class),
+            () -> new GreetingService(context.require(VisitorStore.class)));
 };
 ```
 
-The `web` bootstrap constructs its controller and installs direct handlers:
+The `web` bootstrap also declares the routes of its controller:
 
 ```java
 return context -> {
-    DashboardController controller = new DashboardController(
-            context.require(GreetingService.class));
-    context.export(DashboardController.class, controller);
-    context.route("GET", "/api/greet", request -> controller.greet(request));
+    context.declare(DashboardController.class, List.of(GreetingService.class),
+            () -> new DashboardController(context.require(GreetingService.class)));
+    context.declareRoutes(DashboardController.class, List.of(DemoJsonCodec.class), controller -> {
+        context.route("GET", "/api/greet", request -> controller.greet(request));
+    });
 };
 ```
+
+Jolt collects the declarations of all modules and checks that every dependency
+exists. Only then does it create the objects and register the routes.
 
 The actual generated file is placed in that module's compilation output under
 `work/out/`. Jolt loads it through the module classloader and calls its

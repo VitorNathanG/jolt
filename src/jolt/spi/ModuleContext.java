@@ -5,11 +5,20 @@ import jolt.api.HttpRequest;
 import jolt.api.HttpResponse;
 
 import java.lang.reflect.Type;
+import java.util.List;
+import java.util.function.Consumer;
 
 /** Typed link between generated module wiring and the stable runtime. */
 public interface ModuleContext {
+    /** Declares an object that the factory creates once all objects are declared and its dependencies exist. */
+    <T> void declare(Class<T> type, List<Class<?>> dependencies, ObjectFactory<T> factory);
+
+    /** Declares the registration of a controller's routes, which runs once all objects exist. */
+    <T> void declareRoutes(Class<T> controller, List<Class<?>> codecs, Consumer<T> registration);
+
+    /** Returns an object that was declared as a dependency or codec. */
     <T> T require(Class<T> type);
-    <T> T export(Class<T> type, T instance);
+
     void route(String method, String path, HttpHandler handler);
     Object decode(HttpRequest request, BodyCodec codec, Type targetType);
     HttpResponse<byte[]> encode(HttpRequest request, RouteCall route, BodyCodec codec, Type sourceType)

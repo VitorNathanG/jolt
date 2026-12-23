@@ -564,6 +564,59 @@ class ContentReloadTest {
         assertEquals("edited 3", get("/admin"), log::toString);
     }
 
+    /** The constructor of the module below would advance the counter of a preserved object. */
+    @Test
+    void missingDependencyIsFoundBeforeAnyConstructorRuns() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("this.state = state;", "this.state = state; state.next();"));
+        write("web/Web.java", WEB.replace("(Greeting greeting)", "(Greeting greeting, StringBuilder missing)"));
+        engine.reload();
+
+        assertRejectedFor("no bean of type java.lang.StringBuilder required by web.Web");
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+    }
+
+    @Test
+    void missingCodecIsFoundBeforeAnyConstructorRuns() throws IOException {
+        write("greeting/Greeting.java", GREETING.replace("this.state = state;", "this.state = state; state.next();"));
+        write("greeting/Text.java", """
+                package greeting;
+                import java.lang.reflect.Type;
+                public final class Text implements jolt.api.BodyCodec {
+                  public String mediaType() { return "text/plain"; }
+                  public byte[] encode(Object value, String mediaType, Type type) { return new byte[0]; }
+                  public Object decode(byte[] body, String mediaType, Type type) { return ""; }
+                }
+                """);
+        write("web/Web.java", WEB.replace("private int count;", """
+                private int count;
+                @jolt.api.Get("/typed") @jolt.api.Produces(greeting.Text.class)
+                public HttpResponse<Integer> typed() { return HttpResponse.ok(1); }
+                """));
+        engine.reload();
+
+        assertRejectedFor("no bean of type greeting.Text required by web.Web");
+        assertEquals("hello 2 2 2", get("/web"), log::toString);
+    }
+
+    @Test
+    void objectWaitsForItsDependencyWithoutDelayingOthers() throws IOException {
+        String service = "package jobs; @jolt.api.Service public final class %s { public %1$s(%s) { Jobs.created += \"%1$s\"; } }";
+        write("jobs/A.java", service.formatted("A", "C needed"));
+        write("jobs/B.java", service.formatted("B", ""));
+        write("jobs/C.java", service.formatted("C", ""));
+        write("jobs/Jobs.java", """
+                package jobs;
+                import jolt.api.*;
+                @Controller public final class Jobs {
+                  static String created = "";
+                  @Get("/jobs") public HttpResponse<byte[]> jobs() { return HttpResponse.text(200, created); }
+                }
+                """);
+        engine.reload();
+
+        assertEquals("BCA", get("/jobs"), log::toString);
+    }
+
     @ParameterizedTest
     @CsvSource({"java.io.IOException, java.io.IOException", "Throwable, jobs.Jobs$Broken"})
     void constructorCanDeclareAnyException(String declared, String thrown) throws IOException {
@@ -650,6 +703,11 @@ class ContentReloadTest {
 
     private void assertPending(String modules) {
         assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: " + modules + " ")), log::toString);
+    }
+
+    private void assertRejectedFor(String reason) {
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: ") && line.contains(reason)),
+                log::toString);
     }
 
     private List<String> classesReplacedInPlace() {

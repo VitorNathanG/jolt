@@ -76,7 +76,8 @@ public final class ModuleLayers {
 
     public boolean sealed() { return sealed; }
 
-    public void activate(String module, Set<String> dependencies) throws Throwable {
+    /** Loads the classes of a module and collects its declarations. Its dependencies must be loaded before. */
+    public void load(String module, Set<String> dependencies) throws Exception {
         requireMutable();
         Map<String, ModuleLoader> dependencyLoaders = new HashMap<>();
         dependencies.forEach(dependency -> dependencyLoaders.put(dependency, loaders.get(dependency)));
@@ -88,8 +89,13 @@ public final class ModuleLayers {
             loader.loadClass(CompiledClasses.binaryName(output, classFile));
         loaders.put(module, loader);
 
-        ModuleBootstrap bootstrap = createBootstrap(module, loader);
-        application.initialize(module, bootstrap);
+        application.declare(module, createBootstrap(module, loader));
+    }
+
+    /** Creates the objects and registers the routes of all modules loaded into these layers. */
+    public void createObjects() throws Throwable {
+        requireMutable();
+        application.createObjects();
     }
 
     private void requireMutable() {
