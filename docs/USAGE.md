@@ -163,8 +163,10 @@ order, or no parameters.
 - Raw body bytes.
 - UTF-8 body text.
 
-The request body is read lazily and cached, so a handler may access it more than
-once.
+Jolt reads the whole body into memory before it calls a handler, so a handler may
+access it more than once. There is no limit on its size or on the time that a
+client takes to send it. Every response waits for the complete body, also when no
+route uses it.
 
 ## Responses
 

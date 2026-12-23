@@ -35,6 +35,8 @@ public final class HttpHost {
         log.accept("HTTP ready at http://127.0.0.1:" + server.getAddress().getPort());
     }
 
+    void stop() { server.stop(0); }
+
     private void handle(HttpExchange exchange) throws IOException {
         HttpResponse<byte[]> response;
         try {
@@ -46,13 +48,14 @@ public final class HttpHost {
         write(exchange, response);
     }
 
-    private static HttpRequest toRequest(HttpExchange exchange) {
+    /** Reads the whole body first, because the dispatcher may make other requests wait. */
+    private static HttpRequest toRequest(HttpExchange exchange) throws IOException {
         return new HttpRequest(
                 exchange.getRequestMethod(),
                 exchange.getRequestURI().getPath(),
                 parseQuery(exchange.getRequestURI().getRawQuery()),
                 HttpHeaders.copyOf(exchange.getRequestHeaders()),
-                exchange.getRequestBody());
+                exchange.getRequestBody().readAllBytes());
     }
 
     private static void write(HttpExchange exchange, HttpResponse<byte[]> response) throws IOException {

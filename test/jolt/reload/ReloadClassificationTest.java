@@ -3,7 +3,6 @@ package jolt.reload;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -143,7 +142,7 @@ class ReloadClassificationTest {
 
     private String get(String path) {
         HttpRequest request = new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(),
-                new ByteArrayInputStream(new byte[0]));
+                new byte[0]);
         return new String(engine.dispatch(request).body(), StandardCharsets.UTF_8);
     }
 }

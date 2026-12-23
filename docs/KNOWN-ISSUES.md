@@ -4,19 +4,6 @@ Open defects in the current code. Remove an entry when its defect is fixed.
 Impact and frequency range from 0 to 10. Frequencies are estimates for local
 development.
 
-## An incomplete request body blocks requests and reloads
-
-- **Symptom:** while a client has sent only part of a body that a handler reads,
-  no other request is answered and no edit is applied. Both resume when the
-  client finishes or disconnects.
-- **Cause:** the body is read during dispatch, which holds the lock shared by all
-  requests and reloads. The read has no time limit.
-- **Impact 8:** the whole application stops responding. **Frequency 2:** local
-  clients rarely stall during a body.
-- **Workaround:** close the stalled client.
-- **Revisit:** when requests stop sharing the reload lock, or if Jolt accepts
-  connections from other machines.
-
 ## An `Error` thrown by a handler leaves the request without a response
 
 - **Symptom:** the client waits until its own timeout after a handler throws, for

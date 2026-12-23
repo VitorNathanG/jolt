@@ -151,7 +151,7 @@ public final class DashboardController {
 The controller also maps `POST`, `PUT`, `PATCH`, and `DELETE /api/echo` plus a
 repeatable `POST /api/echo-alias`. These routes use the application-local
 `DemoJsonCodec` to exercise typed input, parameterized output, content
-negotiation, and lazy request-body reuse without adding a serializer dependency.
+negotiation, and request-body reuse without adding a serializer dependency.
 The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
 needs no static-resource subsystem or frontend build.
 
@@ -168,7 +168,7 @@ system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
 `HttpRequest` contains method, path, decoded query values, immutable headers,
-and a body stream that is read and cached only on first access. `HttpResponse<T>`
+and the complete body. `HttpResponse<T>`
 is an immutable fluent value containing status, multi-value headers, and a typed
 body. Raw byte, text, HTML, and JSON factories bypass codec conversion.
 
@@ -390,13 +390,17 @@ Request handling:
 
 ```text
 HttpExchange
-  -> decode stable HttpRequest
+  -> read the whole body into a stable HttpRequest
   -> acquire reload lock
   -> RuntimeApplication route lookup
   -> direct HttpHandler invocation
   -> stable HttpResponse
   -> write exchange
 ```
+
+Reading the body before taking the lock keeps a client that stalls from delaying
+other requests and reloads. Each body stays in memory during its request, without
+a limit on its size or on the time that it takes to arrive.
 
 The lock in [`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) makes the complete
 reload transaction atomic relative to requests. This is simple and safe,

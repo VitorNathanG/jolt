@@ -193,8 +193,8 @@ arguments. Content negotiation failures produce `415` or `406`, and a
 
 `HttpResponse<T>` is immutable and fluent. Existing `text`, `json`, `html`, and
 raw-byte helpers remain available when the application has already encoded the
-body. `HttpRequest` exposes case-insensitive multi-value headers and lazily
-caches raw body bytes. The processor turns routes and conversion into a direct
+body. `HttpRequest` exposes case-insensitive multi-value headers and the
+complete raw body bytes. The processor turns routes and conversion into a direct
 `HttpHandler`; requests do not pass through `Method.invoke` or an annotation
 scanner.
 

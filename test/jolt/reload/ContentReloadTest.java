@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -619,6 +618,6 @@ class ContentReloadTest {
 
     private HttpResponse<byte[]> dispatch(String path) {
         return engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(),
-                new ByteArrayInputStream(new byte[0])));
+                new byte[0]));
     }
 }
