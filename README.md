@@ -70,6 +70,7 @@ imports identify module edges. The graph must be acyclic.
 ## Requirements
 
 - JDK 25 with `javac`, `jdeps`, and JVM class redefinition support
+- macOS or Linux
 - GNU Make and Bash
 - `curl` for the demo and tests
 - `sha256sum` or `shasum`, and network access to download JUnit when tests first
@@ -99,9 +100,12 @@ To watch another source tree, pass it as a Make variable:
 make run SOURCE=/path/to/application-source
 ```
 
-Jolt watches `examples/visitors/` every 5 ms. The dashboard requests live stats again 1 ms
-after each previous request completes. Browsers may clamp the timer, but the
-frontend never overlaps its requests. This is a development demo, not a
+Jolt watches `examples/visitors/` every 5 ms. When a file vanishes or becomes
+empty, it waits up to 100 ms for new content before reloading.
+
+The dashboard requests live stats again 1 ms after each previous request
+completes. Browsers may clamp the timer, but the frontend never overlaps its
+requests. This is a development demo, not a
 production polling pattern.
 
 ## HTTP API

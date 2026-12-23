@@ -2,7 +2,7 @@
 
 ## Toolchain and Commands
 
-- Set `JAVA_HOME` to JDK 25. Jolt needs that JDK's `java`, `javac`, `jar`, `jdeps`, and in-process compiler; the tests also need GNU Make, Bash, `curl`, and `sha256sum` or `shasum`.
+- Jolt runs on macOS and Linux. Set `JAVA_HOME` to JDK 25. Jolt needs that JDK's `java`, `javac`, `jar`, `jdeps`, and in-process compiler; the tests also need GNU Make, Bash, `curl`, and `sha256sum` or `shasum`.
 - `make build` compiles only `src/` into ignored `work/jolt.jar`; it does not compile `examples/visitors/`.
 - `make run` builds the JAR, compiles `examples/visitors/` in the running JVM, starts HTTP on `127.0.0.1:8080`, and watches indefinitely. Override with `SOURCE=/path/to/src make run` and/or `JOLT_HTTP_PORT=9090 make run`.
 - `make unit` builds `work/jolt.jar`, then compiles and runs the JUnit tests in `test/jolt/`, which mirror the framework packages, with Jolt's agent active. Restart a running dev loop after it if the framework changed. When `work/lib/` lacks the pinned JUnit jar, it downloads it, which needs network access. JUnit is a test-only dependency; `make build` never uses it.

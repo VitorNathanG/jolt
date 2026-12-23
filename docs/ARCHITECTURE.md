@@ -400,13 +400,20 @@ activation run.
 ## 10. Change detection
 
 [`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
-every 5 ms. A stamp contains nanosecond mtime and size. It compares the current
-map with the previous snapshot and reports created, changed, or removed
-`.java` paths.
+every 5 ms. A stamp contains the size, the modification time, and the change
+time, which programs cannot set. It compares the current map with the last
+accepted snapshot and reports created, changed, or removed `.java` paths.
 
 This is deliberate. macOS `WatchService` latency measured poorly for the PoC,
 while metadata scanning of this tiny source tree is sub-millisecond and
-predictable. There is no debounce because responsiveness is the experiment.
+predictable. Most edits are reported at the next poll, because responsiveness is
+the experiment.
+
+Some programs save by removing or emptying a file before writing it again. A path
+that vanished, or that is empty and new or changed, therefore holds every report
+until it has content again or has stayed so for 100 ms. Each path has its own
+wait. Other edits wait with it, because a reload reads the whole tree.
+
 Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
@@ -610,6 +617,18 @@ The PoC does not yet provide qualifiers, scopes, collections of beans, lifecycle
 hooks, path parameters, middleware, exception mappers, a bundled general JSON
 or XML codec, configuration binding, persistence, production shutdown, or
 security. Optional constructor dependencies are intentionally excluded.
+
+Change detection has these limits:
+
+- The watch loop ends when a file vanishes during a poll, the source root
+  disappears, or application code overflows the stack during a reload. HTTP keeps serving the last application until Jolt is restarted.
+- A file written slowly in several nonempty parts can be read midway, and an
+  operation over many files, such as a branch switch, can be applied in parts.
+  The last part is always detected, but a module may lose its state on the way.
+- Paths that vanish one after another, less than 100 ms apart, postpone reloads
+  until they stop.
+- Files created and removed between two polls, and writes that keep the size
+  within one tick of the file system clock, may be missed until another change.
 
 The most valuable next engineering steps would be:
 

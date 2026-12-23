@@ -37,8 +37,7 @@ public final class DevLoop {
         HttpHost http = new HttpHost(configuredPort(), reloads::dispatch, DevLoop::log);
         http.start();
 
-        SourceWatcher watcher = new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS);
-        watcher.watch(changes -> onChange(sourceRoot, reloads, changes));
+        new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, changes -> onChange(sourceRoot, reloads, changes)).watch();
     }
 
     private static Path sourceRoot(String[] arguments) {

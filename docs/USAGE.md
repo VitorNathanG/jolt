@@ -14,6 +14,7 @@ experimentation, not production deployment.
 ## Requirements
 
 - JDK 25 with `java`, `javac`, `jar`, and `jdeps`.
+- macOS or Linux.
 - GNU Make and Bash.
 - `curl` for the demonstration and tests.
 - `sha256sum` or `shasum`, and network access to download JUnit when tests first
@@ -237,6 +238,15 @@ Jolt chooses the smallest safe reload for each source change.
   case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
 - A dependency cycle or compilation error rejects the reload.
+
+When a file vanishes or becomes empty, Jolt waits up to 100 ms for new content,
+because some editors save that way. Other edits made meanwhile wait with it. An
+operation over many files, such as a branch switch, can be applied in parts, and
+a module may lose its state on the way.
+
+If a file vanishes at the moment Jolt checks it, or the source root disappears,
+Jolt stops watching and keeps serving the last application. Restart it to resume
+reloads.
 
 The practical rule is that in-memory state survives only while the module
 classloader that owns it survives. Jolt does not serialize or migrate state.
