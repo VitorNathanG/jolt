@@ -132,8 +132,8 @@ public final class GreetingService {
 The `import state.VisitorStore` line has two roles:
 
 1. It is an ordinary Java dependency used by `javac`.
-2. Jolt's source scanner recognizes the top-level package and creates the graph
-   edge `greeting -> state`.
+2. Jolt's source scanner finds the module that owns the package `state` and creates
+   the graph edge `greeting -> state`.
 
 The service normalizes visitor names, applies the current scoring rule, and
 serializes the small demo payload. Handwritten JSON is acceptable for a
@@ -364,15 +364,31 @@ or `400` without invoking the controller when conversion cannot proceed.
 ## 6. Source graph
 
 [`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns source discovery and
-all graph algorithms. A top-level directory under `examples/visitors` is a module. The
-PoC expects its name to match its top-level Java package.
+all graph algorithms. A top-level directory under `examples/visitors` is a module. It
+owns the packages that its sources declare, and the package with its own name, which
+contains the generated bootstrap.
 
 The scanner reads each `.java` file once, as UTF-8. Directories and dangling
-links with that extension are ignored. It recognizes imports whose first package
-segment names another discovered module, `import module` with the name of one, and
-the `requires` directives in the `module-info.java` of a module. It then performs
-depth-first topological sorting. An active node encountered twice identifies a
-cycle and produces a path such as:
+links with that extension are ignored. The graph is then built in these steps:
+
+- [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) finds the errors of
+  single modules: a source with code but without a package, and a package reserved
+  for the JDK or Jolt. The JDK packages are those of the boot layer, exported or not.
+- [`PackageOwners`](../src/jolt/source/PackageOwners.java) assigns each package to its
+  module, and fails if it has several.
+- `SourceGraph` finds the imports of each module: names in packages of other modules,
+  `import module` with the name of one, and the `requires` directives in its
+  `module-info.java`.
+
+An imported name belongs to the owner of its longest package, unless the whole name is
+a package. If more than a type
+follows that package, as in `com.acme.Greeting.Style`, the package must have a source
+with the name of the type. Otherwise the name could be that of a missing package,
+such as `com.acme.jobs.Jobs`. An edge to the owner of `com.acme` could then report a
+cycle that does not exist.
+
+Depth-first topological sorting follows. An active node encountered twice identifies
+a cycle and produces a path such as:
 
 ```text
 dependency cycle: greeting -> state -> web -> greeting
@@ -381,8 +397,10 @@ dependency cycle: greeting -> state -> web -> greeting
 In the rest of this document, the imports of a module include its requirements.
 
 This import parser is intentionally small. It is not a Java parser and does
-not account for every legal source construction. A production implementation
-would use compiler symbol data.
+not account for every legal source construction. It reads single lines, so an import
+counts only if it starts a line and is complete on it, also in a comment. Unicode
+escapes are not interpreted. A production implementation would use compiler symbol
+data.
 
 `dependenciesOf` computes the transitive module path and loader closure for one
 module. `dependentsOf` computes the upward affected set for Tier 2, to which
@@ -429,7 +447,7 @@ replaces the last good classes.
 [`ModuleLoader.java`](../src/jolt/runtime/ModuleLoader.java) creates one loader per
 source module. Its resolution policy is:
 
-1. Classes in its own top-level package come from its own output directory.
+1. Classes in the packages of its own output come only from there.
 2. Classes in the packages of its transitive dependencies delegate to the
    corresponding module loader.
 3. Framework and JDK classes delegate to the parent system loader.
@@ -558,9 +576,13 @@ Known limits:
   them. Reordering members also uses Tier 2.
 
 An edited module that does not compile is held back: the candidate takes its
-running sources, or leaves a new module out. Imports and order are computed again,
+running sources, or leaves a new module out. Modules with a missing or reserved
+package are held back together before the graph is built, because their errors can hide
+imports of them. Imports and order are computed again after each compilation error,
 and the choice is repeated without compiling the staged modules again. They
-precede the held module in dependency order, so their outputs stay valid. A module
+precede the held module in dependency order, so their outputs stay valid. The
+exceptions are modules whose imports changed, because a package returned with the
+held module, and their dependents. These are compiled again. A module
 counts as edited only if its own sources differ. If any other module does not
 compile, including the running version of a held one, the whole reload is rejected.
 
@@ -618,13 +640,14 @@ sufficient, because the added modules declare the same objects again. Loading ru
 no constructor or static initializer of the application.
 
 Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
-version of a module only once in one reload.
+version of a module only once in one reload, unless holding another module back
+changes its imports or those of its dependencies.
 
 ### 11.3 Rejected reloads
 
-Graph cycles and sources that are not valid UTF-8 are detected before Jolt
-adopts the new graph. A cycle can also appear when an edited module is held
-back. Compilation errors in modules that were not edited, including those that
+Graph cycles, packages with several owners and sources that are not valid UTF-8 are
+detected before Jolt adopts the new graph. A cycle or a second owner can also appear
+when an edited module is held back. Compilation errors in modules that were not edited, including those that
 still import a deleted one, occur against staging directories. Class loading,
 constructor, generated bootstrap, bean, route, codec, and output-promotion
 failures occur against a separate candidate. A stack overflow in application
@@ -715,7 +738,9 @@ whose name the manifest of the JAR defines.
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency signal that source metadata changed |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
+| `ApplicationSources` | Sources before their graph is known, and the errors of single modules in them |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
+| `PackageOwners` / `PackageDeclaration` | Unique owner of each package, owners of imported names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
 | `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
@@ -740,7 +765,8 @@ those mechanisms itself.
 
 The implementation depends on these invariants:
 
-1. The imports and requirements between modules form a DAG.
+1. The imports and requirements between modules form a DAG, and each package has one
+   owner.
 2. A module compiles against only stable APIs and lower dependencies.
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
@@ -775,16 +801,20 @@ Change detection and reloads have these limits:
 - A stack overflow that crosses the first initialization of a class that the
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
-- A module that cannot be activated, an unedited module that does not compile, or
-  a cycle blocks every edit until it is fixed.
+- A module that cannot be activated, an unedited module that does not compile, a
+  package with several owners, or a cycle blocks every edit until it is fixed.
+- If an edit leaves a package without a source, or a file whose nested types or static
+  members are imported changes its name or package, importers can lose their edge to
+  the module. They can then be compiled first, and their error can reject the reload
+  before that of the edited module is reported.
 - Edits applied without a held module may be only part of a change that spans
   modules. A module removed in the same reload, and imported by no other, stays
   removed, also when its renamed version is held back. If it had the only
   implementation for a parameter that asks for a single one, the reload is
   rejected.
 - The running version of a held module can conflict with the other edits, for
-  example through an API, a route, an import cycle, or an implementation that
-  moved to another module. The reload is then rejected. A list instead contains
+  example through an API, a route, an import cycle, or a package or implementation
+  that moved to another module. The reload is then rejected. A list instead contains
   both the old and the new implementation, and lacks those of a held edit.
 - A thread of the application can see several references and lists change one after
   the other when a reload is published. Requests cannot.

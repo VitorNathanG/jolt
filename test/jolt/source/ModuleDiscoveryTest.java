@@ -13,6 +13,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ModuleDiscoveryTest {
@@ -60,7 +61,7 @@ class ModuleDiscoveryTest {
             "import module state;"
     })
     void importOfAnotherModuleCreatesAnEdge(String source) throws IOException {
-        write("state/Store.java", "");
+        write("state/Store.java", "package state;");
         write("web/Page.java", source);
 
         assertEquals(Set.of("state"), importsOf("web"));
@@ -73,7 +74,7 @@ class ModuleDiscoveryTest {
             "import statement.Store;",
             "import staticstate.Store;",
             "import org.state.Store;",
-            "import web.internal.Row;",
+            "import web.Row;",
             "import notes.Store;",
             "import module java.sql;",
             "import module state.sql;"
@@ -84,6 +85,85 @@ class ModuleDiscoveryTest {
         write("web/Page.java", source);
 
         assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "import com.acme.greeting.Greeting ;,             greeting",
+            "import com.acme.greeting.*;,                     greeting",
+            "import com.acme.greeting.Greeting.Style;,        greeting",
+            "import static com.acme.greeting.Greeting.LIMIT;, greeting",
+            "import static com.acme.greeting.Greeting.*;,     greeting",
+            "import com.acme.Base;,                           base",
+            "import static com.acme.Base.LIMIT;,              base"
+    })
+    void importLeadsToTheOwnerOfTheLongestPackage(String source, String owner) throws IOException {
+        write("base/Base.java", "package com.acme;");
+        write("greeting/Greeting.java", "package com.acme.greeting;");
+        write("web/Page.java", "package com.acme.web;\n" + source);
+
+        assertEquals(Set.of(owner), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "import com.acme.missing.Row;",
+            "import com.acme.missing.*;",
+            "import com.acme.web.Row;",
+            "import com.acme.greeting;",
+            "import com.acme.missing\n.Row;",
+            "import com.acme.missing.\nRow;"
+    })
+    void importWithoutAPackageOfAnotherModuleDoesNotLeadToTheParentPackage(String source) throws IOException {
+        write("base/Base.java", "package com.acme;");
+        write("greeting/Greeting.java", "package com.acme.greeting;");
+        write("web/Page.java", "package com.acme.web;\n" + source);
+
+        assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/* package other; */ package com.acme.mail;",
+            "@Deprecated(since = \"package other;\") package com.acme.mail;",
+            "package\n  com . acme // package other;\n  ./* mail */mail\n;",
+            "// package other;\rpackage com.acme.mail;\rclass Mail {}"
+    })
+    void sourceDeclaresItsPackageOutsideOfCommentsAndStrings(String source) throws IOException {
+        write("jobs/Mail.java", source);
+        write("other/Other.java", "");
+        write("web/Page.java", "import com.acme.mail.Mail;");
+
+        assertEquals(Set.of("jobs"), importsOf("web"));
+    }
+
+    @Test
+    void longCommentBeforeAPackageIsSkipped() throws IOException {
+        write("jobs/Mail.java", "/* " + "package other; * ".repeat(20_000) + "*/ package com.acme.mail;");
+        write("web/Page.java", "import com.acme.mail.Mail;");
+
+        assertEquals(Set.of("jobs"), importsOf("web"));
+    }
+
+    @Test
+    void packagesWithSeveralOwnersAreReportedBeforeCycles() throws IOException {
+        write("audit/Trail.java", "package com.acme.shared;\nimport jobs.Jobs;");
+        write("jobs/Jobs.java", "package jobs;\nimport web.Page;");
+        write("jobs/Mail.java", "package com.acme.shared;");
+        write("jobs/Row.java", "package com.acme.table;");
+        write("web/Page.java", "package web;\nimport jobs.Jobs;");
+        write("web/Mail.java", "package com.acme.shared;");
+        write("web/Row.java", "package com.acme.table;");
+
+        assertConflict("package com.acme.shared is in more than one module: audit, jobs, web");
+    }
+
+    @Test
+    void packageWithTheNameOfAnotherModuleIsAConflict() throws IOException {
+        write("state/Store.java", "package com.acme.state;");
+        write("web/Page.java", "package state;");
+
+        assertConflict("package state is in more than one module: state, web");
     }
 
     @ParameterizedTest
@@ -128,7 +208,7 @@ class ModuleDiscoveryTest {
 
     @Test
     void longTextInADeclarationIsSkipped() throws IOException {
-        String text = "requires jobs; ".repeat(20_000);
+        String text = "requires jobs; * ".repeat(20_000);
         write("jobs/Jobs.java", "");
         write("state/Store.java", "");
         write("web/module-info.java", "/* " + text + "*/ @Deprecated(since = \"" + text + "\")\n"
@@ -147,9 +227,9 @@ class ModuleDiscoveryTest {
     }
 
     @Test
-    void directoryThatCannotBeAModuleHasNoDependents() throws IOException {
+    void requirementOfTheFrameworkCreatesNoEdgeToADirectoryNamedLikeIt() throws IOException {
         write("jolt/Tool.java", "import web.Page;");
-        write("web/Page.java", "import jolt.api.Service;");
+        write("web/module-info.java", "module web { requires jolt; }");
 
         assertEquals(Set.of(), importsOf("web"));
     }
@@ -305,6 +385,10 @@ class ModuleDiscoveryTest {
     private void assertStateChanged(ApplicationGraph active, Path... files) throws IOException {
         assertEquals(new SourceChanges(Set.of("state"), Set.of(), Set.of(files)),
                 active.changesTo(ApplicationGraph.scan(root)));
+    }
+
+    private void assertConflict(String message) {
+        assertEquals(message, assertThrows(RuntimeException.class, () -> ApplicationGraph.scan(root)).getMessage());
     }
 
     private Set<String> importsOf(String module) throws IOException {

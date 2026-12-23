@@ -51,8 +51,7 @@ when starting the runtime:
 make run SOURCE=/path/to/application-source
 ```
 
-Each nonempty top-level directory is one source module. The directory name must
-match the first segment of the Java package used by its source files.
+Each nonempty top-level directory is one source module:
 
 ```text
 application-source/
@@ -69,7 +68,35 @@ Modules depend on lower modules through normal Java imports. For example,
 Module dependencies must not form a cycle.
 
 The name of the directory must be a Java identifier. Java keywords, `true`, `false`,
-`null`, and `jolt` are not possible.
+`null`, `java`, and `jolt` are not possible.
+
+### Packages
+
+The packages of a module can have any name, also `com.acme.greeting` in the
+directory `greeting`. The directories below that of the module do not have to match
+them.
+
+- Every source with code declares a package.
+- Each package belongs to one module. `com.acme` and `com.acme.greeting` are two
+  packages, which can be in different modules.
+- The package with the name of the module, such as `greeting`, always belongs to it,
+  because Jolt generates a class there. That class creates the objects of the
+  module, so classes and constructors that Jolt uses must be public if they are in
+  any other package.
+- Packages of the JDK, and `java`, `jolt` and everything below these two, are
+  reserved.
+- On a file system that ignores case, the packages of a module, including the one
+  with its name, must not differ only in case.
+
+Jolt finds dependencies by reading the source text, with these limits:
+
+- An import counts if it starts a line and its whole name and semicolon are on that
+  line, with no space or comment inside the name and no comment before the
+  semicolon. This also applies to a line in a comment or text block.
+- A static import from the generated class `JoltModuleBootstrap` does not count.
+- A qualified name without an import does not count. `requires` in a
+  `module-info.java` does.
+- Unicode escapes in imports and package declarations are not interpreted.
 
 ### Hide the internals of a module
 
@@ -414,10 +441,13 @@ Jolt chooses the smallest safe reload for each source change.
   counts as an implementation of its interfaces, so moving an implementation out
   of it can reject the reload, and a list can contain both the old and the new
   one. A list lacks the implementations of an edit that is pending.
+  A source without a package, or with a reserved one, counts as such an error.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
-  cycle or a failure while the new application starts. Every edit then waits for
-  the fix.
+  cycle, a package in more than one module, or a failure while the new application
+  starts. Every edit then waits for the fix.
+- A package can move to another module in one edit. If only its old module does
+  not compile, both modules have the package, and the reload is rejected.
 - When you rename a module that no other module uses and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
   until the new version compiles. If the old one had the only implementation for a
@@ -485,7 +515,6 @@ Jolt starts or while the integration suite runs.
 ## Current Boundaries
 
 - Jolt is a local-development proof of concept, not a production server.
-- Source modules are coupled to top-level Java package names.
 - External classpath dependencies are not yet configurable; applications can
   use the JDK, Jolt, and other discovered source modules.
 - Dependency injection supports singleton beans.

@@ -49,7 +49,7 @@ final class ApplicationModelReader {
     private final TypeMirror bodyCodecType;
     private final TypeMirror stringType;
     private final ProcessorDiagnostics diagnostics;
-    private final String moduleName;
+    private final ModuleElement module;
     private final TypeRules rules;
     private final ReferenceReader references;
 
@@ -62,7 +62,7 @@ final class ApplicationModelReader {
         this.bodyCodecType = elements.getTypeElement(BodyCodec.class.getName()).asType();
         this.stringType = elements.getTypeElement(String.class.getName()).asType();
         this.diagnostics = diagnostics;
-        moduleName = module.getQualifiedName().toString();
+        this.module = module;
         rules = new TypeRules(elements, module);
         references = new ReferenceReader(types, elements, rules, diagnostics);
     }
@@ -367,8 +367,7 @@ final class ApplicationModelReader {
             diagnostics.error(element, "format codec must be accessible from the generated module bootstrap");
             return null;
         }
-        String codecPackage = elements.getPackageOf(codecElement).getQualifiedName().toString();
-        if ((codecPackage.equals(moduleName) || codecPackage.startsWith(moduleName + "."))
+        if (elements.getModuleOf(codecElement).equals(module)
                 && codecElement.getAnnotation(Service.class) == null
                 && codecElement.getAnnotation(Controller.class) == null) {
             diagnostics.error(element, "a same-module format codec must be a @Service or @Controller bean");

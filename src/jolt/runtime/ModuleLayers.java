@@ -80,12 +80,10 @@ public final class ModuleLayers {
     /** Loads the classes of a module and collects its declarations. Its dependencies must be loaded before. */
     public void load(String module, Set<String> dependencies) throws Exception {
         requireMutable();
-        Map<String, ModuleLoader> dependencyLoaders = new HashMap<>();
-        dependencies.forEach(dependency -> dependencyLoaders.put(dependency, loaders.get(dependency)));
         Path output = outputOf(module);
         if (output == null) throw new IllegalStateException("no output recorded for module " + module);
-        ModuleLoader loader = new ModuleLoader(module, output, dependencyLoaders,
-                ModuleLayers.class.getClassLoader());
+        ModuleLoader loader = new ModuleLoader(module, output, CompiledClasses.packagesIn(output),
+                dependencies.stream().map(loaders::get).toList(), ModuleLayers.class.getClassLoader());
         for (Path classFile : CompiledClasses.under(output))
             loader.loadClass(CompiledClasses.binaryName(output, classFile));
         loaders.put(module, loader);

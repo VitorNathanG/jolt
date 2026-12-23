@@ -64,9 +64,10 @@ state/VisitorStore
 - `GreetingService` owns reloadable scoring and response rules.
 - `DashboardController` owns the dashboard and HTTP endpoints.
 
-The top-level directory and Java package identify a module. Ordinary Java
-imports, and the `requires` directives of an optional `module-info.java`, identify
-module edges. The graph must be acyclic. A module with a `module-info.java` exposes
+A top-level directory is a module. Its sources can declare packages of any name,
+such as `com.acme.greeting`, but each package belongs to only one module. Ordinary
+Java imports, and the `requires` directives of an optional `module-info.java`,
+identify module edges. The graph must be acyclic. A module with a `module-info.java` exposes
 only the packages that it exports; using the others in another module is a
 compilation error.
 
@@ -272,8 +273,8 @@ reflective application discovery or invocation.
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
 | Module deleted, needed by no import or `requires` of another, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
-| Dependency cycle | Reject before commit | Last good application continues serving |
-| Compilation error in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
+| Dependency cycle, or a package in several modules | Reject before commit | Last good application continues serving |
+| Compilation error, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
@@ -370,7 +371,6 @@ Jolt is available under the [MIT License](LICENSE).
 
 ## Current limitations
 
-- Source modules and top-level packages are intentionally coupled.
 - Dependency discovery is a small parser of imports and `requires` directives, not
   a full Java frontend.
 - Exports are checked when a module is compiled, not at run time.

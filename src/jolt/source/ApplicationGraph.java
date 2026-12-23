@@ -9,7 +9,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /** Validated snapshot of the source-module DAG used by one reload transaction. */
 public record ApplicationGraph(Map<String, SourceModule> modules, List<String> order) {
@@ -21,11 +20,7 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
     public static ApplicationGraph empty() { return new ApplicationGraph(Map.of(), List.of()); }
 
     public static ApplicationGraph scan(Path root) throws IOException {
-        return of(SourceGraph.scan(root));
-    }
-
-    private static ApplicationGraph of(Map<String, SourceModule> modules) {
-        return new ApplicationGraph(modules, SourceGraph.topologicalOrder(modules));
+        return ApplicationSources.read(root).graph();
     }
 
     public SourceModule module(String name) { return modules.get(name); }
@@ -48,14 +43,7 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
                 .collect(Collectors.toSet());
         Set<String> removed = new TreeSet<>(names());
         removed.removeAll(candidate.names());
-        Set<SourceFile> before = sources();
-        Set<SourceFile> after = candidate.sources();
-        Set<Path> files = Stream.concat(
-                        before.stream().filter(source -> !after.contains(source)),
-                        after.stream().filter(source -> !before.contains(source)))
-                .map(SourceFile::path)
-                .collect(Collectors.toSet());
-        return new SourceChanges(changed, removed, files);
+        return new SourceChanges(changed, removed, ApplicationSources.of(candidate).filesChangedFrom(this));
     }
 
     /** Whether a module of this graph has other sources in the running graph, or does not exist there. */
@@ -66,14 +54,6 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
 
     /** This graph with the running sources of one module, or without the module if it is not running. */
     public ApplicationGraph withoutEditsTo(String module, ApplicationGraph running) {
-        Map<String, List<SourceFile>> sources = new TreeMap<>();
-        modules.forEach((name, current) -> sources.put(name, current.sources()));
-        if (running.names().contains(module)) sources.put(module, running.module(module).sources());
-        else sources.remove(module);
-        return of(SourceGraph.modulesFrom(sources));
-    }
-
-    private Set<SourceFile> sources() {
-        return modules.values().stream().flatMap(module -> module.sources().stream()).collect(Collectors.toSet());
+        return ApplicationSources.of(this).withoutEditsTo(Set.of(module), running).graph();
     }
 }

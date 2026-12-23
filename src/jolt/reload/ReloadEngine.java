@@ -7,6 +7,7 @@ import jolt.compile.ModuleFingerprint;
 import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
+import jolt.source.ApplicationSources;
 import jolt.source.SourceChanges;
 import jolt.source.SourceEncodingException;
 import jolt.source.SourceGraph;
@@ -25,6 +26,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /** Coordinates initial activation and atomic DAG-scoped reload transactions. */
 public final class ReloadEngine {
@@ -57,7 +60,9 @@ public final class ReloadEngine {
     public List<String> moduleOrder() { return active.get().moduleOrder(); }
 
     public void initialize() throws Throwable {
-        ApplicationGraph discovered = ApplicationGraph.scan(sourceRoot);
+        ApplicationSources sources = ApplicationSources.read(sourceRoot);
+        requireNone(sources.packageErrors().values().stream().flatMap(List::stream).toList());
+        ApplicationGraph discovered = sources.graph();
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
             SourceModule module = discovered.module(moduleName);
@@ -65,7 +70,7 @@ public final class ReloadEngine {
             initialLayers.recordOutput(moduleName, output);
             ModuleCompiler.CompilationResult result = compiler.compile(module, output,
                     discovered.dependenciesOf(moduleName).stream().map(initialLayers::outputOf).toList());
-            requireSuccessful(result);
+            requireNone(result.errors());
             initialLayers.recordFingerprint(moduleName, ModuleFingerprint.of(output));
             initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
         }
@@ -82,16 +87,19 @@ public final class ReloadEngine {
 
     /**
      * Applies the differences between the sources on disk and the running application, except edits to modules that do
-     * not compile, or changes nothing. Fails when the sources cannot be read, in which case the caller can try again.
+     * not compile or have a missing or reserved package, or changes nothing. Fails when the sources cannot be read, in
+     * which case the caller can try again.
      */
     public void reload() throws IOException {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
-            Optional<ApplicationGraph> candidate = scanCandidate(profile);
+            Optional<ApplicationSources> sources = readSources(profile);
             try {
-                if (candidate.isPresent()) apply(candidate.get(), profile);
+                if (sources.isPresent()) apply(sources.get(), profile);
+            } catch (SourceGraph.ConflictException e) {
+                rejectGraph(e, "conflict-rejected", profile);
             } catch (SourceGraph.CycleException e) {
-                rejectCycle(e, profile);
+                rejectGraph(e, "cycle-rejected", profile);
             } catch (VirtualMachineError e) {
                 if (!(e instanceof StackOverflowError)) throw e;
                 reject(e, profile);
@@ -103,9 +111,9 @@ public final class ReloadEngine {
         }
     }
 
-    private void rejectCycle(SourceGraph.CycleException cycle, ReloadProfile profile) {
-        profile.outcome("cycle-rejected");
-        log.accept("ERROR " + cycle.getMessage() + REJECTED);
+    private void rejectGraph(RuntimeException reason, String outcome, ReloadProfile profile) {
+        profile.outcome(outcome);
+        log.accept("ERROR " + reason.getMessage() + REJECTED);
     }
 
     private void reject(Throwable failure, ReloadProfile profile) {
@@ -122,14 +130,11 @@ public final class ReloadEngine {
         }
     }
 
-    /** Returns nothing when the sources were read but are not a valid application graph. */
-    private Optional<ApplicationGraph> scanCandidate(ReloadProfile profile) throws IOException {
+    /** Returns nothing when a source is not valid text. */
+    private Optional<ApplicationSources> readSources(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
         try {
-            return Optional.of(ApplicationGraph.scan(sourceRoot));
-        } catch (SourceGraph.CycleException e) {
-            rejectCycle(e, profile);
-            return Optional.empty();
+            return Optional.of(ApplicationSources.read(sourceRoot));
         } catch (SourceEncodingException e) {
             profile.outcome("encoding-rejected");
             log.accept("ERROR " + e.getMessage() + REJECTED);
@@ -139,18 +144,26 @@ public final class ReloadEngine {
         }
     }
 
-    private void apply(ApplicationGraph candidate, ReloadProfile profile) throws Throwable {
+    private void apply(ApplicationSources sources, ReloadProfile profile) throws Throwable {
         ActiveState current = active.get();
-        SourceChanges changes = current.graph().changesTo(candidate);
-        if (changes.isEmpty()) {
-            profile.outcome("no-change");
-            log.accept("sources match the running application");
-            return;
+        Map<String, List<String>> packageErrors = timedScan(sources::packageErrors, profile);
+        Set<String> pending = new TreeSet<>(packageErrors.keySet());
+        if (!pending.isEmpty()) {
+            logChanges(sources.filesChangedFrom(current.graph()));
+            packageErrors.values().forEach(errors -> errors.forEach(log));
         }
-        log.accept("change detected: " + changes.files().stream().map(sourceRoot::relativize).toList());
+        ApplicationGraph candidate = timedScan(sources.withoutEditsTo(pending, current.graph())::graph, profile);
+        SourceChanges changes = current.graph().changesTo(candidate);
+        if (pending.isEmpty()) {
+            if (changes.isEmpty()) {
+                profile.outcome("no-change");
+                log.accept("sources match the running application");
+                return;
+            }
+            logChanges(changes.files());
+        }
 
         Map<String, CompiledModule> staged = new HashMap<>();
-        Set<String> pending = new TreeSet<>();
         while (!changes.isEmpty()) {
             Optional<String> uncompilable = tryApply(current, candidate, changes, staged, profile);
             if (uncompilable.isEmpty()) {
@@ -166,12 +179,39 @@ public final class ReloadEngine {
                 break;
             }
             pending.add(module);
-            // Staged modules precede this one in dependency order, so their outputs stay valid.
-            candidate = candidate.withoutEditsTo(module, current.graph());
+            ApplicationGraph remaining = candidate.withoutEditsTo(module, current.graph());
+            discardRewired(staged, candidate, remaining);
+            candidate = remaining;
             changes = current.graph().changesTo(candidate);
         }
         profile.outcome("compile-error");
         log.accept("reload aborted — previous code keeps running");
+    }
+
+    /**
+     * Discards the outputs of modules whose imports changed when a module was held back, and of their dependents. The
+     * others stay valid, because staged modules precede the held one in dependency order.
+     */
+    private static void discardRewired(Map<String, CompiledModule> staged, ApplicationGraph before,
+                                       ApplicationGraph after) {
+        Set<String> rewired = staged.keySet().stream()
+                .filter(module -> !after.module(module).imports().equals(before.module(module).imports()))
+                .collect(Collectors.toSet());
+        staged.keySet().removeAll(rewired);
+        staged.keySet().removeAll(after.dependentsOf(rewired));
+    }
+
+    private static <T> T timedScan(Supplier<T> part, ReloadProfile profile) {
+        long phase = System.nanoTime();
+        try {
+            return part.get();
+        } finally {
+            profile.scannedSince(phase);
+        }
+    }
+
+    private void logChanges(Set<Path> files) {
+        log.accept("change detected: " + files.stream().sorted().map(sourceRoot::relativize).toList());
     }
 
     /** Applies the changes, or changes nothing and returns the first module that does not compile. */
@@ -335,9 +375,9 @@ public final class ReloadEngine {
         }
     }
 
-    private void requireSuccessful(ModuleCompiler.CompilationResult result) {
-        if (result.successful()) return;
-        result.errors().forEach(log);
+    private void requireNone(List<String> compilationErrors) {
+        if (compilationErrors.isEmpty()) return;
+        compilationErrors.forEach(log);
         throw new IllegalStateException("initial application compilation failed");
     }
 

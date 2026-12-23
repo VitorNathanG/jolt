@@ -19,9 +19,10 @@ public record SourceModule(String name, List<SourceFile> sources, Set<String> im
         imports = Collections.unmodifiableSet(new TreeSet<>(imports));
     }
 
-    /** Whether a directory name can also be the name of a Java module and package beside those of the framework. */
+    /** Whether a directory name can also be the name of a Java module and of a package that a module can own. */
     public static boolean isPossibleName(String name) {
-        return SourceVersion.isIdentifier(name) && !SourceVersion.isKeyword(name) && !name.equals("jolt");
+        return SourceVersion.isIdentifier(name) && !SourceVersion.isKeyword(name)
+                && PackageDeclaration.reservationOf(name).isEmpty();
     }
 
     /** The module-info.java directly in the directory of the module. */

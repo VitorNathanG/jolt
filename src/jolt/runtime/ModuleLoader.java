@@ -4,17 +4,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One classloader per module, with a delegation edge to each module in the
  * compile-time closure of its imports and requirements.
  *
- * Resolution rule for class name {@code top.Rest}:
- *   - own package        -> define from this module's output dir
- *   - lower module       -> delegate to that module's loader
- *   - anything else      -> parent (framework classes + JDK)
+ * Resolution rule, by the package of the class:
+ *   - own package             -> define from this module's output dir
+ *   - package of lower module -> delegate to that module's loader
+ *   - anything else           -> parent (framework classes + JDK)
  *
  * A module's classes can therefore only ever resolve types from layers at
  * or below itself — the runtime enforces the same acyclicity the compiler
@@ -26,26 +28,29 @@ public final class ModuleLoader extends ClassLoader {
 
     private final String module;
     private final Path outDir;
-    private final Map<String, ModuleLoader> imports;
+    private final Set<String> packages;
+    private final Map<String, ModuleLoader> imports = new HashMap<>();
     private final Map<String, Class<?>> defined = new LinkedHashMap<>();
 
-    ModuleLoader(String module, Path outDir, Map<String, ModuleLoader> imports, ClassLoader parent) {
+    /** No package can be in two of the modules. */
+    ModuleLoader(String module, Path outDir, Set<String> packages, Collection<ModuleLoader> dependencies,
+                 ClassLoader parent) {
         super("jolt-" + module, parent);
         this.module = module;
         this.outDir = outDir;
-        this.imports = Map.copyOf(imports);
+        this.packages = Set.copyOf(packages);
+        dependencies.forEach(loader -> loader.packages.forEach(name -> imports.put(name, loader)));
     }
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        int dot = name.indexOf('.');
-        String top = dot < 0 ? name : name.substring(0, dot);
-        if (top.equals(module)) {
+        String packageName = name.substring(0, Math.max(0, name.lastIndexOf('.')));
+        if (packages.contains(packageName)) {
             Class<?> c = own(name);
             if (resolve) resolveClass(c);
             return c;
         }
-        ModuleLoader dep = imports.get(top);
+        ModuleLoader dep = imports.get(packageName);
         if (dep != null) return dep.loadClass(name, resolve);
         return super.loadClass(name, resolve);
     }

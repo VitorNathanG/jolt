@@ -32,13 +32,15 @@ abstract class EngineTest {
                 framework, log::add);
     }
 
+    Path source(String file) { return directory.resolve("source").resolve(file); }
+
     void write(String file, String text) throws IOException {
-        Path path = directory.resolve("source").resolve(file);
+        Path path = source(file);
         Files.createDirectories(path.getParent());
         Files.writeString(path, text);
     }
 
-    void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }
+    void delete(String file) throws IOException { Files.delete(source(file)); }
 
     String get(String path) {
         try {

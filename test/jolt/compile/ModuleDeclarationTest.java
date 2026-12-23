@@ -78,7 +78,7 @@ class ModuleDeclarationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"state.v2", "default", "jolt"})
+    @ValueSource(strings = {"state.v2", "default", "java", "jolt"})
     void directoryThatCannotNameAModuleIsAnError(String name) throws URISyntaxException {
         assertEquals(List.of("compile error [" + name + "] " + name + " cannot be the name of a module"),
                 compile(name, Map.of("Store.java", "class Store {}")));
@@ -200,6 +200,36 @@ class ModuleDeclarationTest {
 
     private void compileState(String declaration, String store) throws URISyntaxException {
         assertEquals(List.of(), compile("state", Map.of("module-info.java", declaration, "Store.java", store)));
+    }
+
+    @Test
+    void codecInAnyPackageOfItsModuleMustBeABean() throws URISyntaxException {
+        List<String> errors = compile("web", Map.of(
+                "Codec.java", codecThatIsNoBean("com.acme.codec"), "Web.java", controllerWith("com.acme.codec.Codec")));
+
+        assertTrue(errors.getFirst().contains("a same-module format codec must be a @Service or @Controller bean"),
+                errors::toString);
+    }
+
+    @Test
+    void codecOfAnotherModuleIsNotJudgedByItsPackage() throws URISyntaxException {
+        compile("state", Map.of("Codec.java", codecThatIsNoBean("web.codec")));
+
+        assertEquals(List.of(), compile("web", Map.of("Web.java", controllerWith("web.codec.Codec")), "state"));
+    }
+
+    private static String controllerWith(String codec) {
+        return """
+                package web;
+                import jolt.api.*;
+                @Controller @Produces(%s.class) public class Web {
+                    @Get("/") public HttpResponse<String> get() { return null; }
+                }
+                """.formatted(codec);
+    }
+
+    private static String codecThatIsNoBean(String packageName) {
+        return codec(packageName).replace("@jolt.api.Service ", "");
     }
 
     private static String codec(String packageName) {

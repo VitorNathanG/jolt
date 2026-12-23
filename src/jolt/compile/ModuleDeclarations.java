@@ -45,11 +45,7 @@ final class ModuleDeclarations {
 
     /** Makes the compiled declaration export every package that has a class. */
     static void exportAllPackages(Path output) throws IOException {
-        List<ModuleExportInfo> exports = CompiledClasses.under(output).stream()
-                .map(file -> CompiledClasses.binaryName(output, file))
-                .map(name -> name.substring(0, name.lastIndexOf('.')))
-                .distinct()
-                .sorted()
+        List<ModuleExportInfo> exports = CompiledClasses.packagesIn(output).stream()
                 .map(name -> ModuleExportInfo.of(PackageDesc.of(name), 0))
                 .toList();
         Path declaration = CompiledClasses.declarationIn(output);

@@ -5,6 +5,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Naming and discovery for compiled class files. */
@@ -27,6 +30,14 @@ public final class CompiledClasses {
     }
 
     static Path declarationIn(Path outputDirectory) { return outputDirectory.resolve(DECLARATION); }
+
+    /** The packages that have a class. */
+    public static Set<String> packagesIn(Path outputDirectory) throws IOException {
+        return under(outputDirectory).stream()
+                .map(file -> binaryName(outputDirectory, file))
+                .map(name -> name.substring(0, name.lastIndexOf('.')))
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
 
     public static String binaryName(Path outputDirectory, Path classFile) {
         String relative = outputDirectory.relativize(classFile).toString();
