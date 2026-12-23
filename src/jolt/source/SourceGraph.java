@@ -1,7 +1,7 @@
 package jolt.source;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -26,29 +26,42 @@ public final class SourceGraph {
     private SourceGraph() {}
 
     static Map<String, SourceModule> scan(Path root) throws IOException {
-        Map<String, SourceModule> modules = new TreeMap<>();
+        Map<Path, List<SourceFile>> sources = new TreeMap<>();
         try (Stream<Path> directories = Files.list(root)) {
-            for (Path directory : directories.filter(Files::isDirectory).sorted().toList()) {
-                List<Path> sources;
-                try (Stream<Path> files = Files.walk(directory)) {
-                    sources = files.filter(path -> path.toString().endsWith(".java")).sorted().toList();
-                }
-                if (!sources.isEmpty()) {
-                    String name = directory.getFileName().toString();
-                    modules.put(name, new SourceModule(name, directory, sources, new TreeSet<>()));
-                }
+            for (Path directory : directories.filter(Files::isDirectory).toList()) {
+                List<SourceFile> files = readSources(directory);
+                if (!files.isEmpty()) sources.put(directory, files);
             }
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
         }
-        for (SourceModule module : modules.values()) {
-            for (Path source : module.sources()) {
-                for (String line : Files.readAllLines(source, StandardCharsets.UTF_8)) {
-                    Matcher match = IMPORT.matcher(line);
-                    if (match.find() && modules.containsKey(match.group(1))
-                            && !match.group(1).equals(module.name())) module.imports().add(match.group(1));
-                }
-            }
-        }
+        Set<String> names = sources.keySet().stream().map(SourceGraph::moduleName).collect(Collectors.toSet());
+        Map<String, SourceModule> modules = new TreeMap<>();
+        sources.forEach((directory, files) -> {
+            String name = moduleName(directory);
+            modules.put(name, new SourceModule(name, directory, files, importsOf(name, files, names)));
+        });
         return modules;
+    }
+
+    private static String moduleName(Path directory) { return directory.getFileName().toString(); }
+
+    private static List<SourceFile> readSources(Path directory) throws IOException {
+        List<SourceFile> sources = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(directory)) {
+            for (Path path : files.filter(SourceFile::isSource).toList()) sources.add(SourceFile.read(path));
+        }
+        return sources;
+    }
+
+    private static Set<String> importsOf(String module, List<SourceFile> sources, Set<String> modules) {
+        return sources.stream()
+                .flatMap(source -> source.text().lines())
+                .map(IMPORT::matcher)
+                .filter(Matcher::find)
+                .map(match -> match.group(1))
+                .filter(name -> modules.contains(name) && !name.equals(module))
+                .collect(Collectors.toSet());
     }
 
     static List<String> topologicalOrder(Map<String, SourceModule> modules) {

@@ -314,7 +314,8 @@ or `400` without invoking the controller when conversion cannot proceed.
 all graph algorithms. A top-level directory under `examples/visitors` is a module. The
 PoC expects its name to match its top-level Java package.
 
-The scanner walks `.java` files and recognizes imports whose first package
+The scanner reads each `.java` file once, as UTF-8. Directories and dangling
+links with that extension are ignored. It recognizes imports whose first package
 segment names another discovered module. It then performs depth-first
 topological sorting. An active node encountered twice identifies a cycle and
 produces a path such as:
@@ -332,7 +333,9 @@ module. `dependentsOf` computes the upward affected set for Tier 2.
 
 ## 7. Compilation
 
-Each module is compiled in topological order and sees only:
+Each module is compiled from the text that the scanner read, so an edit during a
+reload cannot mix two versions of a file. Modules compile in topological order
+and see only:
 
 - `work/jolt.jar`, containing the stable API, SPI, and processor;
 - compilation outputs of its transitive dependencies.
@@ -567,7 +570,7 @@ that uses `jolt.spi`.
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency source metadata change detection |
 | `ApplicationGraph` | One validated, immutable module-graph snapshot |
-| `SourceGraph` / `SourceModule` | Source discovery, cycle detection, dependency closures |
+| `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
 | `ModuleLoader` | Enforce the module graph through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |

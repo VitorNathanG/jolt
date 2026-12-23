@@ -37,7 +37,7 @@ public final class SourceWatcher {
 
     private Map<Path, FileStamp> snapshot() throws IOException {
         try (Stream<Path> files = Files.walk(sourceRoot)) {
-            return files.filter(path -> path.toString().endsWith(".java"))
+            return files.filter(SourceFile::isSource)
                     .collect(Collectors.toMap(path -> path, this::stamp));
         } catch (UncheckedIOException e) {
             throw e.getCause();

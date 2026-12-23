@@ -1,0 +1,23 @@
+package jolt.source;
+
+import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** One source file with the exact text used for discovery and compilation. */
+public record SourceFile(Path path, String text) {
+    static SourceFile read(Path path) throws IOException {
+        try {
+            return new SourceFile(path, Files.readString(path, StandardCharsets.UTF_8));
+        } catch (CharacterCodingException e) {
+            throw new IOException("not valid UTF-8: " + path, e);
+        }
+    }
+
+    /** Whether a path is a Java source: a regular file or a link to one, but not a directory or a dangling link. */
+    static boolean isSource(Path path) {
+        return path.toString().endsWith(".java") && Files.isRegularFile(path);
+    }
+}

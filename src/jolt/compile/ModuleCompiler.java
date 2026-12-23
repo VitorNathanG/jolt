@@ -1,11 +1,13 @@
 package jolt.compile;
 
+import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +37,7 @@ public final class ModuleCompiler {
                 .collect(Collectors.joining(File.pathSeparator));
         try (var files = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
             Files.createDirectories(outputDirectory);
-            var units = files.getJavaFileObjectsFromPaths(module.sources());
+            var units = module.sources().stream().map(SourceText::new).toList();
             var options = List.of(
                     "-cp", classpath,
                     "-d", outputDirectory.toString(),
@@ -51,6 +53,19 @@ public final class ModuleCompiler {
         } catch (IOException e) {
             return new CompilationResult(List.of("compile error [" + module.name() + "] " + e));
         }
+    }
+
+    /** Gives javac the text already read by the scan, under the path of its file. */
+    private static final class SourceText extends SimpleJavaFileObject {
+        private final SourceFile source;
+
+        SourceText(SourceFile source) {
+            super(source.path().toUri(), Kind.SOURCE);
+            this.source = source;
+        }
+
+        @Override public String getName() { return source.path().toString(); }
+        @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return source.text(); }
     }
 
     public record CompilationResult(List<String> errors) {

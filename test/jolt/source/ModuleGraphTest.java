@@ -162,7 +162,7 @@ class ModuleGraphTest {
             Map<String, SourceModule> modules = new TreeMap<>();
             for (String name : names) {
                 Path directory = Path.of(root, name);
-                modules.put(name, new SourceModule(name, directory, List.of(directory.resolve("Source.java")),
+                modules.put(name, new SourceModule(name, directory, List.of(new SourceFile(directory.resolve("Source.java"), "")),
                         importsOf(name)));
             }
             return modules;

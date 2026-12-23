@@ -2,6 +2,7 @@ package jolt.source;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -43,9 +44,9 @@ class ModuleDiscoveryTest {
         write("state/notes.txt", "");
         write("state/internal/Entry.java.bak", "");
 
-        List<Path> sources = ApplicationGraph.scan(root).module("state").sources();
+        List<SourceFile> sources = ApplicationGraph.scan(root).module("state").sources();
 
-        assertEquals(List.of(store, entry), sources.stream().sorted().toList());
+        assertEquals(List.of(store, entry), sources.stream().map(SourceFile::path).toList());
     }
 
     @ParameterizedTest
@@ -116,10 +117,49 @@ class ModuleDiscoveryTest {
     }
 
     @Test
-    void moduleSourceThatIsNotUtf8Fails() throws IOException {
-        Files.write(write("state/Store.java", ""), new byte[] {(byte) 0xFF});
+    void moduleSourceThatIsNotUtf8FailsNamingTheFile() throws IOException {
+        Path store = Files.write(write("state/Store.java", ""), new byte[] {(byte) 0xFF});
 
-        assertThrows(IOException.class, () -> ApplicationGraph.scan(root));
+        IOException failure = assertThrows(IOException.class, () -> ApplicationGraph.scan(root));
+
+        assertTrue(failure.getMessage().contains(store.toString()), failure::getMessage);
+    }
+
+    @Test
+    void directoriesAndDanglingLinksNamedLikeSourcesAreIgnored() throws IOException {
+        Path store = write("state/Store.java", "");
+        Files.createDirectory(root.resolve("state/Folder.java"));
+        Files.createSymbolicLink(root.resolve("state/Dangling.java"), root.resolve("missing"));
+
+        assertEquals(List.of(new SourceFile(store, "")), ApplicationGraph.scan(root).module("state").sources());
+    }
+
+    @Test
+    void linkToAFileIsReadUnderTheNameOfTheLink() throws IOException {
+        Path target = write("shared.txt", "class Linked {}");
+        Files.createDirectory(root.resolve("state"));
+        Path link = Files.createSymbolicLink(root.resolve("state/Linked.java"), target);
+
+        assertEquals(List.of(new SourceFile(link, "class Linked {}")),
+                ApplicationGraph.scan(root).module("state").sources());
+    }
+
+    @Test
+    void textKeepsLineEndingsAndAMissingFinalNewline() throws IOException {
+        String text = "class Store {\r\n}\r\n// end";
+        write("state/Store.java", text);
+
+        assertEquals(text, ApplicationGraph.scan(root).module("state").sources().getFirst().text());
+    }
+
+    @Test
+    void modulesWithTheSameSourcesInAnotherOrderAreEqual() {
+        SourceFile first = new SourceFile(root.resolve("state/A.java"), "a");
+        SourceFile second = new SourceFile(root.resolve("state/B.java"), "b");
+        Path directory = root.resolve("state");
+
+        assertEquals(new SourceModule("state", directory, List.of(first, second), Set.of()),
+                new SourceModule("state", directory, List.of(second, first), Set.of()));
     }
 
     private Set<String> importsOf(String module) throws IOException {
