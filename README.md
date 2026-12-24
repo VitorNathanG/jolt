@@ -446,6 +446,7 @@ src/jolt/
   spi/                           generated-code/runtime contracts
 test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
+test/json-test-suite/            third-party files for tests of the JSON parser
 docs/                            architecture, usage, and roadmap
 Makefile                         build, run, release, demo, unit, test, and clean targets
 ```

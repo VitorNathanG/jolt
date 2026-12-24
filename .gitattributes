@@ -1,0 +1,2 @@
+# The tests need these files byte for byte.
+test/json-test-suite/*.json -text
