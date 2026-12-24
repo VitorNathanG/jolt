@@ -2,21 +2,20 @@ package jolt.runtime;
 
 import java.util.function.Supplier;
 
-/** The current implementation behind one constructor parameter or list element, which can outlive the implementation. */
+/** The implementation behind one constructor parameter or list element, which can outlive the implementation. */
 final class ImplementationReference implements Supplier<Object> {
     private final String type;
-    /** Threads of the application read it while a reload changes it. */
-    private volatile Object implementation;
+    private final SwitchedValue<Object> implementation;
 
     ImplementationReference(String type, Object implementation) {
         this.type = type;
-        this.implementation = implementation;
+        this.implementation = new SwitchedValue<>(implementation);
     }
 
     String type() { return type; }
 
-    void switchTo(Object replacement) { implementation = replacement; }
+    SwitchedValue.Change changeTo(Object replacement) { return implementation.changeTo(replacement); }
 
     @Override
-    public Object get() { return implementation; }
+    public Object get() { return implementation.get(); }
 }

@@ -31,7 +31,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/** Serves real connections, one dispatch at a time, as the reload engine does. */
+/** Serves real connections, one dispatch at a time, so that a body that is read during a dispatch delays the others. */
 class HttpHostTest {
     private final BlockingQueue<String> log = new LinkedBlockingQueue<>();
     private final BlockingQueue<String> dispatched = new LinkedBlockingQueue<>();

@@ -301,7 +301,7 @@ public final class Broadcast {
 - Keep the received list and read it when needed. A copy, or a map built from it in
   the constructor, does not receive implementations that are added later, and an
   element that left the list still calls the old object.
-- In a thread of your own, iterate over the list instead of combining `size` and
+- Outside of the thread of a request, iterate over the list instead of combining `size` and
   `get`, because a reload can change it between two calls. An iterator or stream
   keeps the elements with which it started.
 
@@ -593,6 +593,26 @@ initializer, to compute it again.
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.
 
+### Requests during a reload
+
+Requests run concurrently, in development and in a release, so controllers and services must be
+safe for concurrent calls. A reload does not wait for running requests, and they do not wait
+for it. A request finishes on the version in which it started: its controller, and
+the implementations behind the references and lists of its objects, stay the same until it returns.
+
+- An edit that is applied in place also changes the methods that a running request calls next.
+- Only the thread of the request stays on its version. Threads that it starts, executors,
+  `CompletableFuture` and parallel streams see the newest implementations, even if the request waits for
+  them. If a reload is published meanwhile, one response can combine two versions. To avoid that, call
+  references and read lists in the thread of the request.
+- What a request writes to an object that was recreated meanwhile is lost with that object.
+- What it writes to a surviving object stays, also if it replaces what a constructor of the new version
+  wrote there.
+- A recreated class differs from the earlier one with the same name. If a surviving object holds objects of such a class,
+  for example in a cache, a request on one version cannot cast those that another version stored.
+- The constructors of a reload run at the same time as requests. An object that a constructor registers in a surviving
+  one can be called before the new version is published, and also if the reload is then rejected.
+
 ## Release An Application
 
 Build one executable JAR and start it:
@@ -617,8 +637,6 @@ with status 1. The build does not detect any of these.
 
 A release differs from development:
 
-- Requests run concurrently. Development runs one at a time, so it does not show that a
-  service or controller is not safe for concurrent calls.
 - A parameter for an interface, and each element of a list, is the implementation itself.
   Its identity, `equals`, `hashCode`, class and lock are those of the implementation. In
   development they are those of a reference, unless the parameter has `@Direct`.

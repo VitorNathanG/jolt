@@ -55,11 +55,6 @@ preserves the consumer when that is recreated. With `@Direct`, whose name is
 provisional, it receives the implementation itself and is recreated with it. A
 release always passes the implementation itself.
 
-Outstanding work:
-
-- [ ] Define when the target of a reference changes for requests that are running
-  during a reload.
-
 ### Lifecycle and kept resources
 
 - [ ] Design how objects release threads, connections, and other resources when
@@ -89,17 +84,6 @@ nor the recreation of a module.
 
 ### Requests during a reload
 
-A request can finish on the version in which it started only if the reload
-recreates modules. Replacing methods in place also changes the code of running
-requests, at their next call.
-
-- [ ] Compile and initialize candidates without holding a request lock.
-- [ ] Allow ordinary requests to execute concurrently.
-- [ ] Let in-flight requests finish against their original snapshot after modules
-  are recreated.
-- [ ] Confirm that retired classloaders remain reachable only while requests or
-  application-owned resources still use them.
-- [ ] Add concurrent and long-running request tests across reload publication.
 - [ ] Measure request latency and reload handoff behavior under concurrent load.
 
 ### Programming model
@@ -199,7 +183,7 @@ the edited module.
 - [ ] Benchmark Tier 1 and Tier 2 with representative application sizes and DAG
   shapes rather than only the demo.
 - [ ] Record latency distributions for compilation, classification, activation,
-  publication, and request waiting.
+  and publication.
 - [ ] Measure memory and classloader retention over repeated reloads.
 - [ ] Use JFR to identify compiler and classloading bottlenecks before optimizing
   them.

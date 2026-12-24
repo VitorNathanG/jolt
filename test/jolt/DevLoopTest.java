@@ -5,10 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -97,6 +102,54 @@ class DevLoopTest {
 
             process.await("tier 2: changes in [web]");
             assertEquals("second 1 2", process.get(client, "/"));
+        }
+    }
+
+    /** The first request waits in the old version until a later one, on the new version, opens the latch. */
+    @Test
+    void waitingRequestDelaysNeitherAReloadNorAnotherRequest() throws Exception {
+        String web = """
+                package web;
+                import java.util.concurrent.TimeUnit;
+                import jolt.web.*;
+                @Controller
+                public final class Web {
+                    private final state.Latch latch;
+                    public Web(state.Latch latch) { this.latch = latch; }
+                    @Get("/wait") public HttpResponse<byte[]> await() throws InterruptedException {
+                        System.out.println("the request waits");
+                        return HttpResponse.text(200, "first " + latch.await(60, TimeUnit.SECONDS));
+                    }
+                    @Get("/open") public HttpResponse<byte[]> open() {
+                        latch.countDown();
+                        return HttpResponse.text(200, "first opened");
+                    }
+                }
+                """;
+        Path root = directory.resolve("source");
+        Files.createDirectories(root.resolve("state"));
+        Files.createDirectories(root.resolve("web"));
+        Files.writeString(root.resolve("state/Latch.java"), """
+                package state;
+                @jolt.api.Service
+                public final class Latch extends java.util.concurrent.CountDownLatch {
+                    public Latch() { super(1); }
+                }
+                """);
+        Files.writeString(root.resolve("web/Web.java"), web);
+        // The process ends before the client, which waits for its requests.
+        try (HttpClient client = HttpClient.newHttpClient(); JavaProcess process = start(root)) {
+            process.await("sources match the running application");
+            CompletableFuture<HttpResponse<String>> waiting = client.sendAsync(
+                    process.request("/wait").timeout(Duration.ofSeconds(90)).build(), BodyHandlers.ofString());
+            process.await("the request waits");
+
+            Files.writeString(root.resolve("web/Web.java"), web.replace("first", "second"));
+
+            process.await("tier 2: changes in [web]");
+            assertFalse(waiting.isDone(), process::log);
+            assertEquals("second opened", process.get(client, "/open"));
+            assertEquals("first true", waiting.get(20, TimeUnit.SECONDS).body());
         }
     }
 

@@ -57,9 +57,12 @@ public final class ModuleLayers {
         return retained;
     }
 
-    /** The same loaded modules, of which some have a new compilation with an equal fingerprint. */
+    /** The same loaded modules and objects. Some modules have a new compilation with an equal fingerprint. */
     public ModuleLayers withCompiled(Map<String, CompiledModule> replacements) {
-        ModuleLayers updated = retaining(loaders.keySet());
+        if (!sealed) throw new IllegalStateException("cannot copy module layers before they are sealed");
+        ModuleLayers updated = new ModuleLayers(outputRoot, application);
+        updated.loaders.putAll(loaders);
+        updated.compiled.putAll(compiled);
         updated.compiled.putAll(replacements);
         updated.seal();
         return updated;
@@ -94,8 +97,19 @@ public final class ModuleLayers {
         application.createObjects(graph, settings);
     }
 
-    /** Makes the objects shared with the previous layers use the implementations of these. It cannot fail. */
-    public void switchReferences() { application.switchReferences(); }
+    /**
+     * Makes the objects shared with the previous layers use the implementations of these, except in calls that the previous
+     * layers still run.
+     */
+    public void replace(ModuleLayers previous) { application.replace(previous.application); }
+
+    /**
+     * Calls the action, in which references and lists of the objects lead to the implementations of these layers, also if
+     * others replace them during the call. This does not apply to other threads that the action uses.
+     */
+    public <R, X extends Throwable> R call(ScopedValue.CallableOp<? extends R, X> action) throws X {
+        return application.call(action);
+    }
 
     private void requireMutable() {
         if (sealed) throw new IllegalStateException("module layers are already sealed");

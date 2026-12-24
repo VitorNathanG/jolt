@@ -1,6 +1,7 @@
 package jolt.reload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -688,6 +689,8 @@ class ContentReloadTest {
             assertEquals("no jobs", assertThrows(IOException.class,
                     () -> engine.use(router -> router.dispatch(failing))).getMessage());
         }
+        Error error = new Error("not wrapped");
+        assertSame(error, assertThrows(Error.class, () -> engine.use(_ -> { throw error; })));
     }
 
     @Test

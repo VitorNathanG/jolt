@@ -123,7 +123,7 @@ The first command compiles all modules, connects their objects, and writes one
 executable JAR. By default it builds the demo into `work/release/app.jar`. The JAR
 has no compiler, watcher, agent, or reload code. It starts the HTTP server only if
 the application has routes. [Using Jolt](docs/USAGE.md#release-an-application)
-explains the differences from development, above all that requests run concurrently.
+explains the differences from development.
 
 ## HTTP API
 
@@ -284,7 +284,7 @@ public void register(RouteRegistry routes) {
 ```
 
 For a parameter that receives references to one or all implementations of an interface,
-there is also a class that forwards its methods to a current implementation.
+there is also a class that forwards its methods to an implementation.
 
 The compilation also returns a model of the module: its objects, the interfaces that
 they implement, and their dependencies with the place of each in the source. Jolt
@@ -437,8 +437,8 @@ Jolt is available under the [MIT License](LICENSE).
   keep the old result.
 - Edits are applied without the modules that do not compile, so the application
   can run half of a change that spans modules until the rest is fixed.
-- During development, requests serialize with the complete reload transaction through
-  one runtime lock, including compilation and activation.
+- A request that runs during a reload finishes on the version in which it started, but
+  threads and parallel streams that it uses see the newest one.
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it
   accepts connections only from its own machine.
 - No graceful shutdown, configuration profiles, persistence, security,

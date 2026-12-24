@@ -435,17 +435,36 @@ modules, only afterwards.
 
 Each parameter for a reference to a single implementation has an
 [`ImplementationReference`](../src/jolt/runtime/ImplementationReference.java), which
-holds the current implementation. References of new objects are complete before
+leads to the implementation. References of new objects are complete before
 their constructor runs. Those of preserved objects are switched together with the
 publication of the new snapshot, after everything that can fail. A direct parameter
 has no such reference, because its object is recreated with the implementation.
 
 Each list parameter has an
 [`ImplementationList`](../src/jolt/runtime/ImplementationList.java), which holds an
-immutable version with one reference for each implementation. A reload prepares the
-next version, which keeps the elements of classes that still implement the
-interface, and replaces the whole version at publication. The list keeps the
+immutable set of elements with one reference for each implementation. A reload prepares the
+next set, which keeps the elements of classes that still implement the
+interface, and replaces the whole set at publication. The list keeps the
 function that makes an element, because later reloads can add implementations.
+
+The target of a reference and the elements of a list are each a
+[`SwitchedValue`](../src/jolt/runtime/SwitchedValue.java). Each container has an
+[`ObjectVersion`](../src/jolt/runtime/ObjectVersion.java), to which the requests belong that
+start in it. A scoped value binds it to the thread of the request. Publication has this order:
+
+- The previous version receives an immutable map with the value that every reference and list of the
+  preserved objects had until then, also if it stays the same.
+- All values change to those of the candidate.
+- The engine publishes the new snapshot, so later requests belong to the new version.
+
+A read takes the newest value first and then looks for an entry in the version of its request. If the newest
+value was already changed, the map is therefore visible. A reference or list of that version without an
+entry can no longer change, because its object was not preserved or its element left the list. One map is thus
+enough for a request that spans several reloads. A read outside of a request returns the newest value.
+
+The current version, its container and its loaders refer to nothing that only an earlier version uses. The
+classloaders of that one can therefore be collected when its last request ends, unless the application
+still refers to its objects.
 
 Beans are keyed internally by fully qualified type name. The generated code
 still calls a generic, typed API:
@@ -472,7 +491,7 @@ objects of a type in module order. It knows nothing else about the component:
 - The view of a candidate is built after all its objects exist. If that fails, the
   candidate is rejected.
 - The view is published together with the application. `ReloadEngine.use` calls with it
-  while no reload can replace it. The caller does not keep it.
+  in the version to which it belongs. The caller does not keep it.
 - Tier 1 keeps the view, because the objects stay the same. A component therefore calls
   no method of an application class while it builds the view: a changed result would
   not reach it. At that time, references also still lead to the previous
@@ -629,21 +648,21 @@ Request handling:
 ```text
 HttpExchange
   -> read the whole body into a stable HttpRequest
-  -> acquire reload lock
+  -> take the published snapshot
   -> Router lookup
   -> direct HttpHandler invocation
   -> stable HttpResponse
   -> write exchange
 ```
 
-Reading the body before taking the lock keeps a client that stalls from delaying
-other requests and reloads. Each body stays in memory during its request, without
+Reading the body before taking the snapshot keeps a client that stalls from keeping
+an earlier version in use. Each body stays in memory during its request, without
 a limit on its size or on the time that it takes to arrive.
 
-The lock in [`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) makes the complete
-reload transaction atomic relative to requests. This is simple and safe,
-though requests can wait while source scanning, compilation, hashing, and
-activation run.
+Requests take no lock. Each one reads one snapshot from
+[`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) and uses its router and its version of the
+objects until it ends, while reloads compile, create objects and publish. Of the steps of a reload, only
+the replacement of methods in place pauses them, for a moment.
 
 ## 10. Change detection
 
@@ -781,8 +800,8 @@ For any other change:
    candidate snapshot, then create candidate loaders and collect the generated
    declarations, bottom-up.
 8. Create the objects, configuration records first, and let the component build its view from them.
-9. Seal the candidate container. Switch the references and lists of preserved
-   objects to the new implementations and atomically publish the complete snapshot.
+9. Seal the candidate container. Keep the present targets of references and lists in the previous version for its requests,
+   switch those of preserved objects to the new implementations, and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -991,8 +1010,9 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `Router` / `NegotiatedBodies` | Route lookup and dispatch, and conversion of typed bodies |
 | `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, where the source says so, and the names of the generated class and its methods |
 | `ObjectGraph` / `CreationOrder` | Objects for each dependency, wiring errors, creation order and cycles |
-| `ImplementationReference` | Current implementation behind one parameter or list element |
-| `ImplementationList` | Current references to all implementations of an interface for one parameter |
+| `ImplementationReference` | Implementation behind one parameter or list element |
+| `ImplementationList` | References to all implementations of an interface for one parameter |
+| `ObjectVersion` / `SwitchedValue` | Version to which a request belongs, and the values that a reload replaces |
 | `ModuleWiring` / `Wiring` | Steps from class files to the model and generated classes, and the form of the generated code |
 | `ClassFinder` / `PlatformClasses` / `CompiledClass` | Class files of the module, of others, and of the JDK and the framework, and what they say |
 | `DeclarationReader` | Validation of the Java module declaration |
@@ -1012,7 +1032,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 `DevLoop` constructs these collaborators and connects the watcher, router and HTTP host
 to `ReloadEngine`. `ReloadEngine` owns the reload use case: it coordinates graph
 state, staged compilation, versioned outputs, candidate layers, atomic
-`ActiveState` publication, profiling, and request locking without implementing
+`ActiveState` publication, and profiling without implementing
 those mechanisms itself.
 
 ## 16. Invariants
@@ -1032,8 +1052,11 @@ The development loop depends on these invariants:
    Jolt gave to a preserved object. Only elements that left a list keep their last
    implementation.
 8. Failed staging never mutates active code.
-9. Route and bean replacement is atomic relative to request dispatch.
-10. The HTTP socket is owned outside the reloadable graph.
+9. Each request uses the router, objects, references and lists of one version. The previous version
+   keeps the values of all references and lists of preserved objects before any of them changes, and
+   the snapshot is published after all changes. Tier 1 keeps the version.
+10. The current version, its container and its loaders refer to nothing that only an earlier version uses.
+11. The HTTP socket is owned outside the reloadable graph.
 
 Breaking any of these can cause stale references, linkage errors, incorrect
 state preservation, or listener downtime.
@@ -1048,7 +1071,7 @@ security. Optional constructor dependencies are intentionally excluded.
 Change detection and reloads have these limits:
 
 - While a source or the configuration file cannot be read, no edit is applied, and Jolt scans again every
-  5 ms. Requests wait during each scan.
+  5 ms.
 - Pointing a linked source root to another directory, or replacing the root with a
   link, needs a restart.
 - A fatal error in an HTTP handler produces a `500` response like any other failure
@@ -1073,8 +1096,14 @@ Change detection and reloads have these limits:
   example through an API, a route, an import cycle, or a package or implementation
   that moved to another module. The reload is then rejected. A list instead contains
   both the old and the new implementation, and lacks those of a held edit.
-- A thread of the application can see several references and lists change one after
-  the other when a reload is published. Requests cannot.
+- Only the thread of a request stays on its version. Other threads can see several references and lists change one
+  after the other when a reload is published. This includes parallel streams and executors for which a request
+  waits, so one response can combine two versions. A handler that needs one version calls references and
+  reads lists in its own thread.
+- A request can call an object of another version through a preserved object, such as a registry. Classes of
+  recreated modules differ between versions, so code of one version cannot cast objects of the other. A request on an
+  earlier version can also store such an object there after the publication, where it stays.
+- Constructors of a candidate run at the same time as requests and can wait for a lock that a request holds, or the reverse.
 - A rejected reload can have run constructors of modules that nobody edited, because
   they are dependents of an edited one or were added for changed settings or direct parameters. Changes
   that these constructors made to preserved objects remain.
@@ -1110,8 +1139,6 @@ The most valuable next engineering steps would be:
    handler calls.
 2. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
-3. Remove the global request/reload lock by having each request retain the
-   immutable `ActiveState` snapshot it starts with.
 
 The application model follows the compile-time framework pattern: named domain
 classes, typed constructor injection, declarative routes, compile-time

@@ -26,7 +26,8 @@ final class RuntimeApplication implements ApplicationObjects {
     private final SequencedMap<String, RegisteredBean> beans = new LinkedHashMap<>();
     private final List<Context> contexts = new ArrayList<>();
     private final List<BeanDeclaration<?>> declaredBeans = new ArrayList<>();
-    private final List<Runnable> referenceSwitches = new ArrayList<>();
+    private final List<SwitchedValue.Change> preparedChanges = new ArrayList<>();
+    private final ObjectVersion version = new ObjectVersion();
     private boolean sealed;
 
     RuntimeApplication retaining(Set<String> modules) {
@@ -55,7 +56,7 @@ final class RuntimeApplication implements ApplicationObjects {
     /**
      * Creates the declared objects, first the configuration records and then each after its dependencies. If a record is
      * not valid, no other object is created. The graph contains them and the preserved ones, which keep their references to
-     * the running application until {@link #switchReferences}.
+     * the running application until {@link #replace}.
      */
     void createObjects(ObjectGraph graph, Settings settings) throws Throwable {
         requireMutable();
@@ -69,24 +70,29 @@ final class RuntimeApplication implements ApplicationObjects {
             if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph, settings));
         for (String type : graph.types()) beans.putLast(type, beans.get(type));
 
-        for (RegisteredBean bean : preserved) prepareSwitches(bean, graph);
+        for (RegisteredBean bean : preserved) prepareChanges(bean, graph);
         contexts.forEach(Context::detach);
         contexts.clear();
         declaredBeans.clear();
     }
 
-    /** Makes the preserved objects use this application. It cannot fail, so that it can be part of the publication. */
-    void switchReferences() {
-        referenceSwitches.forEach(Runnable::run);
+    /**
+     * Makes the preserved objects use this application, except in requests that started in the previous one. Nothing here
+     * refers to the previous one afterwards.
+     */
+    void replace(RuntimeApplication previous) {
+        previous.version.retire(preparedChanges);
+        preparedChanges.clear();
     }
 
-    private void prepareSwitches(RegisteredBean bean, ObjectGraph graph) {
-        for (ImplementationReference reference : bean.references()) {
-            Object implementation = implementationOf(reference.type(), graph);
-            referenceSwitches.add(() -> reference.switchTo(implementation));
-        }
+    /** Calls the action, in which references lead to the implementations of this application. */
+    <R, X extends Throwable> R call(ScopedValue.CallableOp<? extends R, X> action) throws X { return version.call(action); }
+
+    private void prepareChanges(RegisteredBean bean, ObjectGraph graph) {
+        for (ImplementationReference reference : bean.references())
+            preparedChanges.add(reference.changeTo(implementationOf(reference.type(), graph)));
         for (ImplementationList<?> list : bean.lists())
-            referenceSwitches.add(list.prepareSwitch(implementationsOf(list.type(), graph)));
+            preparedChanges.addAll(list.changeTo(implementationsOf(list.type(), graph)));
     }
 
     private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph, Settings settings) throws Throwable {

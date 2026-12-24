@@ -83,7 +83,7 @@ public final class HttpHost {
         }
     }
 
-    /** Reads the whole body first, because the dispatcher may make other requests wait. */
+    /** Reads the whole body first, so that a slow client does not keep a version of the application in use. */
     private static HttpRequest toRequest(HttpExchange exchange) throws IOException {
         return new HttpRequest(
                 exchange.getRequestMethod(),

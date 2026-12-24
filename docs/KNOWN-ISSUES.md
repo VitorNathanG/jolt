@@ -7,10 +7,10 @@ development.
 ## An unreadable source repeats the parsing of other edits
 
 While one source cannot be read, Jolt tries to read all sources again every few
-milliseconds. Each attempt parses the other changed files again, and requests wait
-for it. Make the file readable or remove it.
+milliseconds. Each attempt parses the other changed files again and keeps a processor
+core busy. Make the file readable or remove it.
 
-Impact 3, because requests are slower until then. Frequency 1, because it needs an
+Impact 2, because requests only compete for processor time until then. Frequency 1, because it needs an
 unreadable file and many changed files at the same time.
 
 ## Modules that differ only in case can share an output directory

@@ -70,7 +70,7 @@ public final class ReloadEngine<V> {
     private final AtomicReference<ActiveState<V>> active;
 
     /**
-     * The component builds a view for each version whose objects are recreated. It must not call methods of the
+     * The component builds a view for each version of the objects. It must not call methods of the
      * application: their references still lead to the previous version, and a replacement in place keeps the view. The
      * other consumer gets the settings that a reload publishes.
      */
@@ -122,12 +122,14 @@ public final class ReloadEngine<V> {
         active.set(new ActiveState<>(discovered, initialLayers, settings, Optional.of(view)));
     }
 
-    /** Calls with the view of the running application, which no reload replaces during the call. */
+    /**
+     * Calls with the view of the running application. Calls run concurrently, also with a reload, and each one stays in the
+     * version in which it started, except that a replacement in place also changes the methods that it calls.
+     */
     public <R> R use(ViewCall<V, R> action) throws Throwable {
-        synchronized (lock) {
-            return action.call(active.get().view()
-                    .orElseThrow(() -> new IllegalStateException("the application has not started")));
-        }
+        ActiveState<V> state = active.get();
+        V view = state.view().orElseThrow(() -> new IllegalStateException("the application has not started"));
+        return state.layers().call(() -> action.call(view));
     }
 
     /**
@@ -443,7 +445,7 @@ public final class ReloadEngine<V> {
             candidateLayers.seal();
             ActiveState<V> updated =
                     new ActiveState<>(candidate, candidateLayers, attempt.settings(), Optional.of(view));
-            candidateLayers.switchReferences();
+            candidateLayers.replace(current.layers());
             active.set(updated);
             committed = true;
         } finally {
