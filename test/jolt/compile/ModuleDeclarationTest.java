@@ -198,6 +198,18 @@ class ModuleDeclarationTest {
         assertOneError(errors, "web/Web.java:1:", "a class cannot be both @Service and @Controller");
     }
 
+    @Test
+    void cycleInsideAModuleIsReportedAtTheParameterThatEntersIt() throws URISyntaxException {
+        String service = "package jobs;\n@jolt.api.Service public class %s {\npublic %1$s(%s) {} }";
+        List<String> errors = compile("jobs", Map.of(
+                "A.java", service.formatted("A", "B b"),
+                "B.java", service.formatted("B", "D d,\nC c"),
+                "C.java", service.formatted("C", "B b"),
+                "D.java", service.formatted("D", "")));
+
+        assertOneError(errors, "jobs/B.java:4:", "dependency cycle between objects: jobs.B -> jobs.C -> jobs.B\n");
+    }
+
     private void compileNotifier(String directives, String type) throws URISyntaxException {
         assertEquals(List.of(), compile("base", Map.of("module-info.java", "module base { requires jolt; exports base; }",
                 "Order.java", "package base; public record Order(int id) {}")));

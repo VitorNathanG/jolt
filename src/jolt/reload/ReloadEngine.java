@@ -1,7 +1,12 @@
 package jolt.reload;
 
+import jolt.compile.CompileErrors;
+import jolt.compile.CompiledModule;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
+import jolt.model.ModuleModel;
+import jolt.model.ObjectGraph;
+import jolt.model.WiringException;
 import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
@@ -42,6 +47,7 @@ public final class ReloadEngine<V> {
     }
 
     private static final String REJECTED = " — reload rejected, previous code keeps running";
+    private static final String ABORTED = "reload aborted — previous code keeps running";
 
     private final Path sourceRoot;
     private final Path outputRoot;
@@ -87,14 +93,16 @@ public final class ReloadEngine<V> {
         for (String moduleName : discovered.order()) {
             SourceModule module = discovered.module(moduleName);
             Path output = Directories.recreate(initialLayers.initialOutputOf(moduleName));
-            initialLayers.recordOutput(moduleName, output);
             ModuleCompiler.CompilationResult result = compiler.compile(module, output,
                     discovered.dependenciesOf(moduleName).stream().map(initialLayers::outputOf).toList());
             requireNone(result.errors());
-            initialLayers.recordFingerprint(moduleName, ModuleFingerprint.of(output));
-            initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
+            initialLayers.record(moduleName, new CompiledModule(output, ModuleFingerprint.of(output), modelIn(result)));
         }
-        initialLayers.createObjects(discovered.order());
+        ObjectGraph objects = resolveInitial(
+                discovered.order().stream().map(module -> initialLayers.compiledOf(module).model()).toList());
+        for (String moduleName : discovered.order())
+            initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
+        initialLayers.createObjects(objects);
         V view = component.apply(initialLayers.objects());
         initialLayers.seal();
         active.set(new ActiveState<>(discovered, initialLayers, Optional.of(view)));
@@ -125,6 +133,10 @@ public final class ReloadEngine<V> {
                 rejectGraph(e, "conflict-rejected", profile);
             } catch (SourceGraph.CycleException e) {
                 rejectGraph(e, "cycle-rejected", profile);
+            } catch (WiringException e) {
+                profile.outcome("wiring-rejected");
+                logErrors(e);
+                log.accept(ABORTED);
             } catch (VirtualMachineError e) {
                 if (!(e instanceof StackOverflowError)) throw e;
                 reject(e, profile);
@@ -212,7 +224,7 @@ public final class ReloadEngine<V> {
             changes = current.graph().changesTo(candidate);
         }
         profile.outcome("compile-error");
-        log.accept("reload aborted — previous code keeps running");
+        log.accept(ABORTED);
     }
 
     /**
@@ -249,7 +261,7 @@ public final class ReloadEngine<V> {
         for (String module : changed) {
             if (!compatible) break;
             if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
-            compatible = staged.get(module).fingerprint().equals(current.layers().fingerprintOf(module));
+            compatible = staged.get(module).fingerprint().equals(current.layers().compiledOf(module).fingerprint());
         }
         if (compatible) {
             applyTierOne(current, candidate, changed, staged, profile);
@@ -280,12 +292,12 @@ public final class ReloadEngine<V> {
         long phase = System.nanoTime();
         ModuleCompiler.CompilationResult compilation = compiler.compile(candidate.module(module), output, dependencies);
         profile.compiledSince(phase);
-        if (!compilation.successful()) {
+        if (!compilation.errors().isEmpty()) {
             compilation.errors().forEach(log);
             return false;
         }
         phase = System.nanoTime();
-        staged.put(module, new CompiledModule(output, ModuleFingerprint.of(output)));
+        staged.put(module, new CompiledModule(output, ModuleFingerprint.of(output), modelIn(compilation)));
         profile.fingerprintedSince(phase);
         return true;
     }
@@ -293,18 +305,18 @@ public final class ReloadEngine<V> {
     private void applyTierOne(ActiveState<V> current, ApplicationGraph candidate, List<String> changed,
                               Map<String, CompiledModule> staged, ReloadProfile profile) throws Exception {
         long phase = System.nanoTime();
-        Map<String, Path> promoted = new LinkedHashMap<>();
+        Map<String, CompiledModule> promoted = new LinkedHashMap<>();
         List<String> redefined;
         boolean committed = false;
         try {
-            for (String module : changed) promoted.put(module, promote(staged.get(module).output(), module));
-            ModuleLayers updatedLayers = current.layers().withOutputs(promoted);
+            for (String module : changed) promoted.put(module, promote(staged.get(module), module));
+            ModuleLayers updatedLayers = current.layers().withCompiled(promoted);
             ActiveState<V> updated = new ActiveState<>(candidate, updatedLayers, current.view());
             redefined = redefiner.redefine(promoted.keySet(), current.layers(), updatedLayers);
             active.set(updated);
             committed = true;
         } finally {
-            if (!committed) promoted.values().forEach(this::deleteFailedOutput);
+            if (!committed) promoted.values().forEach(module -> deleteFailedOutput(module.output()));
         }
         profile.appliedSince(phase);
         profile.outcome("tier-1");
@@ -318,17 +330,15 @@ public final class ReloadEngine<V> {
         long phase = System.nanoTime();
         Map<String, CompiledModule> promoted = new HashMap<>();
         Set<String> recreated = new TreeSet<>(rebuildOrder);
+        ObjectGraph objects = new ObjectGraph(candidate.order().stream()
+                .map(module -> recreated.contains(module) ? staged.get(module) : current.layers().compiledOf(module))
+                .map(CompiledModule::model).toList());
+        addDirectConsumers(recreated, objects.directDependencies(), candidate);
         boolean committed = false;
         try {
-            for (String module : rebuildOrder) {
-                CompiledModule compiled = staged.get(module);
-                promoted.put(module, new CompiledModule(promote(compiled.output(), module), compiled.fingerprint()));
-            }
+            for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));
             ModuleLayers candidateLayers = load(recreated, current, candidate, promoted);
-            // The first layers can refer to classloaders of the modules that are added.
-            if (addDirectConsumers(recreated, candidateLayers.directDependencies(candidate.order()), candidate))
-                candidateLayers = load(recreated, current, candidate, promoted);
-            candidateLayers.createObjects(candidate.order());
+            candidateLayers.createObjects(objects);
             V view = component.apply(candidateLayers.objects());
             candidateLayers.seal();
             ActiveState<V> updated = new ActiveState<>(candidate, candidateLayers, Optional.of(view));
@@ -361,22 +371,16 @@ public final class ReloadEngine<V> {
         ModuleLayers layers = current.layers().retaining(preserved);
         for (String module : candidate.order()) {
             if (!recreated.contains(module)) continue;
-            CompiledModule source = compiled.containsKey(module) ? compiled.get(module)
-                    : new CompiledModule(current.layers().outputOf(module), current.layers().fingerprintOf(module));
-            layers.recordOutput(module, source.output());
-            layers.recordFingerprint(module, source.fingerprint());
+            layers.record(module, compiled.containsKey(module) ? compiled.get(module)
+                    : current.layers().compiledOf(module));
             layers.load(module, candidate.dependenciesOf(module));
         }
         return layers;
     }
 
-    /**
-     * Adds the modules that directly use an object of a recreated module, and their dependents, until none is missing.
-     * Returns whether it added any.
-     */
-    private static boolean addDirectConsumers(Set<String> recreated, Map<String, Set<String>> directDependencies,
-                                              ApplicationGraph candidate) {
-        int initial = recreated.size();
+    /** Adds the modules that directly use an object of a recreated one, and their dependents, until none is missing. */
+    private static void addDirectConsumers(Set<String> recreated, Map<String, Set<String>> directDependencies,
+                                           ApplicationGraph candidate) {
         int previous;
         do {
             previous = recreated.size();
@@ -387,12 +391,11 @@ public final class ReloadEngine<V> {
             recreated.addAll(consumers);
             recreated.addAll(candidate.dependentsOf(consumers));
         } while (recreated.size() > previous);
-        return recreated.size() > initial;
     }
 
-    private Path promote(Path staged, String module) throws IOException {
+    private CompiledModule promote(CompiledModule staged, String module) throws IOException {
         Path output = outputRoot.resolve(".versions").resolve(module + "-" + System.nanoTime());
-        return Directories.move(staged, output);
+        return staged.movedTo(Directories.move(staged.output(), output));
     }
 
     private void deleteFailedOutput(Path output) {
@@ -409,5 +412,18 @@ public final class ReloadEngine<V> {
         throw new IllegalStateException("initial application compilation failed");
     }
 
-    private record CompiledModule(Path output, ModuleFingerprint fingerprint) {}
+    private ObjectGraph resolveInitial(List<ModuleModel> modules) {
+        try {
+            return new ObjectGraph(modules);
+        } catch (WiringException e) {
+            logErrors(e);
+            throw new IllegalStateException("initial application wiring failed");
+        }
+    }
+
+    private void logErrors(WiringException failure) {
+        failure.errors().forEach(error -> log.accept(CompileErrors.of(error)));
+    }
+
+    private static ModuleModel modelIn(ModuleCompiler.CompilationResult result) { return result.model().orElseThrow(); }
 }

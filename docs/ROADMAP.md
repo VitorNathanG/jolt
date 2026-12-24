@@ -70,8 +70,6 @@ Outstanding work:
   fingerprints, and the replacement of modules, so that a release build can contain
   the first without the second. Decide together with the release build whether stable
   references belong to it.
-- [ ] Resolve the object graph of the whole application at build time, with
-  compiler-quality errors for missing, duplicate, and cyclic dependencies.
 - [ ] Make code generation independent of the compiler. Evaluate reading
   annotations from compiled classes and generating bytecode, against the current
   annotation processor. Diagnostics must still point to the source.

@@ -14,11 +14,12 @@ JUNIT_URL := https://repo1.maven.org/maven2/org/junit/platform/$(JUNIT_NAME)/$(J
 # Allowed dependencies between framework packages, as from:to.
 PACKAGE_EDGES := \
   jolt:jolt.http jolt:jolt.reload jolt:jolt.source jolt:jolt.spi jolt:jolt.web jolt:jolt.web.runtime \
-  jolt.compile:jolt.source \
+  jolt.compile:jolt.model jolt.compile:jolt.processor jolt.compile:jolt.source \
   jolt.http:jolt.web \
-  jolt.processor:jolt.api jolt.processor:jolt.web jolt.processor:jolt.web.spi \
-  jolt.reload:jolt.compile jolt.reload:jolt.runtime jolt.reload:jolt.source jolt.reload:jolt.spi \
-  jolt.runtime:jolt.compile jolt.runtime:jolt.spi \
+  jolt.processor:jolt.api jolt.processor:jolt.model jolt.processor:jolt.web jolt.processor:jolt.web.spi \
+  jolt.reload:jolt.compile jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
+  jolt.reload:jolt.spi \
+  jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \
   jolt.web.runtime:jolt.spi jolt.web.runtime:jolt.web jolt.web.runtime:jolt.web.spi \
   jolt.web.spi:jolt.web
 

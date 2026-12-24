@@ -173,12 +173,16 @@ class ModuleCompilerTest {
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
     }
 
-    /** Nesting this deep overflows javac's stack, which it does not report as a diagnostic. */
-    @Test
-    void failureWithoutDiagnosticsIsAnError() throws Exception {
-        String nested = "(".repeat(20_000) + "1" + ")".repeat(20_000);
-        var errors = new FutureTask<>(() ->
-                compile("package state;\nclass Store { int value = " + nested + "; }", directory.resolve("out")));
+    /**
+     * Expressions this deep overflow the stack, which javac does not report as a diagnostic: the first in its parser, and
+     * the second in the search for the parameter behind it.
+     */
+    @ParameterizedTest
+    @CsvSource({"(, ), ''", "'', +1, '@jolt.api.Service public'"})
+    void failureWithoutDiagnosticsIsAnError(String before, String after, String modifiers) throws Exception {
+        String nested = before.repeat(20_000) + "1" + after.repeat(20_000);
+        var errors = new FutureTask<>(() -> compile("package state;\n" + modifiers + " class Store { int value = " + nested
+                + "; public Store(Runnable task) {} }", directory.resolve("out")));
         new Thread(null, errors, "small stack", 512 * 1024).start();
 
         assertEquals(List.of("compile error [state] javac failed without reporting an error"), errors.get());

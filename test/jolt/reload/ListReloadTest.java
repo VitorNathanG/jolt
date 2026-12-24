@@ -205,10 +205,11 @@ class ListReloadTest extends EngineTest {
     @Test
     void implementationThatAsksForTheListIsACycle() throws IOException {
         get("/plugins");
-        write("alpha/Second.java", SECOND.replace("First first", "java.util.List<Plugin> plugins"));
+        write("alpha/Second.java", SECOND.replace("First first", "First first,\njava.util.List<Plugin> plugins"));
         engine.reload();
 
-        assertRejectedFor("dependency cycle between objects: alpha.Second -> alpha.Second");
+        assertWiringRejected(log, "alpha/Second.java:7",
+                "dependency cycle between objects: alpha.Second -> alpha.Second\n");
         assertEquals("2: second first | second first", get("/plugins"), log::toString);
     }
 

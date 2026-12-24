@@ -64,6 +64,15 @@ abstract class EngineTest {
         }
     }
 
+    /** The location is the end of a path with a line, and the reason the start of the text after it. */
+    static void assertWiringRejected(List<String> log, String location, String reason) {
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("compile error [")
+                && line.contains(location + ": error: " + reason)), log::toString);
+        assertTrue(log.contains("reload aborted — previous code keeps running"), log::toString);
+        assertTrue(log.getLast().startsWith("profile: wiring-rejected "), log::toString);
+        assertTrue(log.stream().noneMatch(line -> line.startsWith("ERROR during reload: ")), log::toString);
+    }
+
     void assertRejectedFor(String reason) {
         assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: ") && line.contains(reason)),
                 log::toString);

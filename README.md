@@ -224,21 +224,19 @@ scanner.
 ### Generated code
 
 Every module compilation produces `<module>.JoltModuleBootstrap`. The generated
-bootstrap for `state` declares its service and how to create it:
+bootstrap for `state` declares how to create its service:
 
 ```java
 return context -> {
-    context.declare(VisitorStore.class, VisitorStore.class, List.of(), List.of(),
-            dependencies -> new VisitorStore());
+    context.declare(VisitorStore.class, dependencies -> new VisitorStore());
 };
 ```
 
-The `greeting` bootstrap also declares a dependency on the lower module:
+The `greeting` bootstrap passes the object of the lower module:
 
 ```java
 return context -> {
-    context.declare(GreetingService.class, GreetingService.class, List.of(),
-            List.of(new OnClass(VisitorStore.class)),
+    context.declare(GreetingService.class,
             dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 };
 ```
@@ -247,8 +245,7 @@ The `web` bootstrap also contains a class with the routes of its controller, and
 declares it as one more object, which receives the controller and its codecs:
 
 ```java
-context.declare(DashboardController.class, JoltRoutes0.class, List.of(),
-        List.of(new OnClass(DashboardController.class), new OnClass(DemoJsonCodec.class)),
+context.declare(JoltRoutes0.class,
         dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
                 dependencies.require(DemoJsonCodec.class)));
 
@@ -258,14 +255,23 @@ public void register(RouteRegistry routes) {
 }
 ```
 
-The first class of a declaration is the one that errors name. The first list names
-the interfaces that the object implements. For a parameter
-that receives references to one or all implementations of an interface, the
+For a parameter that receives references to one or all implementations of an interface, the
 bootstrap also contains a class that forwards its methods to a current
 implementation.
 
-Jolt collects the declarations of all modules and finds the objects for every
-dependency. Only then does it create the objects. The web component builds its router
+The compilation also returns a model of the module: its objects, the interfaces that
+they implement, and their dependencies with the place of each in the source. Jolt
+finds the objects for every dependency from the models of all modules, before it loads
+one of their classes. A missing or ambiguous dependency is reported like an error of
+the compiler:
+
+```text
+compile error [web] src/web/Web.java:7: error: no bean implements state.Notifier required by web.Web
+            Notifier notifier,
+            ^
+```
+
+Then Jolt loads the modules and creates the objects. The web component builds its router
 from the objects that contain routes.
 
 The actual generated file is placed in that module's compilation output under
@@ -280,7 +286,7 @@ reflective application discovery or invocation.
 | Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
 | Module deleted, used by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
-| Dependency cycle, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
+| Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, a source that cannot be parsed, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
@@ -358,6 +364,7 @@ src/jolt/
   DevLoop.java                   process composition root
   source/                        discovery, module DAG, and change detection
   compile/                       in-process javac and class fingerprints
+  model/                         objects of modules, resolution of their dependencies
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
   web/                           web component: annotations, HTTP values, router

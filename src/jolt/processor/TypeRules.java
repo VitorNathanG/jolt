@@ -49,6 +49,30 @@ final class TypeRules {
         };
     }
 
+    /** What {@link Class#getName} returns at run time for the class of an erased type. */
+    String binaryNameOf(TypeMirror erasure) {
+        return switch (erasure.getKind()) {
+            case ARRAY -> descriptorOf(erasure);
+            case DECLARED -> elements.getBinaryName((TypeElement) ((DeclaredType) erasure).asElement()).toString();
+            default -> nameOf(erasure);
+        };
+    }
+
+    private String descriptorOf(TypeMirror erasure) {
+        return switch (erasure.getKind()) {
+            case BOOLEAN -> "Z";
+            case BYTE -> "B";
+            case SHORT -> "S";
+            case INT -> "I";
+            case LONG -> "J";
+            case CHAR -> "C";
+            case FLOAT -> "F";
+            case DOUBLE -> "D";
+            case ARRAY -> "[" + descriptorOf(((ArrayType) erasure).getComponentType());
+            default -> "L" + binaryNameOf(erasure) + ";";
+        };
+    }
+
     private String declaredName(DeclaredType type) {
         TypeElement element = (TypeElement) type.asElement();
         String name = type.getEnclosingType() instanceof DeclaredType outer && outer.getKind() == TypeKind.DECLARED

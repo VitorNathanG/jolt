@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -195,18 +196,20 @@ class ReferenceReloadTest extends EngineTest {
         write("mail/MailNotifier.java", MAIL.replace(original, replacement));
         engine.reload();
 
-        assertRejectedFor(reason);
+        assertWiringRejected(log, "state/Orders.java:8", reason + "\n");
         assertEquals("2 mail order 3", get("/order"), log::toString);
     }
 
     @Test
     void secondImplementationIsRejected() throws IOException {
         assertEquals("1 mail order 2", get("/order"));
+        List<Path> outputs = outputFiles();
         write("mail/SecondNotifier.java", MAIL.replace("MailNotifier", "SecondNotifier"));
         engine.reload();
 
-        assertRejectedFor("several beans implement state.Notifier required by state.Orders:"
-                + " mail.MailNotifier, mail.SecondNotifier");
+        assertWiringRejected(log, "state/Orders.java:8", "several beans implement state.Notifier required by"
+                + " state.Orders: mail.MailNotifier, mail.SecondNotifier\n");
+        assertEquals(outputs, outputFiles());
         assertEquals("2 mail order 3", get("/order"), log::toString);
     }
 

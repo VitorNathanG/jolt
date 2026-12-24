@@ -1,5 +1,9 @@
 package jolt.processor;
 
+import jolt.model.Dependency;
+import jolt.model.ObjectModel;
+
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -15,17 +19,26 @@ final class RouteGenerator {
         this.controllers = controllers;
     }
 
+    /** Each depends on its controller and the codecs of its routes, and implements nothing that others can ask for. */
+    List<ObjectModel> objects() {
+        List<ObjectModel> objects = new ArrayList<>();
+        for (ControllerModel controller : controllers) {
+            String origin = controller.bean().binaryName();
+            Dependency onController = new Dependency(Dependency.Kind.CLASS, origin, controller.position());
+            String type = module + "." + BootstrapGenerator.GENERATED_CLASS + "$" + className(objects.size());
+            objects.add(new ObjectModel(type, origin, List.of(),
+                    Stream.concat(Stream.of(onController), controller.codecs().stream().map(CodecModel::dependency))
+                            .toList()));
+        }
+        return objects;
+    }
+
     /** They follow those of the application, so that they do not change the order in which its objects are created. */
     void appendDeclarations(StringBuilder source) {
         for (int index = 0; index < controllers.size(); index++) {
-            ControllerModel controller = controllers.get(index);
-            List<String> types = Stream.concat(Stream.of(controller.typeName()), controller.codecs().stream()).toList();
-            source.append("      context.declare(").append(controller.typeName()).append(".class, ")
-                    .append(className(index)).append(".class,\n          java.util.List.of(),\n          ")
-                    .append(types.stream().map(type -> "new jolt.spi.Dependency.OnClass(" + type + ".class)")
-                            .collect(Collectors.joining(", ", "java.util.List.of(", ")")))
-                    .append(",\n          dependencies -> new ").append(className(index))
-                    .append(types.stream().map(type -> "dependencies.require(" + type + ".class)")
+            source.append("      context.declare(").append(className(index))
+                    .append(".class,\n          dependencies -> new ").append(className(index))
+                    .append(typesOf(controllers.get(index)).stream().map(type -> "dependencies.require(" + type + ".class)")
                             .collect(Collectors.joining(", ", "(", ")")))
                     .append(");\n");
         }
@@ -36,11 +49,20 @@ final class RouteGenerator {
             appendClass(source, controllers.get(index), className(index));
     }
 
+    /** The names of the controller and its codecs in generated code. */
+    private static List<String> typesOf(ControllerModel controller) {
+        return Stream.concat(Stream.of(controller.bean().typeName()), codecTypes(controller).stream()).toList();
+    }
+
+    private static List<String> codecTypes(ControllerModel controller) {
+        return controller.codecs().stream().map(CodecModel::typeName).toList();
+    }
+
     private static String className(int index) { return "JoltRoutes" + index; }
 
     private void appendClass(StringBuilder source, ControllerModel controller, String name) {
-        List<String> codecs = controller.codecs();
-        List<String> types = Stream.concat(Stream.of(controller.typeName()), codecs.stream()).toList();
+        List<String> codecs = codecTypes(controller);
+        List<String> types = typesOf(controller);
         List<String> fields = Stream.concat(Stream.of("controller"),
                 IntStream.range(0, codecs.size()).mapToObj(RouteGenerator::codecField)).toList();
         source.append("  private static final class ").append(name).append(" implements jolt.web.spi.RouteSource {\n");
@@ -60,14 +82,18 @@ final class RouteGenerator {
 
     private static String codecField(int index) { return "codec" + index; }
 
+    private static String codecField(CodecModel codec, List<String> codecs) {
+        return codec == null ? null : codecField(codecs.indexOf(codec.typeName()));
+    }
+
     private static void appendRoute(StringBuilder source, RouteModel route, List<String> codecs) {
         String arguments = route.parameters().stream()
-                .map(parameter -> argument(parameter, codecField(codecs.indexOf(route.consumesCodec()))))
+                .map(parameter -> argument(parameter, codecField(route.consumesCodec(), codecs)))
                 .collect(Collectors.joining(", "));
         String invocation = "controller." + route.method() + "(" + arguments + ")";
         String response = route.responseBodyType() == null ? invocation
                 : "bodies.encode(request, () -> " + invocation + ", "
-                + codecField(codecs.indexOf(route.producesCodec())) + ", "
+                + codecField(route.producesCodec(), codecs) + ", "
                 + typeExpression(route.responseBodyType()) + ")";
         source.append("      routes.route(\"").append(route.httpMethod()).append("\", \"")
                 .append(escape(route.path())).append("\", (request, bodies) -> ").append(response).append(");\n");

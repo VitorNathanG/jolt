@@ -1,6 +1,7 @@
 package jolt.processor;
 
 import jolt.api.Direct;
+import jolt.model.Dependency;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -26,12 +27,14 @@ final class ApplicationModelReader {
     private final ProcessorDiagnostics diagnostics;
     private final TypeRules rules;
     private final ReferenceReader references;
+    private final PositionReader positions;
 
-    ApplicationModelReader(Types types, TypeRules rules, ReferenceReader references,
+    ApplicationModelReader(Types types, TypeRules rules, ReferenceReader references, PositionReader positions,
                            ProcessorDiagnostics diagnostics) {
         this.types = types;
         this.rules = rules;
         this.references = references;
+        this.positions = positions;
         this.diagnostics = diagnostics;
     }
 
@@ -54,8 +57,8 @@ final class ApplicationModelReader {
             }
             List<DependencyModel> dependencies = constructorDependencies(type);
             if (dependencies == null) continue;
-            beans.put(typeName,
-                    new BeanModel(type, typeName, List.copyOf(references.interfacesOf(type)), dependencies));
+            beans.put(typeName, new BeanModel(type, typeName, rules.binaryNameOf(types.erasure(type.asType())),
+                    List.copyOf(references.interfacesOf(type)), dependencies));
         }
     }
 
@@ -104,21 +107,28 @@ final class ApplicationModelReader {
         }
         if (parameter.getAnnotation(Direct.class) != null) return directDependencyOf(parameter, type);
         if (!references.isInterface(type)) {
-            if (rules.isAccessible(type)) return new DependencyModel.OnClass(rules.nameOf(type));
+            if (rules.isAccessible(type)) return new DependencyModel.OnClass(rules.nameOf(type),
+                    dependency(Dependency.Kind.CLASS, rules.binaryNameOf(type), parameter));
             diagnostics.error(parameter, "an injected class must be accessible from the generated module bootstrap");
             return null;
         }
         TypeMirror element = listElement(parameter.asType());
         if (element == null) {
             ReferenceModel reference = references.read(parameter, parameter.asType());
-            return reference == null ? null : new DependencyModel.OnInterface(reference);
+            return reference == null ? null : new DependencyModel.OnInterface(reference,
+                    dependency(Dependency.Kind.INTERFACE, reference.type(), parameter));
         }
         if (!references.isInterface(types.erasure(element))) {
             diagnostics.error(parameter, "the element type of an injected list must be an interface");
             return null;
         }
         ReferenceModel reference = references.read(parameter, element);
-        return reference == null ? null : new DependencyModel.OnAll(reference);
+        return reference == null ? null : new DependencyModel.OnAll(reference,
+                dependency(Dependency.Kind.ALL, reference.type(), parameter));
+    }
+
+    private Dependency dependency(Dependency.Kind kind, String type, VariableElement parameter) {
+        return new Dependency(kind, type, positions.ofType(parameter));
     }
 
     private DependencyModel directDependencyOf(VariableElement parameter, TypeMirror erasure) {
@@ -131,7 +141,8 @@ final class ApplicationModelReader {
             return null;
         }
         String type = references.readDirect(parameter);
-        return type == null ? null : new DependencyModel.OnDirect(type);
+        return type == null ? null
+                : new DependencyModel.OnDirect(dependency(Dependency.Kind.DIRECT, type, parameter));
     }
 
     private static boolean isList(TypeMirror type) {

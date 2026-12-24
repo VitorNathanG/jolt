@@ -25,6 +25,7 @@ import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import jolt.api.Service;
+import jolt.model.Dependency;
 import jolt.web.Body;
 import jolt.web.BodyCodec;
 import jolt.web.Consumes;
@@ -51,10 +52,11 @@ final class RouteReader {
     private final ProcessorDiagnostics diagnostics;
     private final ModuleElement module;
     private final TypeRules rules;
+    private final PositionReader positions;
 
     /** The module must read the framework, whose types are looked up here. */
-    RouteReader(Types types, Elements elements, TypeRules rules, ProcessorDiagnostics diagnostics,
-                ModuleElement module) {
+    RouteReader(Types types, Elements elements, TypeRules rules, PositionReader positions,
+                ProcessorDiagnostics diagnostics, ModuleElement module) {
         this.types = types;
         this.elements = elements;
         this.requestType = elements.getTypeElement(HttpRequest.class.getName()).asType();
@@ -63,6 +65,7 @@ final class RouteReader {
         this.routeSourceType = elements.getTypeElement(RouteSource.class.getName()).asType();
         this.stringType = elements.getTypeElement(String.class.getName()).asType();
         this.rules = rules;
+        this.positions = positions;
         this.diagnostics = diagnostics;
         this.module = module;
     }
@@ -80,7 +83,7 @@ final class RouteReader {
             if (bean.origin().getAnnotation(Controller.class) == null
                     || bean.origin().getAnnotation(Service.class) != null) continue;
             List<RouteModel> routes = routesOf(bean.origin());
-            if (!routes.isEmpty()) controllers.add(new ControllerModel(bean.origin(), bean.typeName(), routes));
+            if (!routes.isEmpty()) controllers.add(new ControllerModel(bean, positions.of(bean.origin()), routes));
         }
         validateRouteOwnership(round);
         validateUniqueRoutes(controllers);
@@ -95,8 +98,8 @@ final class RouteReader {
 
     private List<RouteModel> routesOf(TypeElement controller) {
         List<RouteModel> routes = new ArrayList<>();
-        String defaultConsumes = codecType(controller, Consumes.class);
-        String defaultProduces = codecType(controller, Produces.class);
+        CodecModel defaultConsumes = codecOf(controller, Consumes.class);
+        CodecModel defaultProduces = codecOf(controller, Produces.class);
         for (Element element : controller.getEnclosedElements()) {
             List<RouteDeclaration> declarations = routeDeclarations(element);
             if (declarations.isEmpty()) continue;
@@ -112,7 +115,7 @@ final class RouteReader {
     }
 
     private List<RouteModel> validRoutes(ExecutableElement method, List<RouteDeclaration> declarations,
-                                         String defaultConsumes, String defaultProduces) {
+                                         CodecModel defaultConsumes, CodecModel defaultProduces) {
         if (!method.getModifiers().contains(Modifier.PUBLIC)) {
             diagnostics.error(method, "route methods must be public");
             return List.of();
@@ -131,8 +134,8 @@ final class RouteReader {
             return List.of();
         }
 
-        String consumes = codecType(method, Consumes.class);
-        String produces = codecType(method, Produces.class);
+        CodecModel consumes = codecOf(method, Consumes.class);
+        CodecModel produces = codecOf(method, Produces.class);
         consumes = consumes == null ? defaultConsumes : consumes;
         produces = produces == null ? defaultProduces : produces;
 
@@ -157,7 +160,7 @@ final class RouteReader {
         return routes;
     }
 
-    private List<ParameterModel> parametersOf(ExecutableElement method, String consumes) {
+    private List<ParameterModel> parametersOf(ExecutableElement method, CodecModel consumes) {
         List<? extends VariableElement> declared = method.getParameters();
         if (declared.size() > 2) {
             diagnostics.error(method, "route methods accept at most one HttpRequest and one @Body parameter");
@@ -251,7 +254,7 @@ final class RouteReader {
         return rawBodyKind(declared.getTypeArguments().getFirst()) == ParameterKind.RAW_BYTES;
     }
 
-    private String codecType(Element element, Class<? extends Annotation> annotationType) {
+    private CodecModel codecOf(Element element, Class<? extends Annotation> annotationType) {
         TypeMirror codec = null;
         if (annotationType == Consumes.class) {
             Consumes annotation = element.getAnnotation(Consumes.class);
@@ -264,7 +267,7 @@ final class RouteReader {
         }
         if (codec != null && !rules.isResolved(codec)) {
             diagnostics.errorReportedByCompiler();
-            return codec.toString(); // The codec is not missing, so that is not reported.
+            return codecModel(codec, element, annotationType); // It is not missing, so that is not reported.
         }
         if (codec == null || !types.isAssignable(types.erasure(codec), types.erasure(bodyCodecType))) {
             diagnostics.error(element, "format codec must implement BodyCodec");
@@ -286,7 +289,12 @@ final class RouteReader {
             diagnostics.error(element, "a same-module format codec must be a @Service or @Controller bean");
             return null;
         }
-        return types.erasure(codec).toString();
+        return codecModel(types.erasure(codec), element, annotationType);
+    }
+
+    private CodecModel codecModel(TypeMirror codec, Element element, Class<? extends Annotation> annotationType) {
+        return new CodecModel(codec.toString(), new Dependency(
+                Dependency.Kind.CLASS, rules.binaryNameOf(codec), positions.of(element, annotationType)));
     }
 
     private List<RouteDeclaration> routeDeclarations(Element element) {
@@ -318,8 +326,8 @@ final class RouteReader {
                 String key = route.httpMethod() + " " + route.path();
                 ControllerModel previous = owners.putIfAbsent(key, controller);
                 if (previous != null)
-                    diagnostics.error(controller.origin(), "duplicate route " + key
-                            + " in " + previous.typeName() + " and " + controller.typeName());
+                    diagnostics.error(controller.bean().origin(), "duplicate route " + key
+                            + " in " + previous.bean().typeName() + " and " + controller.bean().typeName());
             }
         }
     }

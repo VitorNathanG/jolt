@@ -1,7 +1,8 @@
 package jolt.runtime;
 
 import jolt.compile.CompiledClasses;
-import jolt.compile.ModuleFingerprint;
+import jolt.compile.CompiledModule;
+import jolt.model.ObjectGraph;
 import jolt.spi.ApplicationObjects;
 import jolt.spi.ModuleBootstrap;
 
@@ -10,7 +11,6 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,8 +21,7 @@ public final class ModuleLayers {
     private final Path outputRoot;
     private final RuntimeApplication application;
     private final Map<String, ModuleLoader> loaders = new HashMap<>();
-    private final Map<String, ModuleFingerprint> fingerprints = new HashMap<>();
-    private final Map<String, Path> outputs = new HashMap<>();
+    private final Map<String, CompiledModule> compiled = new HashMap<>();
     private boolean sealed;
 
     public ModuleLayers(Path outputRoot) {
@@ -37,18 +36,13 @@ public final class ModuleLayers {
     /** The objects of all modules, once they are created. */
     public ApplicationObjects objects() { return application; }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
-    public Path outputOf(String module) { return outputs.get(module); }
+    public CompiledModule compiledOf(String module) { return compiled.get(module); }
+    public Path outputOf(String module) { return compiled.get(module).output(); }
     public ModuleLoader loaderOf(String module) { return loaders.get(module); }
-    public ModuleFingerprint fingerprintOf(String module) { return fingerprints.get(module); }
 
-    public void recordOutput(String module, Path output) {
+    public void record(String module, CompiledModule result) {
         requireMutable();
-        outputs.put(module, output);
-    }
-
-    public void recordFingerprint(String module, ModuleFingerprint fingerprint) {
-        requireMutable();
-        fingerprints.put(module, fingerprint);
+        compiled.put(module, result);
     }
 
     public ModuleLayers retaining(Set<String> modules) {
@@ -56,15 +50,15 @@ public final class ModuleLayers {
         ModuleLayers retained = new ModuleLayers(outputRoot, application.retaining(modules));
         modules.forEach(module -> {
             if (loaders.containsKey(module)) retained.loaders.put(module, loaders.get(module));
-            if (fingerprints.containsKey(module)) retained.fingerprints.put(module, fingerprints.get(module));
-            if (outputs.containsKey(module)) retained.outputs.put(module, outputs.get(module));
+            if (compiled.containsKey(module)) retained.compiled.put(module, compiled.get(module));
         });
         return retained;
     }
 
-    public ModuleLayers withOutputs(Map<String, Path> replacements) {
+    /** The same loaded modules, of which some have a new compilation with an equal fingerprint. */
+    public ModuleLayers withCompiled(Map<String, CompiledModule> replacements) {
         ModuleLayers updated = retaining(loaders.keySet());
-        updated.outputs.putAll(replacements);
+        updated.compiled.putAll(replacements);
         updated.seal();
         return updated;
     }
@@ -80,26 +74,22 @@ public final class ModuleLayers {
     /** Loads the classes of a module and collects its declarations. Its dependencies must be loaded before. */
     public void load(String module, Set<String> dependencies) throws Exception {
         requireMutable();
-        Path output = outputOf(module);
-        if (output == null) throw new IllegalStateException("no output recorded for module " + module);
+        CompiledModule source = compiledOf(module);
+        if (source == null) throw new IllegalStateException("no output recorded for module " + module);
+        Path output = source.output();
         ModuleLoader loader = new ModuleLoader(module, output, CompiledClasses.packagesIn(output),
                 dependencies.stream().map(loaders::get).toList(), ModuleLayers.class.getClassLoader());
         for (Path classFile : CompiledClasses.under(output))
             loader.loadClass(CompiledClasses.binaryName(output, classFile));
         loaders.put(module, loader);
 
-        application.declare(module, createBootstrap(module, loader));
+        application.declare(source.model(), createBootstrap(module, loader));
     }
 
-    /** For each module with direct parameters, the modules whose objects they receive. All modules must be loaded. */
-    public Map<String, Set<String>> directDependencies(List<String> moduleOrder) {
-        return application.directDependencies(moduleOrder);
-    }
-
-    /** Creates the objects of all modules loaded into these layers. */
-    public void createObjects(List<String> moduleOrder) throws Throwable {
+    /** Creates the objects of all modules loaded into these layers. The graph has those of all modules. */
+    public void createObjects(ObjectGraph graph) throws Throwable {
         requireMutable();
-        application.createObjects(moduleOrder);
+        application.createObjects(graph);
     }
 
     /** Makes the objects shared with the previous layers use the implementations of these. It cannot fail. */

@@ -1,15 +1,16 @@
 package jolt.runtime;
 
+import jolt.model.ModuleModel;
+import jolt.model.ObjectGraph;
+import jolt.model.ObjectModel;
 import jolt.spi.ApplicationObjects;
 import jolt.spi.Dependencies;
-import jolt.spi.Dependency;
 import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
 import jolt.spi.ObjectFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,6 @@ import java.util.SequencedMap;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 
 /** Creates and owns the objects that generated code declares. */
 final class RuntimeApplication implements ApplicationObjects {
@@ -37,48 +37,32 @@ final class RuntimeApplication implements ApplicationObjects {
         return retained;
     }
 
-    /** Collects the declarations of a module without creating objects. */
-    void declare(String module, ModuleBootstrap bootstrap) {
+    /** Collects the declarations of a module, which are those of its model, without creating objects. */
+    void declare(ModuleModel model, ModuleBootstrap bootstrap) {
         requireMutable();
-        Context context = new Context(this, module);
+        Context context = new Context(this, model.module());
         contexts.add(context);
+        int previous = declaredBeans.size();
         bootstrap.initialize(context);
+        List<String> declared = declaredBeans.stream().skip(previous).map(BeanDeclaration::type).toList();
+        List<String> expected = model.objects().stream().map(ObjectModel::type).toList();
+        if (!declared.equals(expected))
+            throw new IllegalStateException(
+                    "module " + model.module() + " declares " + declared + " instead of " + expected);
     }
 
     /**
-     * For each module with direct parameters, the modules whose objects they receive. Creates no objects, and fails if a
-     * dependency cannot be satisfied.
+     * Creates the declared objects, each after its dependencies. The graph contains them and the preserved ones, which
+     * keep their references to the running application until {@link #switchReferences}.
      */
-    Map<String, Set<String>> directDependencies(List<String> moduleOrder) {
-        Map<String, String> owners = new HashMap<>();
-        moduleOrder.forEach(module -> nodesOf(module).forEach(node -> owners.put(node.type(), module)));
-        List<ObjectGraph.Node> listed = moduleOrder.stream().flatMap(this::nodesOf).toList();
-        ObjectGraph graph = new ObjectGraph(listed);
-        Map<String, Set<String>> direct = new HashMap<>();
-        for (ObjectGraph.Node node : listed)
-            for (Dependency dependency : node.dependencies())
-                if (dependency instanceof Dependency.OnDirect(String type))
-                    direct.computeIfAbsent(owners.get(node.type()), ignored -> new HashSet<>())
-                            .add(owners.get(graph.implementationOf(type)));
-        return direct;
-    }
-
-    /**
-     * Creates the declared objects, each after its dependencies. The preserved objects keep their references to the
-     * running application until {@link #switchReferences}.
-     */
-    void createObjects(List<String> moduleOrder) throws Throwable {
+    void createObjects(ObjectGraph graph) throws Throwable {
         requireMutable();
-        List<ObjectGraph.Node> listed = moduleOrder.stream().flatMap(this::nodesOf).toList();
-        // Constructors can change objects of the running application, so wiring errors are found before any of them runs.
-        ObjectGraph graph = new ObjectGraph(listed);
-
         List<RegisteredBean> preserved = List.copyOf(beans.values());
         Map<String, BeanDeclaration<?>> declarations = new HashMap<>();
-        declaredBeans.forEach(bean -> declarations.put(bean.node().type(), bean));
+        declaredBeans.forEach(bean -> declarations.put(bean.type(), bean));
         for (String type : graph.creationOrder())
             if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph));
-        for (ObjectGraph.Node node : listed) beans.putLast(node.type(), beans.get(node.type()));
+        for (String type : graph.types()) beans.putLast(type, beans.get(type));
 
         for (RegisteredBean bean : preserved) prepareSwitches(bean, graph);
         contexts.forEach(Context::detach);
@@ -98,12 +82,6 @@ final class RuntimeApplication implements ApplicationObjects {
         }
         for (ImplementationList<?> list : bean.lists())
             referenceSwitches.add(list.prepareSwitch(implementationsOf(list.type(), graph)));
-    }
-
-    private Stream<ObjectGraph.Node> nodesOf(String module) {
-        return Stream.concat(
-                beans.values().stream().filter(bean -> bean.module().equals(module)).map(RegisteredBean::node),
-                declaredBeans.stream().filter(bean -> bean.module().equals(module)).map(BeanDeclaration::node));
     }
 
     private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph) throws Throwable {
@@ -133,7 +111,7 @@ final class RuntimeApplication implements ApplicationObjects {
                 return list;
             }
         });
-        return new RegisteredBean(bean.module(), bean.node(), references, lists, instance);
+        return new RegisteredBean(bean.module(), references, lists, instance);
     }
 
     private Object implementationOf(String type, ObjectGraph graph) {
@@ -180,16 +158,14 @@ final class RuntimeApplication implements ApplicationObjects {
         private void detach() { application = null; }
 
         @Override
-        public <T> void declare(Class<?> origin, Class<T> type, List<String> interfaces,
-                                List<Dependency> dependencies, ObjectFactory<T> factory) {
+        public <T> void declare(Class<T> type, ObjectFactory<T> factory) {
             RuntimeApplication application = application();
             application.requireMutable();
-            application.declaredBeans.add(new BeanDeclaration<>(module,
-                    new ObjectGraph.Node(type.getName(), origin.getName(), interfaces, dependencies), factory));
+            application.declaredBeans.add(new BeanDeclaration<>(module, type.getName(), factory));
         }
     }
 
-    private record RegisteredBean(String module, ObjectGraph.Node node, List<ImplementationReference> references,
+    private record RegisteredBean(String module, List<ImplementationReference> references,
                                   List<ImplementationList<?>> lists, Object instance) {}
-    private record BeanDeclaration<T>(String module, ObjectGraph.Node node, ObjectFactory<T> factory) {}
+    private record BeanDeclaration<T>(String module, String type, ObjectFactory<T> factory) {}
 }

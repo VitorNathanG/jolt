@@ -212,7 +212,8 @@ public final class MailNotifier implements Notifier { ... }
   interfaces, and each needs its own implementation.
 - The application does not start, or the reload is rejected, if no object
   implements the interface, if several do, or if objects need each other in a
-  cycle.
+  cycle. The error shows the constructor parameter in the source. All missing and
+  ambiguous dependencies are reported at once, before any class is loaded.
 - The consumer receives a reference that forwards every call, not the
   implementation itself. A cast to the implementing class fails. `equals` and
   `hashCode` belong to the reference, so they do not change after a reload.
@@ -457,7 +458,8 @@ Jolt chooses the smallest safe reload for each source change.
   parse at all counts as such an error.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
-  cycle, a package in more than one module, a Java file outside of a module, or a
+  cycle, a package in more than one module, a Java file outside of a module, a
+  missing or ambiguous dependency between objects of different modules, or a
   failure while the new application starts. Every edit then waits for the fix.
 - A package can move to another module in one edit. If only its old module does
   not compile, both modules have the package, and the reload is rejected.

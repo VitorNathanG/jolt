@@ -1,5 +1,9 @@
 package jolt.processor;
 
+import jolt.model.Dependency;
+import jolt.model.ModuleModel;
+import jolt.model.ObjectModel;
+
 import javax.annotation.processing.Filer;
 import javax.lang.model.element.Element;
 import javax.tools.JavaFileObject;
@@ -18,24 +22,30 @@ import java.util.stream.Stream;
 
 /** Renders the validated application model as direct Java wiring code. */
 final class BootstrapGenerator {
-    private static final String GENERATED_CLASS = "JoltModuleBootstrap";
+    static final String GENERATED_CLASS = "JoltModuleBootstrap";
 
     private final Filer filer;
 
     BootstrapGenerator(Filer filer) { this.filer = filer; }
 
-    void generate(String module, List<BeanModel> beans, List<ControllerModel> controllers) throws IOException {
+    /** Returns the objects that the generated class declares. */
+    ModuleModel generate(String module, List<BeanModel> beans, List<ControllerModel> controllers) throws IOException {
+        RouteGenerator routes = new RouteGenerator(module, controllers);
+        ModuleModel model = new ModuleModel(module,
+                Stream.concat(beans.stream().map(BeanModel::object), routes.objects().stream()).toList());
         JavaFileObject source = filer.createSourceFile(
                 module + "." + GENERATED_CLASS,
                 beans.stream().map(BeanModel::origin).toArray(Element[]::new));
         try (Writer writer = source.openWriter()) {
-            writer.write(render(module, beans, controllers));
+            writer.write(render(model, beans, controllers, routes));
         }
+        return model;
     }
 
-    private String render(String module, List<BeanModel> beans, List<ControllerModel> controllers) {
+    private static String render(ModuleModel model, List<BeanModel> beans, List<ControllerModel> controllers,
+                                 RouteGenerator routes) {
         StringBuilder source = new StringBuilder();
-        source.append("package ").append(module).append(";\n\n")
+        source.append("package ").append(model.module()).append(";\n\n")
                 .append("public final class ").append(GENERATED_CLASS).append(" {\n")
                 .append("  private ").append(GENERATED_CLASS).append("() {}\n")
                 .append("  public static jolt.spi.ModuleBootstrap create() {\n")
@@ -43,12 +53,11 @@ final class BootstrapGenerator {
 
         Map<ReferenceModel, String> references = referenceClasses(beans);
         beans.forEach(bean -> appendBean(source, bean, references));
-        RouteGenerator routes = new RouteGenerator(module, controllers);
         routes.appendDeclarations(source);
 
         source.append("    };\n")
                 .append("  }\n")
-                .append("  public static void model_").append(modelHash(beans, controllers)).append("() {}\n");
+                .append("  public static void model_").append(modelHash(model, controllers)).append("() {}\n");
         references.forEach((reference, name) -> appendReference(source, reference, name));
         routes.appendClasses(source);
         return source.append("}\n").toString();
@@ -62,43 +71,29 @@ final class BootstrapGenerator {
                 switch (dependency) {
                     case DependencyModel.OnClass ignored -> {}
                     case DependencyModel.OnDirect ignored -> {}
-                    case DependencyModel.OnInterface(ReferenceModel reference) ->
+                    case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
                             classes.putIfAbsent(reference, "JoltReference" + classes.size());
-                    case DependencyModel.OnAll(ReferenceModel reference) ->
+                    case DependencyModel.OnAll(ReferenceModel reference, var ignored) ->
                             classes.putIfAbsent(reference, "JoltReference" + classes.size());
                 }
         return classes;
     }
 
     private static void appendBean(StringBuilder source, BeanModel bean, Map<ReferenceModel, String> references) {
-        String interfaces = bean.interfaces().stream().map(type -> "\"" + type + "\"")
-                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
-        String declared = bean.dependencies().stream()
-                .map(dependency -> switch (dependency) {
-                    case DependencyModel.OnClass(String type) ->
-                            "new jolt.spi.Dependency.OnClass(" + type + ".class)";
-                    case DependencyModel.OnInterface(ReferenceModel reference) ->
-                            "new jolt.spi.Dependency.OnInterface(\"" + reference.type() + "\")";
-                    case DependencyModel.OnDirect(String type) ->
-                            "new jolt.spi.Dependency.OnDirect(\"" + type + "\")";
-                    case DependencyModel.OnAll(ReferenceModel reference) ->
-                            "new jolt.spi.Dependency.OnAll(\"" + reference.type() + "\")";
-                })
-                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
         String arguments = bean.dependencies().stream()
                 .map(dependency -> switch (dependency) {
-                    case DependencyModel.OnClass(String type) -> "dependencies.require(" + type + ".class)";
-                    case DependencyModel.OnInterface(ReferenceModel reference) ->
+                    case DependencyModel.OnClass(String type, var ignored) ->
+                            "dependencies.require(" + type + ".class)";
+                    case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
                             "new " + references.get(reference) + "(dependencies.reference(\"" + reference.type() + "\"))";
-                    case DependencyModel.OnDirect(String type) -> "dependencies.implementation(\"" + type + "\")";
-                    case DependencyModel.OnAll(ReferenceModel reference) -> "dependencies.<" + reference.type()
+                    case DependencyModel.OnDirect(Dependency direct) ->
+                            "dependencies.implementation(\"" + direct.type() + "\")";
+                    case DependencyModel.OnAll(ReferenceModel reference, var ignored) -> "dependencies.<" + reference.type()
                             + ">references(\"" + reference.type() + "\", " + references.get(reference) + "::new)";
                 })
                 .collect(Collectors.joining(", "));
-        source.append("      context.declare(").append(bean.typeName()).append(".class, ")
-                .append(bean.typeName()).append(".class,\n          ")
-                .append(interfaces).append(",\n          ").append(declared)
-                .append(",\n          dependencies -> new ").append(bean.typeName())
+        source.append("      context.declare(").append(bean.typeName())
+                .append(".class,\n          dependencies -> new ").append(bean.typeName())
                 .append('(').append(arguments).append("));\n");
     }
 
@@ -136,14 +131,14 @@ final class BootstrapGenerator {
     }
 
     /** The comparison of two versions ignores method code, so a method name carries what that code depends on. */
-    private static String modelHash(List<BeanModel> beans, List<ControllerModel> controllers) {
-        String model = Stream.concat(
-                        beans.stream().map(BeanModel::fingerprint),
+    private static String modelHash(ModuleModel model, List<ControllerModel> controllers) {
+        String text = Stream.concat(
+                        model.objects().stream().map(ObjectModel::wiring),
                         controllers.stream().map(ControllerModel::fingerprint))
                 .collect(Collectors.joining("\n"));
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(model.getBytes(StandardCharsets.UTF_8));
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest, 0, 8);
         } catch (Exception e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);

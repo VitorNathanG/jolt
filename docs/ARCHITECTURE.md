@@ -193,15 +193,9 @@ discovery occurs during compilation.
 JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 ```
 
-It creates one isolated JSR 199 compilation task per module and supplies:
-
-```text
--processor jolt.processor.JoltProcessor
--Ajolt.module=<module-name>
-```
-
-The processor is already compiled into `work/jolt.jar`, which is the processor
-path of the task. It runs during initial compilation and every reload compilation.
+It creates one isolated JSR 199 compilation task per module and gives it a new
+`JoltProcessor` for this module. The processor runs during initial compilation and every
+reload compilation. Afterwards the compiler takes the model of the module from it.
 The generated source is compiled in the same task. No external `javac` process
 and no preliminary build phase are involved.
 
@@ -212,7 +206,8 @@ annotation-processing lifecycle. It delegates source-model reading and
 validation to
 [`DeclarationReader`](../src/jolt/processor/DeclarationReader.java),
 [`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java) and
-[`RouteReader`](../src/jolt/processor/RouteReader.java), which verify at compile time that:
+[`RouteReader`](../src/jolt/processor/RouteReader.java), which verify at compile time
+that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
   requires no JDK module with exported packages that the running process lacks;
@@ -234,7 +229,8 @@ validation to
 - typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
 [`BeanOrderer`](../src/jolt/processor/BeanOrderer.java) validates same-module
-constructor ordering and cycles. [`ProcessorDiagnostics`](../src/jolt/processor/ProcessorDiagnostics.java)
+constructor ordering and cycles. Such a cycle is an error of the module, so a reload
+holds the module back. [`ProcessorDiagnostics`](../src/jolt/processor/ProcessorDiagnostics.java)
 collects errors and prevents source generation after an invalid model. These
 checks move mistakes out of startup and request handling into normal compiler
 diagnostics.
@@ -244,22 +240,19 @@ diagnostics.
 For each module,
 [`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service or controller. It declares each object with its dependencies and a direct
-constructor call:
+service or controller. It declares each object with a direct constructor call:
 
 ```java
-context.declare(GreetingService.class, GreetingService.class, List.of(),
-        List.of(new OnClass(VisitorStore.class)),
+context.declare(GreetingService.class,
         dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 ```
 
-The first class is the one that errors about missing dependencies name, and the second
-one is that of the object. The first list has the names of all interfaces that the class
-implements, with their type arguments. For each distinct interface to which the constructors of the
-module need references, the bootstrap contains a class that forwards its methods:
+What the object implements and needs is in the model of the module (section 4.5).
+For each distinct interface to which the constructors of the module need references,
+the bootstrap contains a class that forwards its methods:
 
 ```java
-context.declare(Orders.class, Orders.class, List.of(), List.of(new OnInterface("state.Notifier")),
+context.declare(Orders.class,
         dependencies -> new Orders(new JoltReference0(dependencies.reference("state.Notifier"))));
 
 private static final class JoltReference0 implements state.Notifier {
@@ -279,8 +272,7 @@ object of it after all others. The object depends on the controller and on the c
 its routes, so a missing codec is an ordinary wiring error, which names the controller:
 
 ```java
-context.declare(DashboardController.class, JoltRoutes0.class, List.of(),
-        List.of(new OnClass(DashboardController.class), new OnClass(DemoJsonCodec.class)),
+context.declare(JoltRoutes0.class,
         dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
                 dependencies.require(DemoJsonCodec.class)));
 
@@ -293,7 +285,7 @@ private static final class JoltRoutes0 implements RouteSource {
 }
 ```
 
-Its list of interfaces is empty, so no constructor can receive it. Typed routes add
+Its model has no interfaces, so no constructor can receive it. Typed routes add
 generated calls to `bodies.decode` and `bodies.encode` around the direct controller
 invocation, and a generated `TypeRef` preserves parameterized payload types.
 
@@ -313,8 +305,8 @@ Route annotations have source retention and generated wiring is executable
 code. A changed route path could otherwise look like a method-body-only edit,
 because the wiring sits in method code that the fingerprint ignores.
 
-The processor hashes the bean/constructor/route model and emits a public method
-whose name includes that hash:
+The processor hashes the model of the objects, without positions, and the routes. It
+emits a public method whose name includes that hash:
 
 ```java
 public static void model_4af927716e6a82f3() {}
@@ -322,7 +314,39 @@ public static void model_4af927716e6a82f3() {}
 
 Any wiring change alters the bootstrap ABI, forcing Tier 2. Changes only inside
 an application method leave the model hash unchanged and remain eligible for
-Tier 1.
+Tier 1. Two compilations with equal fingerprints therefore have models that differ at
+most in positions.
+
+### 4.5 Object model
+
+The run of the processor that generates the bootstrap also creates a
+[`ModuleModel`](../src/jolt/model/ModuleModel.java) from the same data. It lists the
+objects in the order of their declarations. Each has:
+
+- its class, and the class that errors name, which differs for generated routes;
+- all interfaces that a service or controller implements, as source text with their type
+  arguments. Generated routes list none;
+- its dependencies in the order of the constructor parameters. Each has a kind, a type,
+  and a position in the source.
+
+Classes have the names that `Class.getName` returns, such as `state.Stores$Memory`, so
+that they match the loaded ones. A position contains the text of its line, because the
+file can have changed since the compilation.
+
+The model exists only in memory. `ModuleLayers` keeps it with the output and fingerprint
+of the module, also when Tier 1 replaces them. The types in `jolt.model` depend neither
+on the compiler nor on loaded classes.
+
+[`ObjectGraph`](../src/jolt/model/ObjectGraph.java) resolves the models of all modules
+before any of their classes is loaded. It rejects the application if a dependency on one
+object has none or several, or if objects form a cycle. A list accepts any number of
+implementations. All missing and ambiguous dependencies are reported together, and a
+cycle only if there are none. [`CompileErrors`](../src/jolt/compile/CompileErrors.java)
+gives them the form of compiler errors.
+
+[`CreationOrder`](../src/jolt/model/CreationOrder.java) puts each object after its
+dependencies, which can differ from the order of the modules, and finds cycles.
+`BeanOrderer` uses the same search for a cycle inside a module.
 
 ## 5. Objects and components
 
@@ -332,14 +356,11 @@ Tier 1.
 owns the objects that generated code declares through `ModuleContext`. It knows nothing
 about HTTP.
 
-Loading a module only collects its declarations. Once all modules are loaded, the
-container creates the objects. Constructors can change preserved objects, so wiring
-errors are found before any constructor runs.
-[`ObjectGraph`](../src/jolt/runtime/ObjectGraph.java) resolves the whole
-application, preserved and new objects together. It rejects the application if a
-dependency on one object has none or several, or if objects form a cycle. A list
-accepts any number of implementations. The graph orders each object after its
-dependencies, which can differ from the order of the modules.
+Loading a module only collects its declarations, which must be the objects of its model.
+Once all modules are loaded, the container creates the objects in the order of the
+resolved graph. Constructors can change preserved objects, so the graph is resolved
+before any of them runs. A component finds its errors, such as a duplicate route in two
+modules, only afterwards.
 
 Each parameter for a reference to a single implementation has an
 [`ImplementationReference`](../src/jolt/runtime/ImplementationReference.java), which
@@ -466,7 +487,7 @@ dependents.
 every source file. Added modules count as changed. An importer of a removed module
 loses that import, so it counts as changed too, and the dependents of the changed
 modules cover everything that must be compiled again. A parameter for a single
-implementation that loses it is found later, when the container resolves the
+implementation that loses it is found later, when `ObjectGraph` resolves the
 application.
 
 ## 7. Compilation
@@ -671,15 +692,14 @@ For any other change:
    left out of the candidate, with their loaders, beans, routes, and outputs.
 2. Compile every affected module, dependencies-first, into staging.
 3. If a compilation fails, hold the module back or abort without mutation.
-4. Move staged outputs to unique versioned output directories.
-5. Copy preserved loaders, instances, fingerprints, and outputs into a
-   candidate snapshot.
-6. Create candidate loaders and collect the generated declarations, bottom-up.
-   Then resolve all dependencies.
-7. Add every module with a direct parameter whose implementation belongs to an
-   affected module, and its transitive dependents, until none is missing. If any was
-   added, discard the candidate snapshot and repeat the previous two steps once for
-   the larger set.
+4. Resolve all dependencies from the models of the staged and the preserved modules. An
+   error rejects the reload.
+5. Add every module with a direct parameter whose implementation belongs to an
+   affected module, and its transitive dependents, until none is missing.
+6. Move staged outputs to unique versioned output directories.
+7. Copy preserved loaders, instances, fingerprints, models, and outputs into a
+   candidate snapshot, then create candidate loaders and collect the generated
+   declarations, bottom-up.
 8. Create the objects, and let the component build its view from them.
 9. Seal the candidate container. Switch the references and lists of preserved
    objects to the new implementations and atomically publish the complete snapshot.
@@ -689,11 +709,10 @@ state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
 The modules added for direct parameters are not compiled. The candidate contains
 their running sources and those of their dependencies, so new loaders read their
-running outputs. The candidate decides which modules are added, because an edit can
-move an implementation to another module. A second load is necessary, because a
-loader of the first one can delegate to the running loader of an added module. It is
-sufficient, because the added modules declare the same objects again. Loading runs
-no constructor or static initializer of the application.
+running outputs. The graph of the candidate decides which modules are added, because an
+edit can move an implementation to another module. All are known before the first loader
+is created, because a loader delegates to those of lower modules. Loading runs no
+constructor or static initializer of the application.
 
 Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
 version of a module only once in one reload, unless holding another module back
@@ -704,10 +723,10 @@ changes its imports or those of its dependencies.
 Java files outside of a module, graph cycles, packages with several owners and
 sources that are not valid UTF-8 are detected before Jolt adopts the new graph. A cycle or a second owner can also appear
 when an edited module is held back. Compilation errors in modules that were not edited, including those that
-still import a deleted one, occur against staging directories. Class loading,
-constructor, generated bootstrap, bean, route, codec, and output-promotion
-failures occur against a separate candidate. A stack overflow in application
-code counts as such a failure. In each case the active snapshot keeps serving.
+still import a deleted one, and errors in the dependencies between objects occur against
+staging directories. Class loading, constructor, generated bootstrap, route, and
+output-promotion failures occur against a separate candidate. A stack overflow in
+application code counts as such a failure. In each case the active snapshot keeps serving.
 Failed candidate output versions are deleted.
 
 Application constructors can still cause arbitrary external side effects or
@@ -768,21 +787,22 @@ directions:
 | Package | Depends on |
 |---|---|
 | `jolt` | `http`, `reload`, `source`, `spi`, `web`, `web.runtime` |
-| `jolt.reload` | `compile`, `runtime`, `source`, `spi` |
-| `jolt.runtime` | `compile`, `spi` |
-| `jolt.compile` | `source` |
-| `jolt.processor` | `api`, `web`, `web.spi` |
+| `jolt.reload` | `compile`, `model`, `runtime`, `source`, `spi` |
+| `jolt.runtime` | `compile`, `model`, `spi` |
+| `jolt.compile` | `model`, `processor`, `source` |
+| `jolt.processor` | `api`, `model`, `web`, `web.spi` |
 | `jolt.http` | `web` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
-| `jolt.api`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
+| `jolt.api`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
-The packages for modules, objects and reloads therefore contain no HTTP. The processor
-reads objects and routes, but only `RouteReader` uses types of the web component.
+The packages for modules, objects and reloads therefore refer to no HTTP type directly.
+The processor reads objects and routes, but only `RouteReader` uses types of the web
+component.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
-reference between them. Three links are strings that `jdeps` cannot see:
-`ModuleCompiler` names the processor class, `BootstrapGenerator` and `RouteGenerator`
+reference between them. Two links are strings that `jdeps` cannot see:
+`BootstrapGenerator` and `RouteGenerator`
 emit source that uses `jolt.spi`, `jolt.web` and `jolt.web.spi`, and `ModuleDeclarations` requires the module `jolt`,
 whose name the manifest of the JAR defines.
 
@@ -791,10 +811,11 @@ whose name the manifest of the JAR defines.
 | `DevLoop` | Composition root, process configuration, and exit after a fatal error |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
-| `ModuleCompiler` | Isolated in-process compilation of one source module |
+| `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
+| `CompiledModule` | Output, fingerprint and model of one compilation |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
-| `ModuleLayers` | Active loaders, fingerprints, and generated bootstrap linking |
+| `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
 | `HttpHost` | Stable HTTP transport and value adaptation |
 | `SourceWatcher` | Low-latency signal that source metadata changed |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
@@ -805,14 +826,16 @@ whose name the manifest of the JAR defines.
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Creation and ownership of the objects |
 | `Router` / `NegotiatedBodies` | Route lookup and dispatch, and conversion of typed bodies |
-| `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
+| `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, and where the source says so |
+| `ObjectGraph` / `CreationOrder` | Objects for each dependency, wiring errors, creation order and cycles |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
-| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, and which types generated code can use |
+| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, which types generated code can use, and their names |
+| `PositionReader` | Places of parameters and annotations in the sources |
 | `BootstrapGenerator` / `RouteGenerator` | Deterministic direct-wiring source generation for objects and routes |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
 | `jolt.api` | Annotations for objects of all kinds of applications |
@@ -835,7 +858,8 @@ The implementation depends on these invariants:
 2. A module compiles against only stable APIs and lower dependencies.
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
-5. Wiring changes alter the generated bootstrap ABI.
+5. Wiring changes alter the generated bootstrap ABI, so equal fingerprints mean equal
+   models except for positions.
 6. Tier 1 never changes a class schema.
 7. Tier 2 replaces every module that can use a replaced class or received a replaced
    object through a direct parameter, and switches every reference and list that
@@ -867,8 +891,8 @@ Change detection and reloads have these limits:
   reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
 - A module that cannot be activated, an unedited module that does not compile, a
-  package with several owners, a cycle, or a Java file directly in the source root
-  blocks every edit until it is fixed. The last rule keeps the state of a module
+  missing or ambiguous dependency between objects, a package with several owners, a
+  cycle, or a Java file directly in the source root blocks every edit until it is fixed. The last rule keeps the state of a module
   whose file was moved there by mistake.
 - If an edit leaves a package without a source, or a file changes its name or package
   while others use its type by a qualified name or import its nested types or static

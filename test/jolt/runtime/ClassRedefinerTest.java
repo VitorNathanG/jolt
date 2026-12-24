@@ -8,7 +8,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import jolt.compile.CompiledModule;
 import jolt.compile.ModuleCompiler;
+import jolt.compile.ModuleFingerprint;
 import jolt.source.ApplicationGraph;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,7 +28,7 @@ class ClassRedefinerTest {
     void loadModules() throws Exception {
         active = new ModuleLayers(directory);
         for (String module : MODULES) {
-            active.recordOutput(module, compile(module, "return 1;"));
+            active.record(module, compile(module, "return 1;"));
             active.load(module, dependenciesOf(module));
         }
         active.seal();
@@ -52,7 +54,7 @@ class ClassRedefinerTest {
     }
 
     private List<String> replaceWith(String first, String second) throws Exception {
-        ModuleLayers updated = active.withOutputs(Map.of("first", compile("first", first),
+        ModuleLayers updated = active.withCompiled(Map.of("first", compile("first", first),
                 "second", compile("second", second)));
         return new ClassRedefiner().redefine(MODULES, active, updated);
     }
@@ -67,7 +69,7 @@ class ClassRedefinerTest {
 
     private static String className(String module) { return module.equals("first") ? "first.First" : "second.Second"; }
 
-    private Path compile(String module, String body) throws Exception {
+    private CompiledModule compile(String module, String body) throws Exception {
         Path version = Files.createTempDirectory(directory, module);
         String declaration = module.equals("first") ? "class First" : "class Second extends first.First";
         Path source = version.resolve("source").resolve(className(module).replace('.', '/') + ".java");
@@ -80,6 +82,6 @@ class ClassRedefinerTest {
                 ApplicationGraph.scan(version.resolve("source")).module(module), output,
                 dependenciesOf(module).stream().map(active::outputOf).toList());
         assertEquals(List.of(), result.errors());
-        return output;
+        return new CompiledModule(output, ModuleFingerprint.of(output), result.model().orElseThrow());
     }
 }

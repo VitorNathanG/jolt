@@ -572,7 +572,9 @@ class ContentReloadTest {
         write("web/Web.java", WEB.replace("(Greeting greeting)", "(Greeting greeting, StringBuilder missing)"));
         engine.reload();
 
-        assertRejectedFor("no bean of type java.lang.StringBuilder required by web.Web");
+        EngineTest.assertWiringRejected(log, "web/Web.java:8",
+                "no bean of type java.lang.StringBuilder required by web.Web\n");
+        assertUnusedOutputs("greeting", "web");
         assertEquals("hello 2 2 2", get("/web"), log::toString);
     }
 
@@ -595,7 +597,8 @@ class ContentReloadTest {
                 """));
         engine.reload();
 
-        assertRejectedFor("no bean of type greeting.Text required by web.Web");
+        EngineTest.assertWiringRejected(log, "web/Web.java:8",
+                "no bean of type greeting.Text required by web.Web\n");
         assertEquals("hello 2 2 2", get("/web"), log::toString);
     }
 
@@ -697,20 +700,15 @@ class ContentReloadTest {
                 && line.contains("removed=[admin]")), log::toString);
     }
 
-    /** Used outputs leave the staging directory; those of failed or repeated compilations stay. */
+    /** Used outputs leave the staging directory; those of rejected or repeated compilations stay. */
     private void assertUnusedOutputs(String... modules) throws IOException {
         try (Stream<Path> unused = Files.list(directory.resolve("staging"))) {
-            assertEquals(List.of(modules), unused.map(output -> output.getFileName().toString().split("-")[0]).toList());
+            assertEquals(List.of(modules), unused.map(output -> output.getFileName().toString().split("-")[0]).sorted().toList());
         }
     }
 
     private void assertPending(String modules) {
         assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: " + modules + " ")), log::toString);
-    }
-
-    private void assertRejectedFor(String reason) {
-        assertTrue(log.stream().anyMatch(line -> line.startsWith("ERROR during reload: ") && line.contains(reason)),
-                log::toString);
     }
 
     private List<String> classesReplacedInPlace() {

@@ -1,5 +1,7 @@
 package jolt.compile;
 
+import jolt.model.ModuleModel;
+import jolt.processor.JoltProcessor;
 import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 /** Runs one isolated, in-process javac task for a source module. */
@@ -32,12 +35,11 @@ public final class ModuleCompiler {
     public CompilationResult compile(SourceModule module, Path outputDirectory,
                                      Collection<Path> dependencyOutputs) {
         List<String> structureErrors = structureErrors(module);
-        if (!structureErrors.isEmpty()) return new CompilationResult(structureErrors);
+        if (!structureErrors.isEmpty()) return CompilationResult.failure(structureErrors);
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (var files = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
             Files.createDirectories(outputDirectory);
             files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(outputDirectory));
-            files.setLocationFromPaths(StandardLocation.ANNOTATION_PROCESSOR_PATH, List.of(frameworkJar));
             files.setLocationFromPaths(StandardLocation.MODULE_PATH,
                     Stream.concat(Stream.of(frameworkJar), dependencyOutputs.stream()).toList());
             // Without a location, javac uses the class path of this process, which contains the framework too.
@@ -47,34 +49,43 @@ public final class ModuleCompiler {
             if (!declared)
                 units.add(new SuppliedDeclaration(ModuleDeclarations.textFor(module.name(), dependencyOutputs)));
             module.sources().forEach(source -> units.add(source.toFileObject()));
-            var options = List.of(
-                    "-nowarn",
-                    "-processor", "jolt.processor.JoltProcessor",
-                    "-Ajolt.module=" + module.name());
-            boolean successful = compiler.getTask(null, files, diagnostics, options, null, units).call();
-            if (successful) {
+            JoltProcessor processor = new JoltProcessor(module.name());
+            JavaCompiler.CompilationTask task =
+                    compiler.getTask(null, files, diagnostics, List.of("-nowarn"), null, units);
+            task.setProcessors(List.of(processor));
+            if (succeeds(task)) {
                 if (!declared) ModuleDeclarations.exportAllPackages(outputDirectory);
-                return CompilationResult.success();
+                return CompilationResult.success(processor.model());
             }
             List<String> errors = diagnostics.getDiagnostics().stream()
                     .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
-                    .map(diagnostic -> "compile error [" + module.name() + "] " + textOf(diagnostic))
+                    .map(diagnostic -> CompileErrors.in(module.name(), textOf(diagnostic)))
                     .toList();
             // javac can fail without a diagnostic, for example after overflowing its stack.
-            return new CompilationResult(errors.isEmpty()
-                    ? List.of("compile error [" + module.name() + "] javac failed without reporting an error")
+            return CompilationResult.failure(errors.isEmpty()
+                    ? List.of(CompileErrors.in(module.name(), "javac failed without reporting an error"))
                     : errors);
         } catch (IOException e) {
-            return new CompilationResult(List.of("compile error [" + module.name() + "] " + e));
+            return CompilationResult.failure(List.of(CompileErrors.in(module.name(), e.toString())));
+        }
+    }
+
+    /** javac fails after overflowing its stack, but passes on an overflow in a processor. */
+    private static boolean succeeds(JavaCompiler.CompilationTask task) {
+        try {
+            return task.call();
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof StackOverflowError) return false;
+            throw e;
         }
     }
 
     private static List<String> structureErrors(SourceModule module) {
-        String prefix = "compile error [" + module.name() + "] ";
         if (!SourceModule.isPossibleName(module.name()))
-            return List.of(prefix + module.name() + " cannot be the name of a module");
+            return List.of(CompileErrors.in(module.name(), module.name() + " cannot be the name of a module"));
         return module.misplacedDeclarations().stream()
-                .map(file -> prefix + file.path() + ": module-info.java must be directly in the directory of the module")
+                .map(file -> CompileErrors.in(module.name(),
+                        file.path() + ": module-info.java must be directly in the directory of the module"))
                 .toList();
     }
 
@@ -95,9 +106,18 @@ public final class ModuleCompiler {
         @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return text; }
     }
 
-    public record CompilationResult(List<String> errors) {
-        public CompilationResult { errors = List.copyOf(errors); }
-        static CompilationResult success() { return new CompilationResult(List.of()); }
-        public boolean successful() { return errors.isEmpty(); }
+    /** Has either errors or the model of the module. */
+    public record CompilationResult(List<String> errors, Optional<ModuleModel> model) {
+        public CompilationResult {
+            errors = List.copyOf(errors);
+            if (errors.isEmpty() != model.isPresent())
+                throw new IllegalArgumentException("a compilation has either errors or a model");
+        }
+        static CompilationResult success(ModuleModel model) {
+            return new CompilationResult(List.of(), Optional.of(model));
+        }
+        static CompilationResult failure(List<String> errors) {
+            return new CompilationResult(errors, Optional.empty());
+        }
     }
 }
