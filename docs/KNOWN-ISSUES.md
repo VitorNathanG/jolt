@@ -141,3 +141,11 @@ does not free the calls that already wait.
 
 Impact 7, because the waiting requests never end. Frequency 1, because the error must occur in the few steps before or after
 a load.
+
+## A correct test run can fail on a busy computer
+
+The tests of Jolt run in parallel, and the demo runs beside them. Some tests and the demo have time limits, which a pause of about one
+second can exceed. A test that expects a refused connection can meet another process that got the same port in the meantime, and so can the demo.
+Run `make test` again. With `make -j`, do not name another target together with `test`, because both would write the same files.
+
+Impact 4, because the run must be repeated. Frequency 1, because it did not happen in ten runs in a row, nor on Linux with two processors.

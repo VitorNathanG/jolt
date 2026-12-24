@@ -14,10 +14,13 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Starts applications with settings as releases and in development, each in its own process. */
+@Execution(ExecutionMode.CONCURRENT)
 class ConfigurationTest {
     private static final String WEB = """
             package web;
@@ -70,7 +73,7 @@ class ConfigurationTest {
                     package last;
                     @jolt.api.Config("last") public record Last(String key) {
                         public Last {
-                            new Thread(() -> { while (true) Thread.onSpinWait(); }).start();
+                            new Thread(() -> { while (true) java.util.concurrent.locks.LockSupport.park(); }).start();
                             throw new IllegalStateException(key);
                         }
                     }

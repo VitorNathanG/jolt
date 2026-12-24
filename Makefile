@@ -4,7 +4,7 @@ SHELL := /bin/bash
 SOURCE ?= examples/visitors
 RELEASE ?= work/release/app.jar
 
-.PHONY: all build run release demo unit test clean check-java compile check-boundaries
+.PHONY: all build run release demo run-demo unit test clean check-java compile check-boundaries
 
 JUNIT_VERSION := 6.1.3
 JUNIT_SHA256 := e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec
@@ -80,14 +80,17 @@ release: build
 RECOVERED := awk '/intentional bootstrap failure/ { failed = 1 } \
   failed && /sources match the running application/ { found = 1 } END { exit !found }'
 
+demo: run-demo
+	@cat work/demo.log
+
 # Exercise every reload tier while continuously probing one HTTP listener.
-demo: build
+run-demo: build
 	@set -euo pipefail; \
 	SCRATCH=work/demo-src; \
 	LOG=work/demo.log; \
 	HTTP_LOG=work/http-demo.log; \
 	FAILURES=work/http-failures.log; \
-	PORT="$${JOLT_HTTP_PORT:-$$((20000 + $$$$ % 20000))}"; \
+	PORT="$${JOLT_HTTP_PORT:-$$((20000 + $$$$ % 12000))}"; \
 	BASE="http://127.0.0.1:$$PORT"; \
 	rm -rf "$$SCRATCH"; \
 	mkdir -p "$$SCRATCH"; \
@@ -180,8 +183,7 @@ demo: build
 	kill "$$PID" 2>/dev/null || true; \
 	wait "$$PID" 2>/dev/null || true; \
 	trap - EXIT; \
-	cat "$$HTTP_LOG" >> "$$LOG"; \
-	cat "$$LOG"
+	cat "$$HTTP_LOG" >> "$$LOG"
 
 # The jar gets its final name only after its digest matches. GNU Make 3.81
 # ignores .SHELLFLAGS, so the recipe enables strict error handling itself.
@@ -205,6 +207,10 @@ $(JUNIT_JAR):
 # access requires.
 # JUnit skips malformed tests, such as private @Test methods, with only a
 # warning; treating warnings as critical makes them fail the run.
+# Classes run in parallel, with one worker for every two processors, because
+# many compile or start processes. The methods of a class run one after another,
+# unless it is annotated otherwise. The default executor of JUnit could run more
+# tests than that while others wait.
 unit: build $(JUNIT_JAR)
 	@rm -rf work/test-classes
 	@mkdir -p work/test-classes
@@ -215,12 +221,18 @@ unit: build $(JUNIT_JAR)
 	  org.junit.platform.console.ConsoleLauncher execute \
 	  --scan-class-path=work/test-classes --include-classname='.*' --fail-if-no-tests \
 	  --config=junit.platform.discovery.issue.severity.critical=warning \
+	  --config=junit.jupiter.execution.parallel.enabled=true \
+	  --config=junit.jupiter.execution.parallel.mode.default=same_thread \
+	  --config=junit.jupiter.execution.parallel.mode.classes.default=concurrent \
+	  --config=junit.jupiter.execution.parallel.config.executor-service=worker_thread_pool \
+	  --config=junit.jupiter.execution.parallel.config.strategy=dynamic \
+	  --config=junit.jupiter.execution.parallel.config.dynamic.factor=0.5 \
 	  --disable-banner --details=summary
 
-# Run the unit tests, then the demo, and assert reload behavior, state
-# durability, and availability.
-test: unit
-	@$(MAKE) --no-print-directory demo > /dev/null
+# Run the unit tests and the demo at the same time, and assert reload behavior,
+# state durability, and availability.
+test:
+	@$(MAKE) --no-print-directory -j2 unit run-demo
 	@set -euo pipefail; \
 	LOG=work/demo.log; \
 	FAIL=0; \

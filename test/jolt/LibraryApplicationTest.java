@@ -16,8 +16,11 @@ import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 /** Runs an application with libraries as its own process. */
+@Execution(ExecutionMode.CONCURRENT)
 class LibraryApplicationTest {
     private static final String SOURCE = """
             package base;

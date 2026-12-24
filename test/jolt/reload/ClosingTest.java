@@ -17,10 +17,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Objects that a reload or the end of the engine closes. */
+@Execution(ExecutionMode.CONCURRENT)
 class ClosingTest extends EngineTest {
     /** A service with a version, which decides whether a reload recreates it, and a method, which does not. */
     private static final String PART = """
@@ -53,7 +56,6 @@ class ClosingTest extends EngineTest {
     private static final String SLOW = """
             package slow;
             @jolt.api.Service public final class Slow implements AutoCloseable {
-                private static final boolean WAITS = true;
                 private final gate.Gate gate;
                 private final String version = "1";
                 public Slow(gate.Gate gate, Lower lower) { this.gate = gate; }

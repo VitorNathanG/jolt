@@ -13,16 +13,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import jolt.release.ReleaseBuild;
 
-/** A Java process, which ends at the latest when it is closed. */
+/** A Java process, which ends at the latest when it is closed or this JVM is terminated. */
 final class JavaProcess implements AutoCloseable {
     private static final long LIMIT_SECONDS = 20;
+    /** Guarded by the lock of the class, like the flag. */
+    private static final Set<Process> RUNNING = new HashSet<>();
+    private static boolean terminated;
+
+    static { Runtime.getRuntime().addShutdownHook(new Thread(JavaProcess::endAll)); }
 
     private final Process process;
     private final Path output;
@@ -33,6 +39,21 @@ final class JavaProcess implements AutoCloseable {
         this.output = output;
         this.errors = errors;
     }
+
+    /** Tests continue while the JVM shuts down, so none may start a process afterwards. */
+    private static synchronized void endAll() {
+        terminated = true;
+        RUNNING.forEach(Process::destroyForcibly);
+    }
+
+    private static synchronized Process start(ProcessBuilder builder) throws IOException {
+        if (terminated) throw new IllegalStateException("the test run was terminated");
+        Process process = builder.start();
+        RUNNING.add(process);
+        return process;
+    }
+
+    private static synchronized void forget(Process process) { RUNNING.remove(process); }
 
     /** Starts java in a directory, with a value for JOLT_HTTP_PORT. */
     static JavaProcess start(Path directory, String port, List<String> arguments) throws IOException {
@@ -56,22 +77,23 @@ final class JavaProcess implements AutoCloseable {
         // The JVM decodes variables and arguments with the encoding of the locale.
         builder.environment().put("LC_ALL", System.getProperty("os.name").startsWith("Mac") ? "en_US.UTF-8" : "C.UTF-8");
         builder.environment().putAll(variables);
-        return new JavaProcess(builder.start(), output, errors);
+        return new JavaProcess(start(builder), output, errors);
     }
 
     /** Writes the sources to a directory and starts them as a release or in development. */
     static JavaProcess startApplication(Path directory, boolean release, Map<String, String> sources,
                                         Map<String, String> variables, String... options) throws Exception {
-        Path root = writeSources(directory, sources);
         List<String> arguments = new ArrayList<>(List.of(options));
-        if (release) {
-            Path jar = directory.resolve("app.jar");
-            new ReleaseBuild(framework(), note -> {}).build(root.toString(), jar.toString());
-            arguments.addAll(List.of("-jar", jar.toString()));
-        } else {
-            Stream.of("-cp", framework().toString(), "jolt.DevLoop", root.toString()).forEach(arguments::add);
-        }
+        arguments.addAll(release ? List.of("-jar", build(directory, sources).toString())
+                : List.of("-cp", framework().toString(), "jolt.DevLoop", writeSources(directory, sources).toString()));
         return start(directory, variables, arguments);
+    }
+
+    /** Writes the sources to a directory and returns the release that it builds from them there. */
+    static Path build(Path directory, Map<String, String> sources) throws Exception {
+        Path jar = directory.resolve("app.jar");
+        new ReleaseBuild(framework(), _ -> {}).build(writeSources(directory, sources).toString(), jar.toString());
+        return jar;
     }
 
     /** Returns the source root. */
@@ -128,6 +150,7 @@ final class JavaProcess implements AutoCloseable {
     @Override
     public void close() throws IOException {
         process.destroyForcibly().onExit().join();
+        forget(process);
         Files.delete(output);
         Files.delete(errors);
         Files.delete(output.getParent());

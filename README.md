@@ -403,8 +403,8 @@ VM. No external `javac` process is spawned.
 make test
 ```
 
-This runs the JUnit tests of the framework, then the integration suite. Run only
-the JUnit tests with `make unit`. They also build releases and start them. JUnit is
+This runs the JUnit tests of the framework and the integration suite at the same
+time. Run only the JUnit tests with `make unit`. They also build releases and start them. JUnit is
 used only by tests and is not part of `work/jolt.jar`.
 
 The integration suite verifies the stable listener, generated wiring, typed

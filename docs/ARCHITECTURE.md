@@ -1038,10 +1038,10 @@ sends 200 health probes while applying five fixtures.
 5. [`test/fixtures/5_cycle`](../test/fixtures/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
-The `test` target runs the JUnit tests in `test/jolt/` before this sequence. It
-also asserts generated method routing, route aliases, typed codec input/output,
-content negotiation failures, identity transitions, profiles, cycle rejection,
-and zero health failures.
+The `test` target runs the JUnit tests in `test/jolt/` at the same time as this
+sequence. When both have succeeded, it also asserts generated method routing,
+route aliases, typed codec input/output, content negotiation failures, identity
+transitions, profiles, cycle rejection, and zero health failures.
 
 ## 14. Release build
 

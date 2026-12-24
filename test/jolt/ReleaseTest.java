@@ -27,10 +27,13 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-/** Builds releases with the command and starts them, each in its own process. */
+/** Builds releases, with the command or in this process, and starts each one in its own process. */
+@Execution(ExecutionMode.CONCURRENT)
 class ReleaseTest {
     private static final Path DEMO = Path.of("examples/visitors").toAbsolutePath();
 
@@ -116,8 +119,8 @@ class ReleaseTest {
 
     @Test
     void objectsAreConnectedAsInDevelopment() throws Exception {
-        Path source = write("source", WIRING);
-        Path jar = build(source, "app.jar");
+        Path source = directory.resolve("source");
+        Path jar = JavaProcess.build(directory, WIRING);
 
         try (JavaProcess release = JavaProcess.start(directory, "invalid", List.of("-jar", jar.toString()))) {
             assertEquals(0, release.status(), release::log);
@@ -192,7 +195,7 @@ class ReleaseTest {
 
     @Test
     void requestsRunConcurrently() throws Exception {
-        Path jar = build(write("source", Map.of("base/Level.java", "package base; public enum Level { LOW, HIGH }", "web/Web.java", """
+        Path jar = JavaProcess.build(directory, Map.of("base/Level.java", "package base; public enum Level { LOW, HIGH }", "web/Web.java", """
                 package web;
                 import java.util.Optional;
                 import java.util.concurrent.*;
@@ -206,7 +209,7 @@ class ReleaseTest {
                         return HttpResponse.text(200, String.join(" ", "met", "" + number, "" + level, name, "" + size));
                     }
                 }
-                """)), "app.jar");
+                """));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
              HttpClient client = HttpClient.newHttpClient()) {
@@ -221,14 +224,14 @@ class ReleaseTest {
     /** The thread and the hook would keep the process alive after an ordinary end or exit. */
     @Test
     void failedStartEndsTheProcess() throws Exception {
-        Path jar = build(write("source", Map.of(
+        Path jar = JavaProcess.build(directory, Map.of(
                 "state/A.java", """
                         package state;
                         @jolt.api.Service public class A implements AutoCloseable {
                             public void close() {}
                             public A() {
-                                new Thread(() -> { while (true) Thread.onSpinWait(); }).start();
-                                Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) Thread.onSpinWait(); }));
+                                new Thread(() -> { while (true) java.util.concurrent.locks.LockSupport.park(); }).start();
+                                Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) java.util.concurrent.locks.LockSupport.park(); }));
                             }
                         }
                         """,
@@ -244,7 +247,7 @@ class ReleaseTest {
                         @jolt.api.Service public class C {
                             public C(B b) { System.out.println("created C"); }
                         }
-                        """)), "app.jar");
+                        """));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
             assertEquals(1, process.status(), process::log);
@@ -259,7 +262,7 @@ class ReleaseTest {
     /** The module of the consumer does not know that of the resources. */
     @Test
     void resourcesAreInjectedAndClosedLast() throws Exception {
-        Path jar = build(write("source", Map.of(
+        Path jar = JavaProcess.build(directory, Map.of(
                 "pool/Resources.java", """
                         package pool;
                         import java.util.concurrent.*;
@@ -309,7 +312,7 @@ class ReleaseTest {
                                 return new java.util.concurrent.FutureTask<>(() -> null);
                             }
                         }
-                        """)), "app.jar");
+                        """));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
             assertEquals(0, process.status(), process::log);
@@ -330,14 +333,14 @@ class ReleaseTest {
             "return null; | java.lang.NullPointerException: the resource state.Resources#second is null; a @Kept method must"
                     + " return an object"})
     void resourceThatCannotBeOpenedEndsTheStart(String body, String reason) throws Exception {
-        Path jar = build(write("source", Map.of("state/Resources.java", """
+        Path jar = JavaProcess.build(directory, Map.of("state/Resources.java", """
                 package state;
                 import java.io.*;
                 public class Resources {
                     @jolt.api.Kept public static InputStream first() { return InputStream.nullInputStream(); }
                     @jolt.api.Kept public static Reader second() throws IOException { %s }
                 }
-                """.formatted(body))), "app.jar");
+                """.formatted(body)));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
             assertEquals(1, process.status(), process::log);
@@ -348,7 +351,7 @@ class ReleaseTest {
 
     @Test
     void failureThatCannotDescribeItselfEndsTheProcess() throws Exception {
-        Path jar = build(write("source", Map.of("state/Store.java", """
+        Path jar = JavaProcess.build(directory, Map.of("state/Store.java", """
                 package state;
                 @jolt.api.Service public class Store {
                     public static class Broken extends RuntimeException {
@@ -356,7 +359,7 @@ class ReleaseTest {
                     }
                     public Store() { throw new Broken(); }
                 }
-                """)), "app.jar");
+                """));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
             assertEquals(1, process.status(), process::log);
@@ -373,8 +376,8 @@ class ReleaseTest {
                     @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "%1$s"); }
                 }
                 """;
-        Path jar = build(write("source", Map.of(
-                "one/Page.java", controller.formatted("one"), "two/Page.java", controller.formatted("two"))), "app.jar");
+        Path jar = JavaProcess.build(directory, Map.of(
+                "one/Page.java", controller.formatted("one"), "two/Page.java", controller.formatted("two")));
 
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
             assertEquals(1, process.status(), process::log);
@@ -386,7 +389,7 @@ class ReleaseTest {
     /** A release does not contain the package that the first module uses. */
     @Test
     void errorsOfAllIndependentModulesAreReported() throws Exception {
-        Path source = write("source", Map.of(
+        Path source = JavaProcess.writeSources(directory, Map.of(
                 "alone/Page.java", "package alone;\nclass Page { jolt.model.ModuleModel model; }",
                 "lower/Store.java", "package lower;\npublic class Store { Missing missing; }",
                 "upper/User.java", "package upper;\nimport lower.Store;\nclass User { Absent absent; Store store; }"));
@@ -417,15 +420,6 @@ class ReleaseTest {
         assertEquals(Set.of(), filesIn(directory));
     }
 
-    private Path write(String root, Map<String, String> files) throws IOException {
-        for (Map.Entry<String, String> file : files.entrySet()) {
-            Path path = directory.resolve(root).resolve(file.getKey());
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, file.getValue());
-        }
-        return directory.resolve(root);
-    }
-
     /** Copies the demo to the directory {@code source} below a new one. */
     private Path copyOfTheDemo(String name) throws IOException {
         Path copy = directory.resolve(name);
@@ -437,11 +431,6 @@ class ReleaseTest {
             }
         }
         return copy;
-    }
-
-    private Path build(Path source, String target) throws Exception {
-        runRelease(directory, List.of(), source.toString(), target);
-        return directory.resolve(target);
     }
 
     private static void runRelease(Path working, List<String> options, String... arguments) throws Exception {

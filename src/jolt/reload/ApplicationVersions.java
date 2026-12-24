@@ -30,6 +30,8 @@ final class ApplicationVersions<V> {
         private Map<String, WeakReference<ClassLoader>> replacedLoaders;
     }
 
+    private static final Duration PAUSE_BETWEEN_COLLECTIONS = Duration.ofMillis(100);
+
     private final Duration closingLimit;
     private final Consumer<String> log;
     private final Object lock = new Object();
@@ -50,7 +52,7 @@ final class ApplicationVersions<V> {
         this.current = initial;
         this.closingLimit = closingLimit;
         this.log = log;
-        this.loaders = new ReplacedLoaders(ClassUnloading::request, this::ended, log);
+        this.loaders = new ReplacedLoaders(ClassUnloading::request, PAUSE_BETWEEN_COLLECTIONS, this::ended, log);
     }
 
     ActiveState<V> current() { return current; }

@@ -18,11 +18,14 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Runs the development loop as its own process. */
+@Execution(ExecutionMode.CONCURRENT)
 class DevLoopTest {
     private static final String STORE = """
             package state;
@@ -34,7 +37,7 @@ class DevLoopTest {
 
     /** An ordinary exit would wait for the hook, and old code would keep serving. */
     private static final String FATAL = """
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) Thread.onSpinWait(); }));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) java.util.concurrent.locks.LockSupport.park(); }));
             if (true) throw new OutOfMemoryError("fatal in constructor");
             """;
 

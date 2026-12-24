@@ -19,11 +19,14 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Ends applications during a request, their start, or the closing of their objects. */
+@Execution(ExecutionMode.CONCURRENT)
 class ProcessEndTest {
     private static final int TERMINATED = 143;
     private static final Map<String, String> ANY_PORT = Map.of("JOLT_HTTP_PORT", "0");
@@ -123,7 +126,7 @@ class ProcessEndTest {
 
             assertEquals(TERMINATED, process.status(), process::log);
             long millis = millisSince(start);
-            assertTrue(millis >= 700, "the end took only " + millis + " ms");
+            assertTrue(millis >= 700 && millis < 4000, "the end took " + millis + " ms");
             assertEquals(List.of("[jolt] ERROR requests take longer than 0.3 seconds",
                     "[jolt] ERROR the process ends before closing is complete: state.Store is still closing, not closed yet: []"),
                     (release ? process.errors().lines() : process.output().lines().filter(line -> line.contains(" ERROR "))).toList(),
@@ -258,7 +261,7 @@ class ProcessEndTest {
                 "state/A.java", """
                         package state;
                         @jolt.api.Service public class A implements AutoCloseable {
-                            public A() { new Thread(() -> { while (true) Thread.onSpinWait(); }).start(); }
+                            public A() { new Thread(() -> { while (true) java.util.concurrent.locks.LockSupport.park(); }).start(); }
                             public void close() {}
                         }
                         """,

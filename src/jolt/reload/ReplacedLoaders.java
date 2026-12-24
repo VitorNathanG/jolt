@@ -1,6 +1,7 @@
 package jolt.reload;
 
 import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,14 +18,13 @@ import java.util.stream.Collectors;
 final class ReplacedLoaders {
     /** Fewer can still be in use for a moment, and do little harm. */
     private static final int REPORTED = 3;
-    /** Lets reloads, requests and cleaning actions end that still use a classloader. */
-    private static final int MILLIS_BETWEEN_COLLECTIONS = 100;
 
     private record Loader(String module, WeakReference<ClassLoader> reference) {
         boolean isFreed() { return reference.refersTo(null); }
     }
 
     private final BooleanSupplier collection;
+    private final Duration pause;
     private final BooleanSupplier ended;
     private final Consumer<String> log;
     /** Released since the last check. */
@@ -34,9 +34,13 @@ final class ReplacedLoaders {
     /** The result of the previous check: the classloaders in memory for each module. */
     private SortedMap<String, Integer> previous = new TreeMap<>();
 
-    /** The collection returns whether the JVM frees classloaders. */
-    ReplacedLoaders(BooleanSupplier collection, BooleanSupplier ended, Consumer<String> log) {
+    /**
+     * The collection returns whether the JVM frees classloaders. The pause before a second one lets reloads, requests and
+     * cleaning actions end that still use a classloader.
+     */
+    ReplacedLoaders(BooleanSupplier collection, Duration pause, BooleanSupplier ended, Consumer<String> log) {
         this.collection = collection;
+        this.pause = pause;
         this.ended = ended;
         this.log = log;
     }
@@ -97,9 +101,9 @@ final class ReplacedLoaders {
     }
 
     /** Returns false if the thread was interrupted. */
-    private static boolean pause() {
+    private boolean pause() {
         try {
-            Thread.sleep(MILLIS_BETWEEN_COLLECTIONS);
+            Thread.sleep(pause);
             return true;
         } catch (InterruptedException e) {
             return false;

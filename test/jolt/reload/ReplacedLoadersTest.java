@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +28,8 @@ class ReplacedLoadersTest {
     /** What each collection does, in this order. It returns whether the JVM frees classloaders. */
     private final Queue<BooleanSupplier> collections = new ArrayDeque<>();
     private boolean ended;
-    private final ReplacedLoaders loaders = new ReplacedLoaders(() -> collections.remove().getAsBoolean(), () -> ended, log::add);
+    private final ReplacedLoaders loaders = new ReplacedLoaders(
+            () -> collections.remove().getAsBoolean(), Duration.ZERO, () -> ended, log::add);
 
     /** A classloader that stays in memory until the reference is cleared. */
     private WeakReference<ClassLoader> release(String module) {

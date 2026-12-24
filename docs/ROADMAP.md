@@ -43,24 +43,6 @@ in this file are provisional.
   third-party library is used only where that is unreasonable, as for database
   drivers. JUnit is used only by Jolt's own tests.
 
-## Faster Tests
-
-This comes first; the stages after it continue afterwards. `make test` took 75 to 103
-seconds on an Apple M5 with ten processors, mostly because the tests run one after
-another. A profile found no work in the framework
-itself that is worth avoiding for this: most processor time belongs to `javac`.
-
-Done when `make test` runs every present test and check in about 30 seconds on that
-computer, and ten runs in a row pass.
-
-- [ ] Run test classes in parallel, with one worker for every two processors. Run the
-  methods of a class in parallel only if they mostly wait or start processes.
-- [ ] Build the framework once in `make test`, and run the demo at the same time as
-  the JUnit tests.
-- [ ] Build releases inside the test process, except in tests of the command itself.
-- [ ] Remove fixed pauses and busy waiting from tests where a shorter time or a
-  signal shows the same.
-
 ## Reliable Base
 
 Done when no known issue stops or blocks an application, and every change is
@@ -159,8 +141,8 @@ the edited module.
   step preserves the exact previous application. Cover constructors, static
   initializers, linking, routes, beans, codecs, and the file system.
 - [ ] Add classloader reclamation and metaspace soak tests.
-- [ ] Make test runs isolated, parallel-safe, and independent of fixed work paths
-  and ports.
+- [ ] Let several test runs use one checkout at the same time, independent of fixed
+  work paths and ports.
 - [ ] Improve test failures with automatic relevant log output and preserved
   command diagnostics.
 
