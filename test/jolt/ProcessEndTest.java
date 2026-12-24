@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse.BodyHandlers;
@@ -83,14 +84,17 @@ class ProcessEndTest {
         }
     }
 
+    /** A connection that the server has not accepted when its socket is closed can be reset instead of refused. */
     private static void awaitRefusal(URI address) throws IOException, InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
         while (true) {
+            assertTrue(System.nanoTime() < deadline, "the process does not refuse connections");
             try (Socket _ = new Socket(address.getHost(), address.getPort())) {
-                assertTrue(System.nanoTime() < deadline, "the process still accepts connections");
                 Thread.sleep(5);
             } catch (ConnectException refused) {
                 return;
+            } catch (SocketException reset) {
+                Thread.sleep(5);
             }
         }
     }

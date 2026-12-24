@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.ConnectException;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse.BodyHandlers;
@@ -194,14 +195,17 @@ class HttpHostTest {
         }
     }
 
+    /** A connection that the server has not accepted when its socket is closed can be reset instead of refused. */
     private void awaitRefusal() throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (true) {
+            assertTrue(System.nanoTime() < deadline, "the server does not refuse connections");
             try (Socket _ = new Socket(address.getHost(), address.getPort())) {
-                assertTrue(System.nanoTime() < deadline, "the server still accepts connections");
                 Thread.sleep(5);
             } catch (ConnectException refused) {
                 return;
+            } catch (SocketException reset) {
+                Thread.sleep(5);
             }
         }
     }
