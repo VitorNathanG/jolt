@@ -173,6 +173,20 @@ the edited module.
 - [ ] Production-server features such as TLS, authentication frameworks,
   persistence abstractions, ORM, or templating.
 
+## Maybe
+
+Ideas that are not decided. Each needs a concrete use before it gets a place in a stage.
+
+### JSON
+
+- [ ] Read from and write to a `ByteBuffer` and streams. Methods that keep the whole
+  text in memory are small; reading and writing in parts needs its own design.
+- [ ] Convert sealed interfaces, sets, and arrays.
+- [ ] Let an application convert a type of its own or of a library.
+- [ ] Give a member another name than its component.
+- [ ] Write with indentation.
+- [ ] Limit the size of a request body, which is read into memory as a whole.
+
 ## Not Planned
 
 - Lazy creation of objects.
