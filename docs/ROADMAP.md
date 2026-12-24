@@ -52,13 +52,13 @@ tested on Linux and macOS.
 
 ## Web Framework
 
-Done when a JSON service with a database, configuration, error handling, and path
-parameters needs no workaround, and a slow request delays neither other requests
+Done when a JSON service with a database, configuration, error handling, and typed
+request values needs no workaround, and a slow request delays neither other requests
 nor the recreation of a module.
 
 ### Programming model
 
-- [ ] Add path parameters and typed query, header, and cookie binding.
+- [ ] Add typed query, header, and cookie binding.
 - [ ] Define optional and default-value semantics for query values.
 - [ ] Build Jolt's own JSON support, kept separate from the web component.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,

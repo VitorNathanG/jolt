@@ -78,7 +78,7 @@ public final class ModuleWiring {
         Map<String, BeanModel> beans = new ApplicationModelReader(rules, new ReferenceReader(classes, rules, errors),
                 configurationReader, positions, errors).read(ownClasses);
         List<ControllerModel> controllers =
-                new RouteReader(classes, rules, positions, errors).read(ownClasses, beans.values());
+                new RouteReader(classes, rules, configurationReader, positions, errors).read(ownClasses, beans.values());
         List<BeanModel> orderedBeans = new BeanOrderer(errors).order(beans);
         if (!errors.isEmpty()) return new Result.Rejected(errors.all());
         BootstrapGenerator generator =

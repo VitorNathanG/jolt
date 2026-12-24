@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Services, controllers and routes that Java accepts, but Jolt does not. */
 class InvalidObjectsAndRoutesTest {
@@ -56,16 +57,28 @@ class InvalidObjectsAndRoutesTest {
                     + " | HttpResponse body types must be accessible from the generated module bootstrap",
             "@Get(\"/\") public HttpResponse<String> get() { return null; } | typed HttpResponse bodies require @Produces",
             "@Get(\"path\") public HttpResponse<byte[]> get() { return null; } | route path must start with '/'",
-            "@Post(\"/\") public HttpResponse<byte[]> post(HttpRequest a, @Body String b, int c) { return null; }"
-                    + " | route methods accept at most one HttpRequest and one @Body parameter",
             "@Post(\"/\") public HttpResponse<byte[]> post(HttpRequest a, HttpRequest b) { return null; }"
                     + " | route methods accept only one HttpRequest",
             "@Post(\"/\") public HttpResponse<byte[]> post(@Body String a, @Body String b) { return null; }"
                     + " | route methods accept only one @Body parameter",
             "@Post(\"/\") public HttpResponse<byte[]> post(@Body HttpRequest a) { return null; }"
-                    + " | HttpRequest must not be annotated @Body",
+                    + " | an HttpRequest must not have @Body",
             "@Post(\"/\") public HttpResponse<byte[]> post(String a) { return null; }"
-                    + " | non-HttpRequest route parameters must be annotated @Body",
+                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body and @PathValue",
+            "@Post(\"/{a}\") public HttpResponse<byte[]> post(@Body @PathValue(\"a\") String a) { return null; }"
+                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body and @PathValue",
+            "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") HttpRequest a) { return null; }"
+                    + " | an HttpRequest must not have @PathValue",
+            "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") java.nio.file.Path a) { return null; }"
+                    + " | a path value must be a String, boolean, int, long, double, Duration, URI, UUID or enum",
+            "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") java.util.List<String> a) { return null; }"
+                    + " | a path value must be a String, boolean, int, long, double, Duration, URI, UUID or enum",
+            "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") Secret a) { return null; }"
+                    + " | the enum of a path value must be accessible from the generated module bootstrap",
+            "@Get(\"/{a}\") @Get(\"/b\") @Post(\"/b\") public HttpResponse<byte[]> get(@PathValue(\"a\") String a) { return null; }"
+                    + " | the path /b has no parameter named a",
+            "@Get(\"/{a}/{a}\") public HttpResponse<byte[]> get() { return null; }"
+                    + " | the path /{a}/{a} has several parameters named a",
             "@Post(\"/\") public HttpResponse<byte[]> post(@Body int a) { return null; }"
                     + " | typed @Body parameters require @Consumes",
             "@Post(\"/\") @Consumes(Codec.class) public <T> HttpResponse<byte[]> post(@Body T a) { return null; }"
@@ -77,8 +90,30 @@ class InvalidObjectsAndRoutesTest {
             "@Get(\"/\") @Produces(HiddenCodec.class) public HttpResponse<byte[]> get() { return null; }"
                     + " | format codec must be accessible from the generated module bootstrap"})
     void invalidRouteIsOneError(String method, String reason) throws URISyntaxException {
-        assertOneError("@Controller\npublic class Web {\n" + method + "\nprivate static class Hidden {}\n" + CODEC + "}",
+        assertOneError("@Controller\npublic class Web {\n" + method + "\nprivate static class Hidden {}\nprivate enum Secret {}\n" + CODEC + "}",
                 6, reason);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/{a", "/a}", "/{a}x", "/{}", "/{a-b}", "/{a}{b}"})
+    void invalidPathParameterIsOneError(String path) throws URISyntaxException {
+        assertOneError("@Controller\npublic class Web {\n@Get(\"" + path + "\")"
+                + " public HttpResponse<byte[]> get(@PathValue(\"a\") String a) { return null; }\n}", 6,
+                "the path " + path + " has an invalid parameter: it must be a whole segment with the form {name},"
+                        + " whose name is a Java identifier");
+    }
+
+    @Test
+    void routesThatDifferOnlyInNamesAreDuplicates() throws URISyntaxException {
+        assertOneError("""
+                @Controller
+                public class Web {
+                    @Get("/{a}") public HttpResponse<byte[]> get() { return null; }
+                    @Controller public static class Nested {
+                        @Get("/{class}") public HttpResponse<byte[]> get() { return null; }
+                    }
+                }
+                """, 7, "duplicate route GET /{class} in web.Web.Nested, which matches the same requests as /{a} in web.Web");
     }
 
     @Test
@@ -112,7 +147,7 @@ class InvalidObjectsAndRoutesTest {
                 file + ":13: error: Jolt beans must declare exactly one constructor\n"
                         + "    public static class Bean { public Bean() {} public Bean(int size) {} }\n"
                         + " ".repeat(18) + "^",
-                file + ":10: error: non-HttpRequest route parameters must be annotated @Body\n"
+                file + ":10: error: a route parameter must be an HttpRequest, or have exactly one of @Body and @PathValue\n"
                         + "                    id) { return null; }\n"
                         + " ".repeat(20) + "^",
                 file + ":11: error: route methods must return HttpResponse<T>\n"
@@ -121,13 +156,15 @@ class InvalidObjectsAndRoutesTest {
     }
 
     @Test
-    void severalErrorsCanHaveOnePosition() throws URISyntaxException {
+    void everyWrongPathAndParameterIsAnError() throws URISyntaxException {
         List<String> errors = compile("@Controller public class Web {\n@Get(\"a\") @Get(\"b\")"
-                + " public HttpResponse<byte[]> get() { return null; }\n}").errors();
+                + " public HttpResponse<byte[]> get(int size, @Body HttpRequest request) { return null; }\n}").errors();
 
-        assertEquals(2, errors.size(), errors::toString);
+        assertEquals(4, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains("Web.java:5: error: route path must start with '/'"), errors::toString);
-        assertEquals(errors.getFirst(), errors.getLast());
+        assertEquals(errors.getFirst(), errors.get(1));
+        assertTrue(errors.get(2).contains("a route parameter must be"), errors::toString);
+        assertTrue(errors.get(3).contains("an HttpRequest must not have @Body"), errors::toString);
     }
 
     /** The compiler copies the annotation of the component to the method that it adds. */

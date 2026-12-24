@@ -138,7 +138,7 @@ final class ConfigurationReader {
         return typeOf(component.type(), component.erasure(), component.owner().binaryName());
     }
 
-    /** Nothing if a component cannot have the type, which the user names. */
+    /** Nothing if a setting or request value cannot have the type, which the user names. */
     Optional<ComponentType> typeOf(Signature type, ClassDesc erasure, String user) {
         Basic primitive = PRIMITIVES.get(erasure);
         if (primitive != null) return Optional.of(new ComponentType(primitive, Optional.empty(), Shape.ONE));

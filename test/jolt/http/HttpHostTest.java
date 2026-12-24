@@ -118,13 +118,38 @@ class HttpHostTest {
     private synchronized HttpResponse<byte[]> dispatchAlone(HttpRequest request) throws Throwable {
         dispatched.add(request.path());
         if (request.path().equals("/failure")) throw failure;
-        if (request.path().equals("/query")) return HttpResponse.text(200, new TreeMap<>(request.query()).toString());
+        if (request.path().equals("/query/all"))
+            return HttpResponse.text(200, request.pathSegments() + " " + new TreeMap<>(request.query()));
         return HttpResponse.text(200, request.path() + " " + request.bodyText());
     }
 
     @Test
-    void allQueryValuesAreKeptInTheirOrder() throws Exception {
-        assertEquals("{a=[2, 1, 1], b=[, ], c d=[é=&]}", get("/query?a=2&&b&a=1&c+d=%C3%A9=%26&b=&a=1&"));
+    void requestHasItsSegmentsAndAllQueryValuesInTheirOrder() throws Exception {
+        assertEquals("[query/all] {a=[2, 1, 1], b=[, ], c d=[é=&]}", get("/query%2Fall?a=2&&b&a=1&c+d=%C3%A9=%26&b=&a=1&"));
+    }
+
+    /** The server of the JDK takes the text after two slashes for the name of a host. */
+    @ParameterizedTest
+    @CsvSource({"//users/42?a=//b, //users/42", "///users/42, ///users/42", "http://localhost/users/42?a, /users/42"})
+    void pathIsThatOfTheRequestTarget(String target, String path) throws Exception {
+        try (Socket client = new Socket(address.getHost(), address.getPort())) {
+            client.getOutputStream().write(("GET " + target + " HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+
+            assertEquals(path, dispatched.poll(10, TimeUnit.SECONDS));
+        }
+    }
+
+    /** The class URI allows any text after the percent sign in the address of a host. */
+    @Test
+    void invalidPathIsAMistakeOfTheClient() throws Exception {
+        try (Socket client = new Socket(address.getHost(), address.getPort())) {
+            client.getOutputStream().write("GET //[fe80::1%zz]/x HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                    .getBytes(StandardCharsets.UTF_8));
+
+            assertEquals("HTTP/1.1 400 Bad Request", reader(client).readLine());
+        }
+        assertEquals(List.of(), List.copyOf(log));
     }
 
     @Test

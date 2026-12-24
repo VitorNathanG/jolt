@@ -78,7 +78,7 @@ and body formats are described by annotations:
 - `@Service` marks an application singleton.
 - `@Controller` marks an HTTP endpoint singleton.
 - Repeatable `@Get`, `@Post`, `@Put`, `@Patch`, and `@Delete` map controller methods.
-- `@Body` marks a typed request-body parameter.
+- `@Body` marks a typed request-body parameter, and `@PathValue` one that receives a segment of the path.
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 - `@Direct` asks for the implementation of an interface instead of a reference.
 - `@Config` marks a record that receives settings, and `@Default` gives one of them a default.
@@ -180,7 +180,8 @@ system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
 `HttpRequest` contains method, path, all decoded query values, immutable headers,
-and the complete body. `HttpResponse<T>`
+and the complete body. It divides the path as the client sent it before it decodes the segments, so `%2F` stays within
+one. `HttpResponse<T>`
 is an immutable fluent value containing status, multi-value headers, and a typed
 body. Raw byte, text, HTML, and JSON factories bypass codec conversion.
 
@@ -253,10 +254,10 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
   result, which is not a `List` and has accessible type arguments that are not wildcards if it is generic, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
-- route paths begin with `/`;
-- each method/path pair is unique within a compilation module;
+- route paths begin with `/`, and their parameters are whole segments with different names;
+- no two routes of a compilation module match the same requests with the same priority;
 - route methods return `HttpResponse<T>`;
-- route methods accept at most one `HttpRequest` and one `@Body` parameter;
+- route methods accept at most one `HttpRequest` and one `@Body` parameter, and values of parameters that all their paths have;
 - typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
 `ModuleWiring` itself rejects classes with a name that is reserved for generated ones.
@@ -331,7 +332,7 @@ final class JoltModuleBootstrap$JoltRoutes0 implements RouteSource {
     ...
     public String module() { return "web"; }
     public void register(RouteRegistry routes) {
-        routes.route("GET", "/api/greet", (request, bodies) -> controller.greet(request));
+        routes.route("GET", "/api/greet", new Setting[0], (request, bodies, values) -> controller.greet(request));
     }
 }
 ```
@@ -341,6 +342,9 @@ generated calls to `bodies.decode` and `bodies.encode` around the direct control
 invocation. The body is decoded inside the call that `encode` makes, so after the client
 accepted the format of the response. For each parameterized payload type there is a subclass of
 `TypeRef`, `JoltModuleBootstrap$JoltType0`, whose signature reflection reads.
+
+A path value is described by a `Setting`, as the component of a configuration record. The router converts all
+values of a request before it calls the handler, which takes each from its place in `values` and casts it.
 
 A configuration record is declared with its settings. `Settings` reads them, and calls the
 constructor only if all are valid, so generated code needs no branches:
@@ -434,7 +438,7 @@ of the wiring. All records are created before any other object. It collects the 
 start or the reload fails after the last record.
 [`SettingConverter`](../src/jolt/config/SettingConverter.java) converts the texts, and checks defaults during the
 compilation of a module. The build and the process therefore accept the same defaults, except those for a
-`Path`, which can depend on the locale of the process.
+`Path`, which can depend on the locale of the process. The router uses the same conversion for path values.
 
 Errors never contain the value of a record. Exceptions of conversions and constructors are therefore not kept as
 causes, and only the class and place of the latter are reported.
@@ -574,12 +578,13 @@ objects of a type in module order. It knows nothing else about the component:
 ### 5.4 Router
 
 [`Router`](../src/jolt/web/runtime/Router.java) is the view of the web component. It
-collects the routes of all generated `RouteSource` objects. Routes are immutable pairs of
-method and exact path associated with a direct `HttpHandler` and the module that declared
+collects the routes of all generated `RouteSource` objects. A route has a method, a
+[`RoutePath`](../src/jolt/web/spi/RoutePath.java), its values, a direct `HttpHandler` and the module that declared
 it. Preserved route objects register their routes again in each new router. They keep no
 reference to a router, so an old one does not stay reachable.
 
-`Router.dispatch` performs one map lookup and one interface call.
+The routes of each method are sorted by their segments, with a parameter after every literal. `Router.dispatch` takes the
+first one that matches, converts its path values and makes one interface call. A value that is not valid gives `404`.
 `HEAD` falls back to the corresponding `GET` handler; the HTTP adapter omits
 the response body. A known path with an unsupported method returns `405` and an
 `Allow` header that includes implicit `HEAD`. `NegotiatedBodies` validates request
@@ -739,7 +744,7 @@ Request handling:
 HttpExchange
   -> read the whole body into a stable HttpRequest
   -> take the published snapshot
-  -> Router lookup
+  -> Router lookup and conversion of the path values
   -> direct HttpHandler invocation
   -> stable HttpResponse
   -> write exchange
@@ -1130,19 +1135,19 @@ directions:
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
 | `jolt.library` | `source` |
-| `jolt.web.runtime` | `spi`, `web`, `web.spi` |
-| `jolt.web.spi` | `web` |
+| `jolt.web.runtime` | `config`, `spi`, `web`, `web.spi` |
+| `jolt.web.spi` | `spi`, `web` |
 | `jolt.api`, `jolt.cache`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
-`jolt.wiring` reads objects and routes. Of the web component, only `RouteReader` and `RouteGenerator`
-use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
+`jolt.wiring` reads objects and routes. Of the web component, only `RouteReader`, `RouteGenerator`, the
+models of routes and the check for `RouteSource` in `ConfigurationReader` use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
 reference between them. `jdeps` cannot see the links that are strings:
 
-- `BootstrapGenerator` and `RouteGenerator` name the methods of types in `jolt.spi`, `jolt.web`
+- `BootstrapGenerator`, `RouteGenerator` and `SettingGenerator` name the methods of types in `jolt.spi`, `jolt.web`
   and `jolt.web.spi`, but the types themselves by their classes.
 - `ModuleDeclarations` requires the module `jolt`, and `DeclarationReader` checks that a module reads it. The manifest of the framework JAR defines
   that name, and `ReleaseBuild` that of the reduced one.
@@ -1171,7 +1176,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
 | `HttpHost` / `ListenerSettings` | Stable HTTP transport and value adaptation, and its address and port |
 | `SettingSources` / `SettingsFile` / `VariableName` | Snapshot of properties, variables and the configuration file, and the names of variables |
-| `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records, and their errors |
+| `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records with their errors, and the conversion that the router shares |
 | `Candidate` / `ChangedSettings` / `UnreadKeys` | Version that a reload tries to apply, the modules whose settings it changes, and warnings about keys |
 | `Libraries` / `LibraryFile` / `LibraryException` | JARs and packages of the libraries, the file that lists them, and their errors |
 | `LibraryRepository` | Download of a missing library |
@@ -1199,14 +1204,14 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ConfigurationReader` / `ResourceReader` | Validation of configuration records, and of methods that open resources |
 | `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types and resources generated code can use, the texts that select them, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
-| `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
+| `BootstrapGenerator` / `RouteGenerator` / `SettingGenerator` | Classes that create and connect objects, those that call routes, and the code for settings in both |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.cache` | Cache with limits of size and age, whose calls wait for a running load of their key |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
-| `jolt.web.spi` | Contracts of the router with generated routes |
+| `jolt.web.spi` | Contracts of the router with generated routes, and the paths of routes |
 
 `DevLoop` constructs these collaborators and connects the watcher, router and HTTP host
 to `ReloadEngine`. `ReloadEngine` owns the reload use case: it coordinates graph
@@ -1246,7 +1251,7 @@ state preservation, or listener downtime.
 ## 17. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
-runs after all objects are created, path parameters, middleware, exception mappers, a bundled general JSON
+runs after all objects are created, typed query, header and cookie values, middleware, exception mappers, a bundled general JSON
 or XML codec, configuration profiles, persistence, or
 security. Optional constructor dependencies are intentionally excluded.
 
@@ -1320,8 +1325,7 @@ Change detection and reloads have these limits:
 
 The most valuable next engineering steps would be:
 
-1. Replace the exact-path router with a generated trie while keeping direct
-   handler calls.
+1. Measure the search for a route in applications with many of them, and replace it with a tree if it is slow.
 2. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
 

@@ -37,8 +37,8 @@ Application classes are ordinary named Java types. Annotations
 describe singleton roles and HTTP routes, while public constructors describe
 dependencies. After Jolt's in-process `javac` task, Jolt reads them from the class files and
 generates direct `new` calls, typed dependency lookups, and direct route calls.
-Runtime request dispatch is a route-table lookup followed by an `HttpHandler`
-interface call.
+Runtime request dispatch is a route-table lookup and the conversion of path values,
+followed by an `HttpHandler` interface call.
 
 > Jolt remains a focused PoC, not a production application server. See
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for its complete design and limitations.
@@ -239,8 +239,9 @@ module of `Price` is recreated. [Using Jolt](docs/USAGE.md#kept-resources) expla
 
 Annotate a public concrete class with `@Controller`. It follows the same
 constructor rules as a service. Repeatable `@Get`, `@Post`, `@Put`, `@Patch`,
-and `@Delete` annotations map public methods by method and exact path. A route
-accepts at most one `HttpRequest` and one `@Body` parameter, in either order:
+and `@Delete` annotations map public methods by method and path. A segment such as `{id}`
+is a parameter, which a method receives with `@PathValue("id") long id`. A route also
+accepts at most one `HttpRequest` and one `@Body` parameter, in any order:
 
 ```java
 @Post("/users")
@@ -298,7 +299,7 @@ context.declare("web.JoltModuleBootstrap$JoltRoutes0",
 
 // in JoltRoutes0
 public void register(RouteRegistry routes) {
-    routes.route("GET", "/api/greet", (request, bodies) -> controller.greet(request));
+    routes.route("GET", "/api/greet", new Setting[0], (request, bodies, values) -> controller.greet(request));
 }
 ```
 
@@ -460,7 +461,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Exports are checked when a module is compiled, not at run time.
 - Libraries are downloaded only from Maven Central. Others must be placed by hand.
 - Only singleton services are supported.
-- Routing supports exact paths only; path parameters are not implemented.
+- Query, header and cookie values have no typed binding, and a path parameter is always a whole segment.
 - The web component has an interface for codecs but no general JSON or XML
   implementation.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a

@@ -16,7 +16,7 @@ import jolt.spi.Setting.Basic;
 import jolt.spi.Setting.Constants;
 import jolt.spi.Setting.Shape;
 
-/** Converts the text of a setting to its value. */
+/** Converts the text of a setting, or of a value in a request, to its value. */
 public final class SettingConverter {
     /** The value, or why there is none. The reason does not contain the text, which can be a secret. */
     sealed interface Result {
@@ -29,6 +29,14 @@ public final class SettingConverter {
 
     /** Converts a stripped text that is not empty. */
     private interface ElementConverter { Optional<?> convert(Setting.Type type, String text); }
+
+    /**
+     * The value of a text in the format of a setting with one value, or nothing if it is not valid. Fails if the class of
+     * an enum cannot be initialized.
+     */
+    public static Optional<?> convert(Setting.Type type, String text) {
+        return element(type, text, SettingConverter::valueOf);
+    }
 
     /** Fails if the class of an enum cannot be initialized. */
     static Result convert(Setting setting, String text) {

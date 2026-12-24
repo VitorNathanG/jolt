@@ -197,9 +197,9 @@ class ReleaseTest {
                 import jolt.web.*;
                 @Controller public class Web {
                     private final CyclicBarrier barrier = new CyclicBarrier(2);
-                    @Get("/") public HttpResponse<byte[]> meet() throws Exception {
+                    @Get("/{number}") public HttpResponse<byte[]> meet(@PathValue("number") int number) throws Exception {
                         barrier.await(10, TimeUnit.SECONDS);
-                        return HttpResponse.text(200, "met");
+                        return HttpResponse.text(200, "met " + number);
                     }
                 }
                 """)), "app.jar");
@@ -207,10 +207,10 @@ class ReleaseTest {
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
              HttpClient client = HttpClient.newHttpClient()) {
             process.await("HTTP ready at ");
-            var first = client.sendAsync(process.request("/").build(), BodyHandlers.ofString());
-            var second = client.sendAsync(process.request("/").build(), BodyHandlers.ofString());
-            assertEquals("met", first.get().body(), process::log);
-            assertEquals("met", second.get().body(), process::log);
+            var first = client.sendAsync(process.request("/1").build(), BodyHandlers.ofString());
+            var second = client.sendAsync(process.request("/2").build(), BodyHandlers.ofString());
+            assertEquals("met 1", first.get().body(), process::log);
+            assertEquals("met 2", second.get().body(), process::log);
         }
     }
 

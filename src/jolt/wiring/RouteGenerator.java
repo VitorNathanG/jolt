@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -42,7 +43,8 @@ final class RouteGenerator {
     private static final ClassDesc CALL = Bytecode.typeOf(Bodies.RouteCall.class);
     /** The virtual machine allows 255 arguments. The constructor also has the new object and the controller. */
     private static final int MAXIMUM_CODECS = 253;
-    private static final MethodTypeDesc HANDLE = MethodTypeDesc.of(RESPONSE, REQUEST, BODIES);
+    private static final ClassDesc VALUES = ConstantDescs.CD_Object.arrayType();
+    private static final MethodTypeDesc HANDLE = MethodTypeDesc.of(RESPONSE, REQUEST, BODIES, VALUES);
 
     private final String module;
     private final List<ControllerModel> controllers;
@@ -75,8 +77,8 @@ final class RouteGenerator {
         for (ControllerModel controller : controllers)
             for (RouteModel route : controller.routes())
                 Stream.concat(route.parameters().stream()
-                                        .filter(parameter -> parameter.kind() == ParameterKind.TYPED_BODY)
-                                        .map(ParameterModel::type),
+                                        .filter(ParameterModel.OfBody.class::isInstance).map(ParameterModel.OfBody.class::cast)
+                                        .filter(body -> body.kind() == BodyKind.TYPED).map(ParameterModel.OfBody::type),
                                 Stream.ofNullable(route.responseBodyType()))
                         .flatMap(type -> type.signature().stream())
                         .forEach(this::addType);
@@ -102,7 +104,10 @@ final class RouteGenerator {
                         .aload(0).invokespecial(TYPE_REF, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void).return_()));
     }
 
-    /** The class for one controller. A method for each route calls the controller, and has the request and the bodies. */
+    /**
+     * The class for one controller. A method for each route calls the controller. Its local variables have the request, the
+     * bodies and the values.
+     */
     private final class ControllerRoutes {
         private final ClassDesc self;
         private final ClassDesc controller;
@@ -154,13 +159,25 @@ final class RouteGenerator {
         /** Local variable 1 has the registry. */
         private void register(CodeBuilder code) {
             for (int index = 0; index < routes.size(); index++) {
-                code.aload(1).loadConstant(routes.get(index).httpMethod()).loadConstant(routes.get(index).path()).aload(0);
+                RouteModel route = routes.get(index);
+                code.aload(1).loadConstant(route.httpMethod()).loadConstant(route.path().toString());
+                loadSettings(code, route.values());
+                code.aload(0);
                 Bytecode.lambda(code, HttpHandler.class, "handle", HANDLE, handler("handle" + index), HANDLE, self);
                 code.invokeinterface(Bytecode.typeOf(RouteRegistry.class), "route",
                         MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, ConstantDescs.CD_String,
-                                Bytecode.typeOf(HttpHandler.class)));
+                                SettingGenerator.SETTING.arrayType(), Bytecode.typeOf(HttpHandler.class)));
             }
             code.return_();
+        }
+
+        private void loadSettings(CodeBuilder code, List<ParameterModel.OfValue> values) {
+            code.loadConstant(values.size()).anewarray(SettingGenerator.SETTING);
+            for (int index = 0; index < values.size(); index++) {
+                ParameterModel.OfValue value = values.get(index);
+                SettingGenerator.load(code.dup().loadConstant(index), value.name(), value.type(), Optional.empty());
+                code.aastore();
+            }
         }
 
         private void addHandler(ClassBuilder type, String name, Consumer<CodeBuilder> content) {
@@ -175,9 +192,9 @@ final class RouteGenerator {
 
         /** Passes on the call of the route, which must not happen, nor a body be decoded, if the client rejects the answer. */
         private void encode(CodeBuilder code, RouteModel route, String call) {
-            code.aload(2).aload(1).aload(0).aload(1).aload(2);
+            code.aload(2).aload(1).aload(0).aload(1).aload(2).aload(3);
             Bytecode.lambda(code, Bodies.RouteCall.class, "invoke", MethodTypeDesc.of(RESPONSE), handler(call),
-                    MethodTypeDesc.of(RESPONSE), self, REQUEST, BODIES);
+                    MethodTypeDesc.of(RESPONSE), self, REQUEST, BODIES, VALUES);
             loadCodec(code, route.producesCodec());
             loadType(code, route.responseBodyType());
             code.invokeinterface(BODIES, "encode", MethodTypeDesc.of(RESPONSE, REQUEST, CALL, CODEC, TYPE)).areturn();
@@ -185,25 +202,33 @@ final class RouteGenerator {
 
         private void call(CodeBuilder code, RouteModel route) {
             if (!route.isStatic()) code.aload(0).getfield(self, "controller", controller);
-            for (ParameterModel parameter : route.parameters()) loadArgument(code, parameter, route.consumesCodec());
+            for (ParameterModel parameter : route.parameters()) loadArgument(code, parameter, route);
             MethodTypeDesc descriptor = MethodTypeDesc.of(RESPONSE,
-                    route.parameters().stream().map(parameter -> parameter.type().erasure()).toList());
+                    route.parameters().stream().map(ParameterModel::erasure).toList());
             if (route.isStatic()) code.invokestatic(controller, route.method(), descriptor);
             else code.invokevirtual(controller, route.method(), descriptor);
             code.areturn();
         }
 
-        private void loadArgument(CodeBuilder code, ParameterModel parameter, CodecModel consumes) {
-            switch (parameter.kind()) {
-                case REQUEST -> code.aload(1);
-                case RAW_BYTES -> code.aload(1).invokevirtual(REQUEST, "body", MethodTypeDesc.of(parameter.type().erasure()));
-                case RAW_STRING -> code.aload(1).invokevirtual(REQUEST, "bodyText", MethodTypeDesc.of(ConstantDescs.CD_String));
-                case TYPED_BODY -> {
+        private void loadArgument(CodeBuilder code, ParameterModel parameter, RouteModel route) {
+            switch (parameter) {
+                case ParameterModel.OfRequest _ -> code.aload(1);
+                case ParameterModel.OfValue value -> Bytecode.cast(
+                        code.aload(3).loadConstant(route.values().indexOf(value)).aaload(), value.erasure());
+                case ParameterModel.OfBody body -> loadBody(code, body, route.consumesCodec());
+            }
+        }
+
+        private void loadBody(CodeBuilder code, ParameterModel.OfBody body, CodecModel consumes) {
+            switch (body.kind()) {
+                case BYTES -> code.aload(1).invokevirtual(REQUEST, "body", MethodTypeDesc.of(body.erasure()));
+                case TEXT -> code.aload(1).invokevirtual(REQUEST, "bodyText", MethodTypeDesc.of(ConstantDescs.CD_String));
+                case TYPED -> {
                     code.aload(2).aload(1);
                     loadCodec(code, consumes);
-                    loadType(code, parameter.type());
+                    loadType(code, body.type());
                     code.invokeinterface(BODIES, "decode", MethodTypeDesc.of(ConstantDescs.CD_Object, REQUEST, CODEC, TYPE));
-                    Bytecode.cast(code, parameter.type().erasure());
+                    Bytecode.cast(code, body.erasure());
                 }
             }
         }

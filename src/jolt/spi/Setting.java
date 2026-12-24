@@ -3,9 +3,12 @@ package jolt.spi;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-/** What one component of a configuration record asks for: its name, the type of its value or elements, and its default. */
+/**
+ * What one component of a configuration record, or one value of a request, asks for: its name, the type of its value or
+ * elements, and its default.
+ */
 public record Setting(String name, Type type, Shape shape, Optional<String> defaultText) {
-    /** Whether the component has the value itself, an Optional, or a List. */
+    /** Whether it receives the value itself, an Optional, or a List. */
     public enum Shape { ONE, OPTIONAL, LIST }
 
     public sealed interface Type {

@@ -13,14 +13,20 @@ import java.lang.constant.ConstantDescs;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import javax.lang.model.SourceVersion;
 import jolt.api.Service;
 import jolt.model.Dependency;
 import jolt.model.Position;
+import jolt.spi.Setting;
 import jolt.web.Body;
 import jolt.web.Consumes;
 import jolt.web.Controller;
@@ -29,9 +35,11 @@ import jolt.web.Get;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import jolt.web.Patch;
+import jolt.web.PathValue;
 import jolt.web.Post;
 import jolt.web.Produces;
 import jolt.web.Put;
+import jolt.web.spi.RoutePath;
 import jolt.web.spi.RouteSource;
 
 /** Reads and validates the routes of the controllers of a module. */
@@ -45,6 +53,8 @@ final class RouteReader {
             new RouteAnnotation("PUT", Put.class),
             new RouteAnnotation("PATCH", Patch.class),
             new RouteAnnotation("DELETE", Delete.class));
+    /** The annotations of which every parameter has one, except the request. */
+    private static final List<Class<? extends Annotation>> PARAMETERS = List.of(Body.class, PathValue.class);
 
     private record RouteAnnotation(String httpMethod, Class<? extends Annotation> single) {
         /** The annotation that the compiler writes instead if this one is repeated. */
@@ -53,14 +63,19 @@ final class RouteReader {
 
     private record RouteDeclaration(String httpMethod, String path) {}
 
+    private record Endpoint(String httpMethod, RoutePath path) {}
+
     private final ClassFinder classes;
     private final ModuleErrors errors;
     private final TypeRules rules;
+    private final ConfigurationReader configurations;
     private final PositionReader positions;
 
-    RouteReader(ClassFinder classes, TypeRules rules, PositionReader positions, ModuleErrors errors) {
+    RouteReader(ClassFinder classes, TypeRules rules, ConfigurationReader configurations, PositionReader positions,
+                ModuleErrors errors) {
         this.classes = classes;
         this.rules = rules;
+        this.configurations = configurations;
         this.positions = positions;
         this.errors = errors;
     }
@@ -97,7 +112,7 @@ final class RouteReader {
             List<RouteDeclaration> declarations = routeDeclarations(method);
             if (!declarations.isEmpty()) routes.addAll(validRoutes(method, declarations, defaultConsumes, defaultProduces));
         }
-        routes.sort(Comparator.comparing(RouteModel::path)
+        routes.sort(Comparator.comparing((RouteModel route) -> route.path().toString())
                 .thenComparing(RouteModel::httpMethod).thenComparing(RouteModel::method));
         return List.copyOf(routes);
     }
@@ -122,8 +137,10 @@ final class RouteReader {
         consumes = consumes == null ? defaultConsumes : consumes;
         produces = produces == null ? defaultProduces : produces;
 
-        List<ParameterModel> parameters = parametersOf(method, consumes);
-        if (parameters == null) return List.of();
+        List<Endpoint> endpoints = declarations.stream().flatMap(declaration -> endpointOf(method, declaration).stream()).toList();
+        List<ParameterModel> parameters =
+                parametersOf(method, consumes, endpoints.stream().map(Endpoint::path).distinct().toList());
+        if (parameters.size() < method.parameters().size()) return List.of();
         TypeArg body = response.typeArgs().getFirst();
         BodyType responseBodyType = null;
         if (!isBytes(body)) {
@@ -136,83 +153,105 @@ final class RouteReader {
         }
 
         List<RouteModel> routes = new ArrayList<>();
-        for (RouteDeclaration declaration : declarations) {
-            if (!declaration.path().startsWith("/")) {
-                errors.add(method, "route path must start with '/'");
-                continue;
-            }
-            routes.add(new RouteModel(declaration.httpMethod(), declaration.path(), method.name(), method.isStatic(),
+        for (Endpoint endpoint : endpoints)
+            routes.add(new RouteModel(endpoint.httpMethod(), endpoint.path(), method.name(), method.isStatic(),
                     parameters, consumes, produces, responseBodyType));
-        }
         return routes;
     }
 
-    /** Returns null after reporting why the parameters cannot be passed. */
-    private List<ParameterModel> parametersOf(CompiledMethod method, CodecModel consumes) {
-        List<CompiledParameter> declared = method.parameters();
-        if (declared.size() > 2) {
-            errors.add(method, "route methods accept at most one HttpRequest and one @Body parameter");
-            return null;
+    private Optional<Endpoint> endpointOf(CompiledMethod method, RouteDeclaration declaration) {
+        if (!declaration.path().startsWith("/")) {
+            errors.add(method, "route path must start with '/'");
+            return Optional.empty();
         }
-        boolean hasRequest = false;
-        boolean hasBody = false;
+        RoutePath path = RoutePath.of(declaration.path());
+        Optional<String> problem = problemWith(path);
+        problem.ifPresent(message -> errors.add(method, message));
+        return problem.isPresent() ? Optional.empty() : Optional.of(new Endpoint(declaration.httpMethod(), path));
+    }
+
+    private static Optional<String> problemWith(RoutePath path) {
+        List<String> names = path.parameters();
+        if (path.literals().stream().anyMatch(literal -> literal.contains("{") || literal.contains("}"))
+                || !names.stream().allMatch(SourceVersion::isIdentifier))
+            return Optional.of("the path " + path + " has an invalid parameter: it must be a whole segment with the form {name},"
+                    + " whose name is a Java identifier");
+        return names.stream().filter(name -> names.indexOf(name) < names.lastIndexOf(name)).findFirst()
+                .map(name -> "the path " + path + " has several parameters named " + name);
+    }
+
+    /** Leaves out a parameter after reporting why it cannot be passed. */
+    private List<ParameterModel> parametersOf(CompiledMethod method, CodecModel consumes, List<RoutePath> paths) {
         List<ParameterModel> parameters = new ArrayList<>();
-        for (CompiledParameter parameter : declared) {
-            Signature type = parameter.type();
-            boolean request = type instanceof ClassTypeSig named && named.classDesc().equals(REQUEST);
-            boolean body = parameter.has(Body.class);
-            if (request && body) {
-                errors.add(parameter, "HttpRequest must not be annotated @Body");
-                return null;
-            }
-            if (request) {
-                if (hasRequest) {
-                    errors.add(parameter, "route methods accept only one HttpRequest");
-                    return null;
-                }
-                hasRequest = true;
-                parameters.add(new ParameterModel(ParameterKind.REQUEST, TypeRules.bodyTypeOf(type)));
-                continue;
-            }
-            if (!body) {
-                errors.add(parameter, "non-HttpRequest route parameters must be annotated @Body");
-                return null;
-            }
-            if (hasBody) {
+        Set<Class<?>> found = new HashSet<>();
+        for (CompiledParameter parameter : method.parameters()) {
+            List<Class<? extends Annotation>> annotations = PARAMETERS.stream().filter(parameter::has).toList();
+            if (parameter.erasure().equals(REQUEST)) {
+                if (!annotations.isEmpty())
+                    errors.add(parameter, "an HttpRequest must not have " + nameOf(annotations.getFirst()));
+                else if (!found.add(HttpRequest.class)) errors.add(parameter, "route methods accept only one HttpRequest");
+                else parameters.add(new ParameterModel.OfRequest());
+            } else if (annotations.size() != 1) {
+                errors.add(parameter, "a route parameter must be an HttpRequest, or have exactly one of "
+                        + PARAMETERS.stream().map(RouteReader::nameOf).collect(Collectors.joining(" and ")));
+            } else if (parameter.has(PathValue.class)) {
+                pathValueOf(parameter, paths).ifPresent(parameters::add);
+            } else if (!found.add(Body.class)) {
                 errors.add(parameter, "route methods accept only one @Body parameter");
-                return null;
+            } else {
+                bodyOf(parameter, consumes).ifPresent(parameters::add);
             }
-            hasBody = true;
-            ParameterKind kind = bodyKind(type);
-            if (kind == ParameterKind.TYPED_BODY) {
-                if (!TypeRules.isConcrete(type)) {
-                    errors.add(parameter, "@Body types must not contain unresolved type variables");
-                    return null;
-                }
-                if (consumes == null) {
-                    errors.add(parameter, "typed @Body parameters require @Consumes");
-                    return null;
-                }
-            }
-            if (!rules.isAccessible(type, method.owner().binaryName())) {
-                errors.add(parameter, "@Body types must be accessible from the generated module bootstrap");
-                return null;
-            }
-            parameters.add(new ParameterModel(kind, TypeRules.bodyTypeOf(type)));
         }
         return List.copyOf(parameters);
     }
 
-    private static ParameterKind bodyKind(Signature type) {
+    private static String nameOf(Class<? extends Annotation> annotation) { return "@" + annotation.getSimpleName(); }
+
+    private Optional<ParameterModel> pathValueOf(CompiledParameter parameter, List<RoutePath> paths) {
+        String name = ((AnnotationValue.OfString) parameter.valueOf(PathValue.class).orElseThrow()).stringValue();
+        List<RoutePath> incomplete = paths.stream().filter(path -> !path.parameters().contains(name)).toList();
+        if (!incomplete.isEmpty()) {
+            incomplete.forEach(path -> errors.add(parameter, "the path " + path + " has no parameter named " + name));
+            return Optional.empty();
+        }
+        Optional<ComponentType> type = configurations
+                .typeOf(parameter.type(), parameter.erasure(), parameter.method().owner().binaryName())
+                // A client must not choose files.
+                .filter(found -> found.shape() == Setting.Shape.ONE && found.type() != Setting.Basic.PATH);
+        if (type.isEmpty()) return error(parameter,
+                "a path value must be a String, boolean, int, long, double, Duration, URI, UUID or enum");
+        if (!type.get().constants().map(rules::isAccessible).orElse(true)) return error(parameter,
+                "the enum of a path value must be accessible from the generated module bootstrap");
+        return Optional.of(new ParameterModel.OfValue(name, type.get(), parameter.erasure()));
+    }
+
+    private Optional<ParameterModel> bodyOf(CompiledParameter parameter, CodecModel consumes) {
+        Signature type = parameter.type();
+        BodyKind kind = bodyKind(type);
+        if (kind == BodyKind.TYPED && !TypeRules.isConcrete(type))
+            return error(parameter, "@Body types must not contain unresolved type variables");
+        if (kind == BodyKind.TYPED && consumes == null)
+            return error(parameter, "typed @Body parameters require @Consumes");
+        if (!rules.isAccessible(type, parameter.method().owner().binaryName()))
+            return error(parameter, "@Body types must be accessible from the generated module bootstrap");
+        return Optional.of(new ParameterModel.OfBody(kind, TypeRules.bodyTypeOf(type)));
+    }
+
+    private Optional<ParameterModel> error(CompiledParameter parameter, String message) {
+        errors.add(parameter, message);
+        return Optional.empty();
+    }
+
+    private static BodyKind bodyKind(Signature type) {
         if (type instanceof ArrayTypeSig array && array.componentSignature() instanceof BaseTypeSig base
-                && base.baseType() == 'B') return ParameterKind.RAW_BYTES;
+                && base.baseType() == 'B') return BodyKind.BYTES;
         if (type instanceof ClassTypeSig named && named.classDesc().equals(ConstantDescs.CD_String))
-            return ParameterKind.RAW_STRING;
-        return ParameterKind.TYPED_BODY;
+            return BodyKind.TEXT;
+        return BodyKind.TYPED;
     }
 
     private static boolean isBytes(TypeArg body) {
-        return !TypeRules.isWildcard(body) && bodyKind(((TypeArg.Bounded) body).boundType()) == ParameterKind.RAW_BYTES;
+        return !TypeRules.isWildcard(body) && bodyKind(((TypeArg.Bounded) body).boundType()) == BodyKind.BYTES;
     }
 
     /** Returns null after reporting why the body cannot be converted. */
@@ -280,14 +319,16 @@ final class RouteReader {
     }
 
     private void validateUniqueRoutes(List<ControllerModel> controllers) {
-        Map<String, ControllerModel> owners = new LinkedHashMap<>();
+        Map<String, TreeMap<RoutePath, ControllerModel>> owners = new HashMap<>();
         for (ControllerModel controller : controllers) {
             for (RouteModel route : controller.routes()) {
-                String key = route.httpMethod() + " " + route.path();
-                ControllerModel previous = owners.putIfAbsent(key, controller);
+                TreeMap<RoutePath, ControllerModel> paths =
+                        owners.computeIfAbsent(route.httpMethod(), _ -> new TreeMap<>(RoutePath.BY_PRIORITY));
+                ControllerModel previous = paths.putIfAbsent(route.path(), controller);
                 if (previous != null)
-                    errors.add(controller.bean().origin(), "duplicate route " + key
-                            + " in " + previous.bean().typeName() + " and " + controller.bean().typeName());
+                    errors.add(controller.bean().origin(), RoutePath.duplicate(route.httpMethod(),
+                            paths.floorKey(route.path()), previous.bean().typeName(), route.path(),
+                            controller.bean().typeName()));
             }
         }
     }

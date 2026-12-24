@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -95,6 +96,9 @@ public final class HttpHost {
         HttpRequest request;
         try {
             request = toRequest(exchange);
+        } catch (IllegalArgumentException e) {
+            write(exchange, HttpResponse.text(400, "bad request\n"));
+            return;
         } catch (Throwable e) {
             write(exchange, failed(e));
             return;
@@ -143,14 +147,22 @@ public final class HttpHost {
         }
     }
 
-    /** Reads the whole body first, so that a slow client does not keep a version of the application in use. */
+    /**
+     * Reads the whole body first, so that a slow client does not keep a version of the application in use. Fails with an
+     * IllegalArgumentException if the path is not valid.
+     */
     private static HttpRequest toRequest(HttpExchange exchange) throws IOException {
         return new HttpRequest(
                 exchange.getRequestMethod(),
-                exchange.getRequestURI().getPath(),
+                pathOf(exchange.getRequestURI()),
                 parseQuery(exchange.getRequestURI().getRawQuery()),
                 HttpHeaders.copyOf(exchange.getRequestHeaders()),
                 exchange.getRequestBody().readAllBytes());
+    }
+
+    /** The path as the client sent it. A URI takes the text after two slashes for the name of a host. */
+    private static String pathOf(URI target) {
+        return target.isAbsolute() ? target.getRawPath() : target.toString().split("[?#]", 2)[0];
     }
 
     private static void write(HttpExchange exchange, HttpResponse<byte[]> response) throws IOException {

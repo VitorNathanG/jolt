@@ -61,6 +61,41 @@ class GeneratedRoutesTest extends EngineTest {
         assertEquals("406 not acceptable\n", send("POST", "/number", "41", Map.of("Accept", List.of("text/In"))));
     }
 
+    @Test
+    void pathValuesOfEveryTypeArePassedInTheirPlaces() throws Throwable {
+        writeCodecs();
+        write("base/Level.java", "package base; public enum Level { LOW, HIGH }");
+        write("web/Web.java", """
+                package web;
+                import java.net.URI;
+                import java.time.Duration;
+                import java.util.*;
+                import jolt.web.*;
+                @Controller @Consumes(In.class) public class Web {
+                    @Post("/{text}/{flag}/{small}/{large}/{ratio}/{wait}/{uri}/{id}/{level}/{unused}")
+                    public HttpResponse<byte[]> all(HttpRequest request, @PathValue("level") base.Level level,
+                            @PathValue("text") String text, @PathValue("flag") boolean flag, @PathValue("small") int small,
+                            @Body int body, @PathValue("large") long large, @PathValue("ratio") double ratio,
+                            @PathValue("wait") Duration wait, @PathValue("uri") URI uri, @PathValue("id") UUID id) {
+                        return HttpResponse.text(200, String.join(" ", request.method(), level.name(), text, "" + flag,
+                                "" + small, "" + body, "" + large, "" + ratio, "" + wait, "" + uri, "" + id));
+                    }
+                    @Get("/users/{id}") @Get("/{kind}/of/{id}") @Produces(Out.class)
+                    public static HttpResponse<Long> user(@PathValue("id") long id) { return HttpResponse.ok(id); }
+                    @Get("/{kind}/{name}") public HttpResponse<byte[]> any() { return HttpResponse.text(200, "any"); }
+                }
+                """);
+        engine.initialize();
+
+        String id = "0000000a-000b-000c-000d-00000000000e";
+        assertEquals("200 POST HIGH  a/b  true -1 41 3000000000 0.5 PT1M http://a/b " + id,
+                send("POST", "/%20a%2Fb%20/true/%20-1/3000000000/0.5/PT1M/http:%2F%2Fa%2Fb/" + id + "/HIGH/x", "41",
+                        Map.of("Content-Type", List.of("text/In"))));
+        assertEquals("200 Out 42", send("GET", "/users/42", "", Map.of()));
+        assertEquals("200 Out 42", send("GET", "/7/of/42", "", Map.of()));
+        assertEquals("404 not found\n", send("GET", "/users/x", "", Map.of("Accept", List.of("text/In"))));
+    }
+
     /** The compiler adds a method with the erased parameter, to which it copies the annotations. */
     @Test
     void routeCanImplementAMethodOfAGenericInterface() throws Throwable {

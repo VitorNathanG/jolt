@@ -733,7 +733,7 @@ Route methods must be public and return `HttpResponse<T>`.
 
 ## Routes
 
-Jolt supports exact-path routes with these repeatable annotations:
+Jolt supports routes with these repeatable annotations:
 
 - `@Get`
 - `@Post`
@@ -748,17 +748,38 @@ Jolt automatically uses a matching `GET` route for `HEAD` requests. A request
 to a known path with an unsupported method receives `405 Method Not Allowed`
 and an `Allow` header.
 
-Path parameters are not currently supported. Use exact paths and read query
-values from `HttpRequest`.
+### Path parameters
+
+A segment of a path with the form `{name}` is a parameter. It matches every segment that is not empty:
+
+```java
+@Get("/users/{id}/orders")
+public HttpResponse<byte[]> orders(@PathValue("id") long id) { ... }
+```
+
+- A `@PathValue` can be a `String`, `boolean`, `int`, `long`, `double`, `Duration`, `URI`, `UUID` or enum, in the
+  [format of settings](#types). A request whose value is not valid gets the `404` of an unknown path. Several
+  texts can have the same value: `042`, `+42` and `%2042` are the number 42.
+- The name is a Java identifier and occurs once in the path. It belongs to its route, so another route can use another name at
+  the same place. A method does not need to use every parameter.
+- If several routes match, the one with a literal at the first difference is used: `/users/me` before
+  `/users/{id}`. No other route is tried if a value is not valid. Only routes for the method of the request count, so
+  `DELETE /users/me` calls the route `DELETE /users/{id}` if there is none for `/users/me` itself.
+- Two routes for the same method that differ only in names are duplicates.
+- Write literals as decoded text, such as `/a b` for the request `/a%20b`. A final slash is significant.
+
+A path is divided at its slashes before it is decoded. A `String` can therefore contain `/` from `%2F`, `..` or control
+characters. Do not make it part of a file name without a check.
 
 ## Requests
 
-A route may accept one `HttpRequest`, one `@Body` parameter, both in either
-order, or no parameters.
+A route may accept one `HttpRequest`, one `@Body` parameter and any number of `@PathValue` parameters, in any
+order.
 
 `HttpRequest` provides access to:
 
-- The HTTP method and path.
+- The HTTP method and path. `request.path()` is decoded, so an encoded slash looks like any other. Decide about access with
+  `request.pathSegments()`, which has the decoded text of each segment.
 - Query values. `request.query(name, fallback)` returns the first value of a name, and `request.query()` all
   values of each name in the order of the request. For `?tag=a&tag=b&debug`, `tag` has the values `a` and `b`, and
   `debug` has one empty value.
@@ -1091,7 +1112,7 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - Jolt is a local-development proof of concept, not a production server.
 - [Libraries](#libraries) are downloaded only from Maven Central. Others must be placed by hand.
 - Dependency injection supports singleton beans.
-- Routing uses exact paths and has no path-parameter binding.
+- A path parameter is a whole segment. There are no patterns, and no parameter for the rest of a path.
 - The web component has an interface for codecs but no bundled general-purpose
   serializer.
 - Jolt has no configuration profiles, persistence, security, or state

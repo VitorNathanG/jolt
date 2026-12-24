@@ -6,7 +6,6 @@ import jolt.spi.Dependencies;
 import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
 import jolt.spi.ObjectFactory;
-import jolt.spi.Setting;
 import jolt.spi.Settings;
 
 import java.lang.classfile.ClassBuilder;
@@ -37,7 +36,6 @@ final class BootstrapGenerator {
     private static final ClassDesc DEPENDENCIES = Bytecode.typeOf(Dependencies.class);
     private static final ClassDesc SUPPLIER = Bytecode.typeOf(Supplier.class);
     private static final ClassDesc SETTINGS = Bytecode.typeOf(Settings.class);
-    private static final ClassDesc SETTING = Bytecode.typeOf(Setting.class);
     /** Creates a configuration record from the values of its components. */
     private static final MethodTypeDesc CONSTRUCT =
             MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Object.arrayType());
@@ -186,16 +184,17 @@ final class BootstrapGenerator {
         type.withMethodBody(ModuleModel.factoryOf(index), descriptor, access | ClassFile.ACC_STATIC, code -> {
             loadSettings.accept(code);
             code.loadConstant(configuration.prefix()).loadConstant(configuration.origin().binaryName())
-                    .loadConstant(components.size()).anewarray(SETTING);
+                    .loadConstant(components.size()).anewarray(SettingGenerator.SETTING);
             for (int component = 0; component < components.size(); component++) {
-                loadSetting(code.dup().loadConstant(component), components.get(component));
+                ComponentModel model = components.get(component);
+                SettingGenerator.load(code.dup().loadConstant(component), model.name(), model.type(), model.defaultText());
                 code.aastore();
             }
             Bytecode.lambda(code, Function.class, "apply",
                     MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Object),
                     ownMethod(constructor, CONSTRUCT), CONSTRUCT);
             code.invokeinterface(SETTINGS, "create", MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String,
-                    ConstantDescs.CD_String, SETTING.arrayType(), Bytecode.typeOf(Function.class))).areturn();
+                    ConstantDescs.CD_String, SettingGenerator.SETTING.arrayType(), Bytecode.typeOf(Function.class))).areturn();
         });
         type.withMethodBody(constructor, CONSTRUCT, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, code -> {
             code.new_(configuration.origin().type()).dup();
@@ -204,38 +203,6 @@ final class BootstrapGenerator {
             code.invokespecial(configuration.origin().type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
                     components.stream().map(ComponentModel::erasure).toList())).areturn();
         });
-    }
-
-    private static void loadSetting(CodeBuilder code, ComponentModel component) {
-        code.loadConstant(component.name());
-        switch (component.type().type()) {
-            case Setting.Basic basic -> {
-                loadConstant(code, basic);
-                loadShapeAndDefault(code, component);
-                code.invokestatic(SETTING, "of", MethodTypeDesc.of(SETTING, ConstantDescs.CD_String,
-                        Bytecode.typeOf(Setting.Type.class), Bytecode.typeOf(Setting.Shape.class), ConstantDescs.CD_String));
-            }
-            case Setting.Constants constants -> {
-                ClassDesc type = ClassDesc.of(constants.name());
-                MethodTypeDesc values = MethodTypeDesc.of(type.arrayType());
-                code.loadConstant(constants.name());
-                Bytecode.lambda(code, Supplier.class, "get", MethodTypeDesc.of(ConstantDescs.CD_Object),
-                        MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.STATIC, type, "values", values), values);
-                loadShapeAndDefault(code, component);
-                code.invokestatic(SETTING, "ofConstants", MethodTypeDesc.of(SETTING, ConstantDescs.CD_String,
-                        ConstantDescs.CD_String, SUPPLIER, Bytecode.typeOf(Setting.Shape.class), ConstantDescs.CD_String));
-            }
-        }
-    }
-
-    private static void loadShapeAndDefault(CodeBuilder code, ComponentModel component) {
-        loadConstant(code, component.type().shape());
-        component.defaultText().ifPresentOrElse(code::loadConstant, code::aconst_null);
-    }
-
-    private static void loadConstant(CodeBuilder code, Enum<?> constant) {
-        ClassDesc type = Bytecode.typeOf(constant.getDeclaringClass());
-        code.getstatic(type, constant.name(), type);
     }
 
     /** Local variable 0 has the dependencies. */

@@ -5,6 +5,8 @@ import jolt.model.ObjectModel;
 import jolt.model.Position;
 import jolt.model.SettingModel;
 import jolt.spi.Setting;
+import jolt.web.HttpRequest;
+import jolt.web.spi.RoutePath;
 
 import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
@@ -60,7 +62,7 @@ record ConfigurationModel(CompiledClass origin, String prefix, List<String> inte
 record ComponentModel(String name, ComponentType type, ClassDesc erasure, Optional<String> defaultText,
                       SettingModel setting) {}
 
-/** The type of the values of a component. An enum has the class with its constants. */
+/** The type of the values of a component or of a route parameter. An enum has the class with its constants. */
 record ComponentType(Setting.Type type, Optional<CompiledClass> constants, Setting.Shape shape) {
     Setting settingOf(String name) { return new Setting(name, type, shape, Optional.empty()); }
 }
@@ -137,14 +139,34 @@ record ControllerModel(BeanModel bean, Position position, List<RouteModel> route
 record CodecModel(ClassDesc type, Dependency dependency) {}
 
 /** The codecs and the response body type are null if the route needs none. */
-record RouteModel(String httpMethod, String path, String method, boolean isStatic, List<ParameterModel> parameters,
+record RouteModel(String httpMethod, RoutePath path, String method, boolean isStatic, List<ParameterModel> parameters,
                   CodecModel consumesCodec, CodecModel producesCodec, BodyType responseBodyType) {
     RouteModel { parameters = List.copyOf(parameters); }
+
+    /** The parameters that receive a converted value, in their order. */
+    List<ParameterModel.OfValue> values() {
+        return parameters.stream().filter(ParameterModel.OfValue.class::isInstance).map(ParameterModel.OfValue.class::cast)
+                .toList();
+    }
 }
 
-record ParameterModel(ParameterKind kind, BodyType type) {}
+/** What one parameter of a route receives. */
+sealed interface ParameterModel {
+    ClassDesc erasure();
 
-enum ParameterKind { REQUEST, RAW_BYTES, RAW_STRING, TYPED_BODY }
+    record OfRequest() implements ParameterModel {
+        @Override public ClassDesc erasure() { return Bytecode.typeOf(HttpRequest.class); }
+    }
+
+    record OfBody(BodyKind kind, BodyType type) implements ParameterModel {
+        @Override public ClassDesc erasure() { return type.erasure(); }
+    }
+
+    /** The value of the parameter of the path with this name. */
+    record OfValue(String name, ComponentType type, ClassDesc erasure) implements ParameterModel {}
+}
+
+enum BodyKind { BYTES, TEXT, TYPED }
 
 /** The type of a value, with its signature in class files if a class cannot represent it completely. */
 record BodyType(ClassDesc erasure, Optional<Signature.RefTypeSig> signature) {}
