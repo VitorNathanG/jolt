@@ -149,3 +149,19 @@ second can exceed. A test that expects a refused connection can meet another pro
 Run `make test` again. With `make -j`, do not name another target together with `test`, because both would write the same files.
 
 Impact 4, because the run must be repeated. Frequency 1, because it did not happen in ten runs in a row, nor on Linux with two processors.
+
+## Some long numbers are read more slowly by a JSON codec
+
+A `long` with 19 digits, and a `double` whose digits are more than 2^53 as one integer, such as `0.12345678901234567`, are read with the
+exact conversions of the JDK. The values are correct, but the time is longer than for shorter numbers. Look at it again if a
+profile shows such numbers, for example as identifiers.
+
+Impact 1, because only time is lost. Frequency 4, because some systems use identifiers with 19 digits.
+
+## A library record with a private constructor fails only when it is read
+
+A `JsonCodec` checks that a record is accessible, but not its constructor. Java does not compile a public record with a private
+one, but a class file can have it. Reading then fails with an `IllegalAccessError` instead of an error of the
+compilation. Convert such a record by hand.
+
+Impact 5, because the type cannot be read. Frequency 0, because no compiler is known that creates such records.

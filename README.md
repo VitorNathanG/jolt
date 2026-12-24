@@ -246,8 +246,8 @@ is a parameter, which a method receives with `@PathValue("id") long id`. Likewis
 
 ```java
 @Post("/users")
-@Consumes(JsonCodec.class)
-@Produces(JsonCodec.class)
+@Consumes(UserCodec.class)
+@Produces(UserCodec.class)
 public HttpResponse<User> create(HttpRequest request, @Body CreateUser input) {
     return HttpResponse.ok(new User(input.name()))
             .status(201)
@@ -442,7 +442,7 @@ src/jolt/
   http/                          stable HTTP transport adapter
   api/                           annotations for objects of all applications
   cache/                         cache with limits of size and age
-  json/                          JSON values, their reader and writer
+  json/                          JSON values, and codecs for the types of applications
   spi/                           generated-code/runtime contracts
 test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
@@ -465,8 +465,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Libraries are downloaded only from Maven Central. Others must be placed by hand.
 - Only singleton services are supported.
 - A path parameter is always a whole segment.
-- The web component has an interface for codecs, but no codec for all types. `jolt.json` reads and
-  writes JSON values, which an application converts to its own types.
+- Routes do not use the generated JSON codecs by themselves. A `BodyCodec` of the application can call them.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a
   lambda to a method body recreates the module.
 - Tier 1 does not recompute stored values. After an edit to a method or lambda

@@ -71,6 +71,9 @@ class GeneratedClassesTest {
                 package web;
                 import jolt.web.*;
                 @Controller @Produces(Web.class) public class Web implements BodyCodec {
+                    public enum Color { RED }
+                    public record Part(Color color, java.util.Optional<java.util.List<Long>> sizes) {}
+                    public Web(jolt.json.JsonCodec<java.util.Map<String, Part>> parts, jolt.json.JsonCodec<Color> color) {}
                     @Get("/a") @Get("/b") public HttpResponse<java.util.List<String>> get() { return null; }
                     @Get("/c") public HttpResponse<java.util.Set<String>> other() { return null; }
                     public String mediaType() { return "text/plain"; }
@@ -82,8 +85,8 @@ class GeneratedClassesTest {
         assertEquals(List.of(), compile(Form.DEVELOPMENT, "second", source));
 
         List<Path> classes = CompiledClasses.withDeclaration(directory.resolve("first"));
-        assertTrue(classes.stream().anyMatch(file -> file.endsWith("JoltModuleBootstrap$JoltType1.class")),
-                classes::toString);
+        for (String last : List.of("JoltType1", "JoltJson4"))
+            assertTrue(classes.stream().anyMatch(file -> file.endsWith("JoltModuleBootstrap$" + last + ".class")), classes::toString);
         for (Path file : classes)
             assertArrayEquals(Files.readAllBytes(file),
                     Files.readAllBytes(directory.resolve("second").resolve(directory.resolve("first").relativize(file))),

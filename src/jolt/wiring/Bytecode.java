@@ -45,6 +45,11 @@ final class Bytecode {
         else code.checkcast(type);
     }
 
+    /** Converts the primitive value on the stack to an object. */
+    static void box(CodeBuilder code, ClassDesc primitive) {
+        code.invokestatic(wrapperOf(primitive), "valueOf", MethodTypeDesc.of(wrapperOf(primitive), primitive));
+    }
+
     private static ClassDesc wrapperOf(ClassDesc primitive) {
         return switch (primitive.descriptorString()) {
             case "Z" -> ConstantDescs.CD_Boolean;

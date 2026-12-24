@@ -1,6 +1,7 @@
 package jolt.wiring;
 
 import jolt.config.SettingConverter;
+import jolt.json.JsonCodec;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
@@ -25,10 +26,17 @@ import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
 
 /** One service or controller. */
-record BeanModel(CompiledClass origin, List<String> interfaces, List<DependencyModel> dependencies) {
+record BeanModel(CompiledClass origin, List<String> interfaces, List<ArgumentModel> arguments) {
     BeanModel {
         interfaces = List.copyOf(interfaces);
-        dependencies = List.copyOf(dependencies);
+        arguments = List.copyOf(arguments);
+    }
+
+    List<DependencyModel> dependencies() { return ArgumentModel.dependenciesIn(arguments); }
+
+    /** The parameter of the constructor for a dependency, by its index among all dependencies. */
+    CompiledParameter parameterOf(int dependency) {
+        return origin.constructor().parameters().get(arguments.indexOf(dependencies().get(dependency)));
     }
 
     /** The name of its class in the source. */
@@ -37,7 +45,7 @@ record BeanModel(CompiledClass origin, List<String> interfaces, List<DependencyM
     /** The name of its class at run time. */
     String binaryName() { return origin.binaryName(); }
 
-    ConstructedObject object() { return ConstructedObject.of(binaryName(), binaryName(), interfaces, dependencies); }
+    ConstructedObject object() { return ConstructedObject.of(binaryName(), binaryName(), interfaces, arguments); }
 }
 
 /** An object that generated code creates. */
@@ -73,14 +81,16 @@ record ComponentType(Setting.Type type, Optional<CompiledClass> constants, Setti
     }
 }
 
-/** An object with one dependency for each parameter of its constructor. */
-record ConstructedObject(ObjectModel model, List<DependencyModel> dependencies) implements GeneratedObject {
-    ConstructedObject { dependencies = List.copyOf(dependencies); }
+/** An object with one argument for each parameter of its constructor. */
+record ConstructedObject(ObjectModel model, List<ArgumentModel> arguments) implements GeneratedObject {
+    ConstructedObject { arguments = List.copyOf(arguments); }
 
-    static ConstructedObject of(String type, String origin, List<String> interfaces, List<DependencyModel> dependencies) {
+    static ConstructedObject of(String type, String origin, List<String> interfaces, List<? extends ArgumentModel> arguments) {
         return new ConstructedObject(new ObjectModel(type, origin, interfaces, new ObjectModel.Component(
-                dependencies.stream().map(DependencyModel::dependency).toList())), dependencies);
+                ArgumentModel.dependenciesIn(arguments).stream().map(DependencyModel::dependency).toList())), List.copyOf(arguments));
     }
+
+    List<DependencyModel> dependencies() { return ArgumentModel.dependenciesIn(arguments); }
 
     ClassDesc type() { return ClassDesc.of(model.name()); }
 }
@@ -90,12 +100,26 @@ record ResourceModel(ObjectModel model, CompiledMethod method, List<DependencyMo
     ResourceModel { dependencies = List.copyOf(dependencies); }
 }
 
-/** What one parameter asks for, with what the generated code for it needs. */
-sealed interface DependencyModel {
-    Dependency dependency();
-
+/** What the generated code passes for one parameter. */
+sealed interface ArgumentModel {
     /** The erased type of the parameter. */
     ClassDesc parameterType();
+
+    /** A generated codec. It is no object of the application, so nothing depends on it. */
+    record Codec(JsonType type) implements ArgumentModel {
+        static final ClassDesc TYPE = Bytecode.typeOf(JsonCodec.class);
+
+        @Override public ClassDesc parameterType() { return TYPE; }
+    }
+
+    static List<DependencyModel> dependenciesIn(List<? extends ArgumentModel> arguments) {
+        return arguments.stream().filter(DependencyModel.class::isInstance).map(DependencyModel.class::cast).toList();
+    }
+}
+
+/** An object that one parameter asks for, with what the generated code for it needs. */
+sealed interface DependencyModel extends ArgumentModel {
+    Dependency dependency();
 
     record OnClass(ClassDesc parameterType, Dependency dependency) implements DependencyModel {}
 

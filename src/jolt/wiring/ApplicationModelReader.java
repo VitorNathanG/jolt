@@ -24,13 +24,15 @@ final class ApplicationModelReader {
     private final TypeRules rules;
     private final ReferenceReader references;
     private final ConfigurationReader configurations;
+    private final JsonTypeReader json;
     private final PositionReader positions;
 
     ApplicationModelReader(TypeRules rules, ReferenceReader references, ConfigurationReader configurations,
-                           PositionReader positions, ModuleErrors errors) {
+                           JsonTypeReader json, PositionReader positions, ModuleErrors errors) {
         this.rules = rules;
         this.references = references;
         this.configurations = configurations;
+        this.json = json;
         this.positions = positions;
         this.errors = errors;
     }
@@ -61,9 +63,9 @@ final class ApplicationModelReader {
                 errors.add(type, unclear.get());
                 continue;
             }
-            List<DependencyModel> dependencies = constructorDependencies(type);
-            if (dependencies == null) continue;
-            beans.put(type.binaryName(), new BeanModel(type, List.copyOf(rules.interfacesOf(type)), dependencies));
+            List<ArgumentModel> arguments = constructorArguments(type);
+            if (arguments == null) continue;
+            beans.put(type.binaryName(), new BeanModel(type, List.copyOf(rules.interfacesOf(type)), arguments));
         }
     }
 
@@ -76,7 +78,7 @@ final class ApplicationModelReader {
     }
 
     /** Returns null after reporting why the objects of the class cannot be created. */
-    private List<DependencyModel> constructorDependencies(CompiledClass type) {
+    private List<ArgumentModel> constructorArguments(CompiledClass type) {
         List<CompiledMethod> constructors = type.constructors();
         if (constructors.size() != 1) {
             errors.add(type, "Jolt beans must declare exactly one constructor");
@@ -88,13 +90,29 @@ final class ApplicationModelReader {
             return null;
         }
         TypeVariables variables = TypeVariables.of(constructor);
-        List<DependencyModel> dependencies = new ArrayList<>();
+        List<ArgumentModel> arguments = new ArrayList<>();
         for (CompiledParameter parameter : constructor.parameters()) {
-            DependencyModel dependency = dependencyOf(parameter, variables);
-            if (dependency == null) return null;
-            dependencies.add(dependency);
+            ArgumentModel argument = parameter.erasure().equals(ArgumentModel.Codec.TYPE) && !parameter.has(Direct.class)
+                    ? codecOf(parameter) : dependencyOf(parameter, variables);
+            if (argument == null) return null;
+            arguments.add(argument);
         }
-        return dependencies;
+        return arguments;
+    }
+
+    /** Returns null after reporting why no codec can be generated. */
+    private ArgumentModel codecOf(CompiledParameter parameter) {
+        Optional<Signature> converted = argumentOf(parameter.type()).filter(TypeRules::isConcrete);
+        if (converted.isEmpty()) {
+            errors.add(parameter, "a JsonCodec needs a type argument without wildcards and type variables");
+            return null;
+        }
+        try {
+            return new ArgumentModel.Codec(json.read(converted.get(), parameter.method().owner().binaryName()));
+        } catch (JsonTypeReader.UnsupportedTypeException e) {
+            errors.add(parameter, e.getMessage());
+            return null;
+        }
     }
 
     private DependencyModel dependencyOf(CompiledParameter parameter, TypeVariables variables) {
@@ -174,7 +192,12 @@ final class ApplicationModelReader {
 
     /** The element type if the type is a List with one that is not a wildcard. */
     private static Optional<Signature> listElement(Signature type) {
-        return isList(type) && ((ClassTypeSig) type).typeArgs().stream().findFirst().orElse(null) instanceof
-                TypeArg.Bounded element && !TypeRules.isWildcard(element) ? Optional.of(element.boundType()) : Optional.empty();
+        return isList(type) ? argumentOf(type) : Optional.empty();
+    }
+
+    /** The first type argument if there is one that is not a wildcard. */
+    private static Optional<Signature> argumentOf(Signature type) {
+        return type instanceof ClassTypeSig declared && declared.typeArgs().stream().findFirst().orElse(null) instanceof
+                TypeArg.Bounded argument && !TypeRules.isWildcard(argument) ? Optional.of(argument.boundType()) : Optional.empty();
     }
 }

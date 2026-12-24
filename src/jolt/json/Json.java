@@ -56,7 +56,11 @@ public final class Json {
     /** Like {@link #write}, as UTF-8. */
     public static byte[] writeUtf8(JsonValue value) {
         JsonOutput out = new JsonOutput(256);
-        out.value(Objects.requireNonNull(value, "value"));
+        try {
+            out.value(Objects.requireNonNull(value, "value"));
+        } catch (JsonWriteException failure) {
+            throw failure.complete();
+        }
         return out.toBytes();
     }
 }

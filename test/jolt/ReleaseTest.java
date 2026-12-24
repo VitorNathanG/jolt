@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -102,17 +103,29 @@ class ReleaseTest {
                         public String name() { return "jobs"; }
                     }
                     """,
-            "top/module-info.java", "module top { requires jolt; requires base; }",
+            "top/module-info.java", "module top { requires jolt; requires base; requires money; }",
             "top/Top.java", """
                     package top;
+                    import java.util.List;
+                    import jolt.json.JsonCodec;
+                    import money.Order;
                     @jolt.api.Service public class Top implements AutoCloseable {
                         public void close() {}
-                        public Top(base.User user) { System.out.println("created Top"); }
+                        public Top(JsonCodec<Order> order, base.User user, JsonCodec<List<Order>> orders) {
+                            Order read = order.read("{\\"price\\":{\\"cents\\":5}}");
+                            System.out.println("created Top with " + orders.write(List.of(read, read)));
+                        }
                     }
                     """);
 
+    /** The records that the module {@code top} converts. The generated classes also use the hidden one. */
+    private static final Map<String, String> RECORDS = Map.of(
+            "money/module-info.java", "module money { requires jolt; exports money; }",
+            "money/Order.java", "package money; public record Order(money.hidden.Price price) {}",
+            "money/hidden/Price.java", "package money.hidden; public record Price(int cents) {}");
+
     private static final List<String> CREATED = List.of("created Nested", "created Second", "created Jobs",
-            "created First with second", "created User with jobs jobs [first, second] false -1", "created Top");
+            "created First with second", "created User with jobs jobs [first, second] false -1", "created Top with [{\"price\":{\"cents\":5}},{\"price\":{\"cents\":5}}]");
 
     @TempDir
     private Path directory;
@@ -120,7 +133,9 @@ class ReleaseTest {
     @Test
     void objectsAreConnectedAsInDevelopment() throws Exception {
         Path source = directory.resolve("source");
-        Path jar = JavaProcess.build(directory, WIRING);
+        Map<String, String> sources = new HashMap<>(WIRING);
+        sources.putAll(RECORDS);
+        Path jar = JavaProcess.build(directory, sources);
 
         try (JavaProcess release = JavaProcess.start(directory, "invalid", List.of("-jar", jar.toString()))) {
             assertEquals(0, release.status(), release::log);

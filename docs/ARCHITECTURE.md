@@ -245,7 +245,8 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
   descriptor of the constructor does not show;
 - the supertypes of a bean or configuration record do not name an inner class with a type variable that another one
   hides, because class files do not show which is meant;
-- a constructor parameter with a generic class of the JDK, a library or Jolt has type arguments by which a resource can be selected;
+- a constructor parameter with a generic class of the JDK, a library or Jolt, except `JsonCodec`, has type arguments by which a resource can be selected;
+- the type argument of a `JsonCodec` has no wildcards and type variables, and can be converted;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
@@ -320,7 +321,7 @@ declare for callers, also for overridden declarations, because a caller can know
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
 `@Direct` needs no class: `dependencies.implementation("state.Notifier")`. Neither does one with a generic class of the
-JDK, a library or Jolt, which only a resource can have:
+JDK, a library or Jolt, which, except for `JsonCodec`, only a resource can have:
 `dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
 
 For each controller with routes, there is one more class, and the bootstrap declares an
@@ -364,6 +365,29 @@ A resource is declared with a call of its method, whose result must not be null:
 context.declare("app.Resources#client",
         dependencies -> Objects.requireNonNull(Resources.client(dependencies.require(ClientSettings.class)), "..."));
 ```
+
+A constructor parameter of the type `JsonCodec<X>` is no dependency. The generated code passes a constant,
+`JoltModuleBootstrap$JoltJson0.INSTANCE`. There is one such class for each `JsonCodec` type and each record, enum, `List`, `Map`
+and `Optional` in it, with static methods that call each other directly:
+
+```java
+static Item read(JsonInput in) {
+    int start = in.openObject();
+    // The usual order without white space, whose names are compared as numbers of eight bytes.
+    if (in.passed(0x3A22656D616E22L, 7)) {
+        name = in.string();
+        ...
+    }
+    // What is left, in any order.
+    JsonMembers members = in.members(RECORD, found);
+    ...
+}
+```
+
+`JsonTypeReader` reads the types from signatures and record components in class files. It follows records with a work list, so a record can
+contain itself. Limits for nested type arguments end types that grow without an end. A record with more than 32 components
+is read into an array and written by several methods, because the virtual machine does not compile a method with more than 8000
+bytes of instructions. The classes are the same in a release.
 
 The generated classes are not nestmates, so what they use of each other is package-private.
 If one exceeds a limit of class files, that is a compilation error of the module.
@@ -1143,7 +1167,7 @@ directions:
 | `jolt.reload` | `compile`, `config`, `library`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
-| `jolt.wiring` | `api`, `cache`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
+| `jolt.wiring` | `api`, `cache`, `config`, `json`, `model`, `source`, `spi`, `web`, `web.spi` |
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
 | `jolt.library` | `source` |
@@ -1220,11 +1244,12 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types and resources generated code can use, the texts that select them, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` / `SettingGenerator` | Classes that create and connect objects, those that call routes, and the code for settings in both |
+| `JsonTypeReader` / `JsonGenerator` | Types that a `JsonCodec` converts, and the classes that do it |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.cache` | Cache with limits of size and age, whose calls wait for a running load of their key |
-| `jolt.json` | JSON values, and their reader and writer |
+| `jolt.json` | JSON values, codecs for the types of applications, and the reader and writer of both |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
 | `jolt.web.spi` | Contracts of the router with generated routes, and the paths of routes |
@@ -1267,8 +1292,8 @@ state preservation, or listener downtime.
 ## 17. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
-runs after all objects are created, middleware, exception mappers, a bundled general JSON
-or XML codec, configuration profiles, persistence, or
+runs after all objects are created, middleware, exception mappers, routes that use the generated JSON
+codecs by themselves, an XML codec, configuration profiles, persistence, or
 security. Optional constructor dependencies are intentionally excluded.
 
 Change detection and reloads have these limits:

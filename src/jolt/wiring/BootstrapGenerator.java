@@ -45,6 +45,7 @@ final class BootstrapGenerator {
 
     private final String name;
     private final RouteGenerator routes;
+    private final JsonGenerator json;
     private final List<GeneratedObject> objects;
     private final ModuleModel model;
     private final GeneratedClasses classes = new GeneratedClasses();
@@ -52,8 +53,10 @@ final class BootstrapGenerator {
     private final Map<String, ClassDesc> references = new LinkedHashMap<>();
 
     BootstrapGenerator(String module, List<ConfigurationModel> configurations, List<ResourceModel> resources,
-                       List<BeanModel> beans, List<ControllerModel> controllers) {
+                       List<BeanModel> beans, List<ControllerModel> controllers,
+                       Map<JsonType.OfRecord, List<JsonComponent>> jsonRecords) {
         this.name = ModuleModel.bootstrapOf(module);
+        this.json = new JsonGenerator(module, jsonRecords, classes);
         this.routes = new RouteGenerator(module, controllers, classes);
         this.objects = Stream.of(configurations.stream(), resources.stream(), beans.stream().map(BeanModel::object),
                 routes.objects().stream()).<GeneratedObject>flatMap(part -> part).toList();
@@ -75,6 +78,7 @@ final class BootstrapGenerator {
         classes.add(name, type -> content.accept(
                 type.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER)));
         routes.addClasses();
+        json.addClasses();
         return classes;
     }
 
@@ -130,17 +134,17 @@ final class BootstrapGenerator {
                 dependency instanceof DependencyModel.OnAll ? ConstantDescs.CD_List : ConstantDescs.CD_Object).toList());
     }
 
-    /** Puts the argument for one parameter on the stack, with the erased type of that parameter. */
-    private interface ArgumentLoader {
-        void load(int parameter, DependencyModel dependency);
+    /** Puts a dependency on the stack, with the erased type of its parameter. The index is that among all dependencies. */
+    private interface DependencyLoader {
+        void load(int index, DependencyModel dependency);
     }
 
-    private ArgumentLoader fromContainer(CodeBuilder code) {
+    private DependencyLoader fromContainer(CodeBuilder code) {
         return (_, dependency) -> loadDependency(code, dependency);
     }
 
-    private static ArgumentLoader fromParameters(CodeBuilder code) {
-        return (parameter, dependency) -> Bytecode.cast(code.aload(parameter), dependency.parameterType());
+    private static DependencyLoader fromParameters(CodeBuilder code) {
+        return (index, dependency) -> Bytecode.cast(code.aload(index), dependency.parameterType());
     }
 
     /** The index is that in the model. The called code can declare any exception, also one that others cannot name. */
@@ -154,15 +158,15 @@ final class BootstrapGenerator {
                 }));
     }
 
-    private static void construct(CodeBuilder code, ConstructedObject object, ArgumentLoader loader) {
+    private void construct(CodeBuilder code, ConstructedObject object, DependencyLoader loader) {
         code.new_(object.type()).dup();
-        loadArguments(object.dependencies(), loader);
+        loadArguments(code, object.arguments(), loader);
         code.invokespecial(object.type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
-                object.dependencies().stream().map(DependencyModel::parameterType).toList()));
+                object.arguments().stream().map(ArgumentModel::parameterType).toList()));
     }
 
-    private static void open(CodeBuilder code, ResourceModel resource, ArgumentLoader loader) {
-        loadArguments(resource.dependencies(), loader);
+    private void open(CodeBuilder code, ResourceModel resource, DependencyLoader loader) {
+        loadArguments(code, resource.dependencies(), loader);
         CompiledClass owner = resource.method().owner();
         code.invokestatic(owner.type(), resource.method().name(), resource.method().file().methodTypeSymbol(),
                 owner.isInterface());
@@ -171,9 +175,13 @@ final class BootstrapGenerator {
                         MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Object, ConstantDescs.CD_String));
     }
 
-    private static void loadArguments(List<DependencyModel> dependencies, ArgumentLoader loader) {
-        for (int parameter = 0; parameter < dependencies.size(); parameter++)
-            loader.load(parameter, dependencies.get(parameter));
+    private void loadArguments(CodeBuilder code, List<? extends ArgumentModel> arguments, DependencyLoader loader) {
+        int dependencies = 0;
+        for (ArgumentModel argument : arguments)
+            switch (argument) {
+                case ArgumentModel.Codec(JsonType type) -> json.loadCodec(code, type);
+                case DependencyModel dependency -> loader.load(dependencies++, dependency);
+            }
     }
 
     /** Leaves reading, conversion and errors to the settings, which the given code puts on the stack. */

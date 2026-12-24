@@ -55,6 +55,14 @@ class LibraryApplicationTest {
             }
             """;
 
+    private static final String VERSION = """
+            package driver;
+            import java.util.Optional;
+            public record Version(int major, Optional<Integer> before) {
+                public Version(int major, int before) { this(major, Optional.of(before)); }
+            }
+            """;
+
     private static final String PLUGIN = """
             package driver;
             public class Noisy implements com.sun.source.util.Plugin {
@@ -99,10 +107,13 @@ class LibraryApplicationTest {
                         private final driver.Greeting greeting;
                         private final javax.sql.DataSource source;
                         private final String resources;
+                        private final jolt.json.JsonCodec<driver.Version> versions;
                         public Page(driver.Greeting greeting, javax.sql.DataSource source, driver.Pooled pool,
+                                    jolt.json.JsonCodec<driver.Version> versions,
                                     @jolt.api.Direct base.Named named) {
                             this.greeting = greeting;
                             this.source = source;
+                            this.versions = versions;
                             this.resources = System.identityHashCode(pool) + " " + System.identityHashCode(named);
                         }
                         @Get("/resources") public HttpResponse<byte[]> resources() { return HttpResponse.text(200, resources); }
@@ -112,13 +123,15 @@ class LibraryApplicationTest {
                             long plugins = ServiceLoader.load(com.sun.source.util.Plugin.class).stream().count();
                             return HttpResponse.text(200, String.join(" ", new state.Store().name(), greeting.first(),
                                     greeting.second(), names, "plugins=" + plugins, "timeout=" + source.getLoginTimeout(),
-                                    java.sql.DriverManager.getDriver("jdbc:acme:x").getClass().getName()));
+                                    java.sql.DriverManager.getDriver("jdbc:acme:x").getClass().getName(),
+                                    versions.write(new driver.Version(2, versions.read("{\\"major\\":1}").major()))));
                         }
                     }
                     """);
 
     /** What a request for the page returns. */
-    private static final String PAGE = "source first second ZFirst,AFirst plugins=1 timeout=7 driver.AcmeDriver";
+    private static final String PAGE = "source first second ZFirst,AFirst plugins=1 timeout=7 driver.AcmeDriver"
+            + " {\"major\":2,\"before\":1}";
 
     @TempDir
     private Path directory;
@@ -240,6 +253,7 @@ class LibraryApplicationTest {
                 .newerSource("driver/Greeting.java",
                         "package driver; public interface Greeting { String first(); String second(); }")
                 .source("driver/AcmeDriver.java", DRIVER)
+                .source("driver/Version.java", VERSION)
                 .source("driver/Noisy.java", PLUGIN)
                 .resource("META-INF/services/base.Named", "driver.AFirst")
                 .resource("META-INF/services/java.sql.Driver", "driver.AcmeDriver")

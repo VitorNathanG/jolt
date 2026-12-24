@@ -36,7 +36,7 @@ final class BeanOrderer {
                 dependency.kind() == Dependency.Kind.CLASS && beans.containsKey(dependency.type())
                         ? List.of(dependency.type()) : List.of()).cycle().orElseThrow();
         BeanModel first = beans.get(cycle.names().getFirst());
-        errors.add(first.origin().constructor().parameters().get(cycle.dependency()), cycle.toString());
+        errors.add(first.parameterOf(cycle.dependency()), cycle.toString());
     }
 
     private static boolean appendReadyBeans(Map<String, BeanModel> beans, Set<String> completed,

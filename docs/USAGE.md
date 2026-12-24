@@ -886,8 +886,8 @@ controller or route method.
 
 ```java
 @Controller
-@Consumes(JsonCodec.class)
-@Produces(JsonCodec.class)
+@Consumes(ItemCodec.class)
+@Produces(ItemCodec.class)
 public final class ItemController {
     @Post("/items")
     public HttpResponse<Item> create(@Body CreateItem input) {
@@ -900,8 +900,7 @@ The codec class must implement `BodyCodec` and be registered as a Jolt service.
 Jolt passes complete type information to the codec, including generic payloads
 such as `List<Item>`.
 
-Jolt does not include a codec for all types. An application writes one for its own types, for JSON
-with [`jolt.json`](#json).
+An application writes the `BodyCodec` for its own types, for JSON with [`jolt.json`](#json).
 
 Typed body handling can return:
 
@@ -911,8 +910,73 @@ Typed body handling can return:
 
 ## JSON
 
-`jolt.json` reads and writes JSON. It does not need HTTP. `Json.parse` returns a `JsonValue`, which is a `JsonObject`,
-`JsonArray`, `JsonString`, `JsonNumber`, `JsonBoolean` or `JsonNull`. This codec converts one type:
+`jolt.json` reads and writes JSON. It does not need HTTP. A `JsonCodec` converts the types of an application, and `Json`
+converts texts whose form is not known.
+
+### Your own types
+
+A service or controller gets a `JsonCodec` with a constructor parameter. Jolt generates its code when it compiles the module:
+
+```java
+public record Item(String name, int count, Optional<String> note) {}
+
+@Service
+public final class Catalog {
+    private final JsonCodec<List<Item>> items;
+
+    public Catalog(JsonCodec<List<Item>> items) { this.items = items; }
+
+    public List<Item> read(Path file) throws IOException { return items.read(Files.readAllBytes(file)); }
+
+    public byte[] text(List<Item> values) { return items.writeUtf8(values); }
+}
+```
+
+`read` accepts a `String` or UTF-8 bytes, `write` returns a `String`, and `writeUtf8` returns bytes. Bytes need one conversion
+less. The whole text is in memory. Several threads can use a codec at the same time.
+
+| Type | JSON |
+|---|---|
+| record, also nested, generic, or from another module or a library | object with the names of the components |
+| enum | string with the name of the constant |
+| `String` | string |
+| `boolean`, `int`, `long`, `double` and their wrapper classes | `true` or `false`, number |
+| `BigDecimal` | number with at most 900 digits and a scale from -1000 to 1000 |
+| `UUID`, `URI` | string |
+| `Duration`, `Instant`, `LocalDate` | string such as `PT1.5S`, `2026-01-31T12:00:00Z` or `2026-01-31` |
+| `List<X>` | array |
+| `Map<String, X>` | object |
+| `JsonValue` | any value |
+| `Optional<X>`, only as the type of a component | the value, or no member |
+
+Any other type is an error of the compilation at the parameter, which names the component that has it. A record can contain
+itself only in a `List`, a `Map` or an `Optional`. Type arguments can have at most 20 levels and
+1000 parts, and a module can convert at most 10,000 different records.
+
+When a codec reads:
+
+- Members can have any order. A missing one is an error, unless its component is an `Optional`.
+- `null` makes an `Optional` empty, and is a `JsonNull` for a `JsonValue`. It is an error for all other types.
+- Members that the record does not have are ignored. A misspelled name of an optional member is therefore not noticed.
+- An `int` or `long` accepts `1.0` and `1e2`, but not `1.5`. A `double` rounds.
+- Lists and maps cannot be modified. A map keeps the order of the text.
+- Jolt calls the canonical constructor. If it throws an `IllegalArgumentException`, a `DateTimeException` or a `JsonException`, the
+  text is rejected with the reason `the values are not allowed`. The message of the constructor is left out, because it can contain a
+  value. Other exceptions reach the caller.
+
+A `JsonException` names the place, such as `line 1, column 42, items[2].price: expected a number`. The name of a member of a
+map is replaced by `*`, because it comes from the text.
+
+Texts are written without white space, with the values that the accessors return. `null` in a value, `NaN`, infinity and other values
+without a form in JSON cause a `JsonWriteException`, such as `items[2].name: null`.
+
+Do not store a codec in a [kept resource](#kept-resources). It belongs to the module whose constructor receives it, and would keep its
+replaced classes in memory.
+
+### Values of any form
+
+`Json.parse` returns a `JsonValue`, which is a `JsonObject`,
+`JsonArray`, `JsonString`, `JsonNumber`, `JsonBoolean` or `JsonNull`. This `BodyCodec` converts one type by hand:
 
 ```java
 public record Item(String name, int count) {}
@@ -1254,7 +1318,6 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - [Libraries](#libraries) are downloaded only from Maven Central. Others must be placed by hand.
 - Dependency injection supports singleton beans.
 - A path parameter is a whole segment. There are no patterns, and no parameter for the rest of a path.
-- The web component has an interface for codecs, but no codec for all types. `jolt.json` reads and
-  writes JSON values, which an application converts to its own types.
+- Routes do not use a [`JsonCodec`](#your-own-types) by themselves. A `BodyCodec` of the application can call it.
 - Jolt has no configuration profiles, persistence, security, or state
   migration facilities.
