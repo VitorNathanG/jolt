@@ -34,13 +34,14 @@ class ModuleDeclarationTest {
             "module web { requires state; }  | the module must require jolt",
             "module web { requires jolt; requires jdk.incubator.vector; }"
                     + " | the running process does not have the module jdk.incubator.vector"})
-    void invalidDeclarationIsOneErrorAtTheFile(String declaration, String reason) throws URISyntaxException {
+    void invalidDeclarationIsOneErrorAtItsLine(String declaration, String reason) throws URISyntaxException {
         compileState(STATE, "package state; public class Store {}");
 
         List<String> errors = compile("web",
-                Map.of("module-info.java", declaration, "Web.java", "package web; public class Web {}"), "state");
+                Map.of("module-info.java", "// The module web\n" + declaration,
+                        "Web.java", "package web; public class Web {}"), "state");
 
-        assertOneError(errors, "web/module-info.java", reason);
+        assertOneError(errors, "web/module-info.java:2:", reason);
     }
 
     @Test
@@ -118,13 +119,15 @@ class ModuleDeclarationTest {
 
     @Test
     void classThatIsNotPublicInAnotherPackageCannotBeInjected() throws URISyntaxException {
-        List<String> errors = compile("web", Map.of("Page.java", """
-                package com.acme;
-                @jolt.api.Service public class Page { public Page(Hidden hidden) {} }
-                class Hidden {}
-                """));
+        List<String> errors = compile("web", Map.of(
+                "Page.java", "package web; public class Page {}",
+                "pages/Page.java", """
+                        package com.acme;
+                        @jolt.api.Service public class Page { public Page(Hidden hidden) {} }
+                        class Hidden {}
+                        """));
 
-        assertOneError(errors, "web/Page.java:2:", "an injected class must be accessible from the generated module bootstrap");
+        assertOneError(errors, "web/pages/Page.java:2:", "an injected class must be accessible from the generated module bootstrap");
     }
 
     @ParameterizedTest

@@ -61,6 +61,22 @@ class GeneratedRoutesTest extends EngineTest {
         assertEquals("406 not acceptable\n", send("POST", "/number", "41", Map.of("Accept", List.of("text/In"))));
     }
 
+    /** The compiler adds a method with the erased parameter, to which it copies the annotations. */
+    @Test
+    void routeCanImplementAMethodOfAGenericInterface() throws Throwable {
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                interface Handler<T> { HttpResponse<byte[]> handle(T body); }
+                @Controller public class Web implements Handler<String> {
+                    @Post("/") public HttpResponse<byte[]> handle(@Body String body) { return HttpResponse.text(200, body); }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("200 text", send("POST", "/", "text", Map.of()));
+    }
+
     /** The compiler writes the types of the fields, and reflection reads them, independently of generated code. */
     @Test
     void codecsReceiveTheDeclaredTypes() throws Throwable {

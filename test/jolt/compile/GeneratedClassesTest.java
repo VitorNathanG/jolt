@@ -111,6 +111,12 @@ class GeneratedClassesTest {
     }
 
     @Test
+    void injectedClassCanSatisfySeveralBounds() throws Exception {
+        assertEquals(List.of(), compile(Form.DEVELOPMENT, "out",
+                "package web; @jolt.api.Service public class Web { public <T extends Thread & Runnable> Web(T thread) {} }"));
+    }
+
+    @Test
     void reservedNameCanBeUsedInOtherPackages() throws Exception {
         assertEquals(List.of(), compile(Form.DEVELOPMENT, "out", "package web.pages; class JoltModuleBootstrap {}"));
     }

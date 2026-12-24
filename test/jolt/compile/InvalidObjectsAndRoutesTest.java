@@ -54,6 +54,8 @@ class InvalidObjectsAndRoutesTest {
                     + " | HttpResponse body types must not contain unresolved type variables",
             "@Get(\"/\") @Produces(Codec.class) public HttpResponse<Hidden> get() { return null; }"
                     + " | HttpResponse body types must be accessible from the generated module bootstrap",
+            "@Get(\"/\") @Produces(Codec.class) public HttpResponse<java.util.List<Hidden[]>> get() { return null; }"
+                    + " | HttpResponse body types must be accessible from the generated module bootstrap",
             "@Get(\"/\") public HttpResponse<String> get() { return null; } | typed HttpResponse bodies require @Produces",
             "@Get(\"path\") public HttpResponse<byte[]> get() { return null; } | route path must start with '/'",
             "@Post(\"/\") public HttpResponse<byte[]> post(HttpRequest a, @Body String b, int c) { return null; }"
@@ -91,6 +93,35 @@ class InvalidObjectsAndRoutesTest {
                 """, 5, "duplicate route GET / in web.Web and web.Web");
     }
 
+    @Test
+    void allErrorsAreReportedAtTheNames() throws URISyntaxException {
+        List<String> errors = compile("""
+                @Controller public class Web {
+                    @Get("/") public HttpResponse<byte[]> get() { return null; }
+                    // get(
+                    @Get("/{id}") /* get */
+                    public HttpResponse<byte[]>
+                            get(@Deprecated String
+                                    id) { return null; }
+                    @Get("/x") public String get(HttpRequest request) { return null; }
+                    @Service
+                    public static class Bean { public Bean() {} public Bean(int size) {} }
+                }
+                """).errors();
+
+        String file = "compile error [web] " + directory.resolve("web/Web.java");
+        assertEquals(List.of(
+                file + ":13: error: Jolt beans must declare exactly one constructor\n"
+                        + "    public static class Bean { public Bean() {} public Bean(int size) {} }\n"
+                        + " ".repeat(18) + "^",
+                file + ":10: error: non-HttpRequest route parameters must be annotated @Body\n"
+                        + "                    id) { return null; }\n"
+                        + " ".repeat(20) + "^",
+                file + ":11: error: route methods must return HttpResponse<T>\n"
+                        + "    @Get(\"/x\") public String get(HttpRequest request) { return null; }\n"
+                        + " ".repeat(29) + "^"), errors);
+    }
+
     /** The service is a member of a member of a local class. */
     @Test
     void annotationsInMethodBodiesAreIgnored() throws URISyntaxException {
@@ -98,7 +129,10 @@ class InvalidObjectsAndRoutesTest {
                 public class Web {
                     void run() {
                         class Local {
-                            public static class Member { @Service public static class Bean { public Bean(int size) {} } }
+                            public static class Member {
+                                @Service public static class Bean { public Bean(int size) {} }
+                                @Get("/") public String get() { return null; }
+                            }
                         }
                     }
                 }
