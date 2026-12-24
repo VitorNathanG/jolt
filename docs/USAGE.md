@@ -504,9 +504,10 @@ java -jar /path/to/app.jar
 `java -cp work/jolt.jar jolt.Release <source root> <file.jar>` does the same without
 Make. The JAR needs JDK 25, but not Jolt. An error ends the build with status 1 and
 keeps a JAR that already exists. The build first reports sources that the
-compiler cannot parse at all and those with a missing or reserved package. Without any, it compiles all modules and reports
-their errors, except for modules that depend on one with errors. The JAR cannot be written
-into the source root. Two builds of the same sources with the same JDK and Jolt give identical files.
+compiler cannot parse at all and those with a missing or reserved package. Without any,
+it compiles all modules and reports their errors, except for modules that depend on one
+with errors. Two builds of the same sources with the same JDK and Jolt give identical
+files. The name of the JAR must not end with `.java`.
 
 At its start, the application creates all objects. It then serves its routes on the
 port in `JOLT_HTTP_PORT`, or 8080. If an object cannot be created, or two modules have the

@@ -847,8 +847,9 @@ which has no meaning on a class path.
 
 The build works in a new directory beside the target and moves the finished JAR over the
 target in one step. An interrupted build can leave the directory `.jolt-release-*` behind.
-The compiler writes the sources of the bootstraps there, so a target inside the source root
-is an error: the development loop would read them as a module.
+It contains no Java files, so it is not a module if the target is in the source root. A
+development loop that scans the root while the directory is deleted logs an error and scans
+again.
 
 ### 14.3 Start
 

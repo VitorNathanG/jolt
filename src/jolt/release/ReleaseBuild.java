@@ -41,7 +41,7 @@ public final class ReleaseBuild {
     /** Replaces the target only after everything else succeeded. */
     public void build(String sourceRoot, String targetFile) throws BuildException, IOException {
         Path root = existingRoot(sourceRoot);
-        Path target = targetOutside(root, Path.of(targetFile).toAbsolutePath());
+        Path target = targetFile(Path.of(targetFile).toAbsolutePath());
         SourceRoot.noteAboutLinks(root).ifPresent(notes);
         ApplicationGraph application = read(root);
 
@@ -63,25 +63,15 @@ public final class ReleaseBuild {
         }
     }
 
-    /**
-     * Resolves links in the directory of the target, but not the target, so that a link is replaced itself. The compiler
-     * writes sources beside the target, which would be read as those of a module if they were in the source root.
-     */
-    private static Path targetOutside(Path root, Path target) throws BuildException, IOException {
+    /** Resolves links in the directory of the target, but not the target, so that a link is replaced itself. */
+    private static Path targetFile(Path target) throws BuildException, IOException {
         Path resolved = target.getParent() == null ? target
                 : resolve(target.getParent()).resolve(target.getFileName()).normalize();
         if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS))
             throw new BuildException(List.of("the target is a directory: " + target));
-        if (isBelow(root, resolved))
-            throw new BuildException(List.of("the target must not be in the source root: " + target));
+        if (resolved.toString().endsWith(".java"))
+            throw new BuildException(List.of("the target has the name of a Java source: " + target));
         return resolved;
-    }
-
-    /** Compares directories, because on macOS one can have several paths without a link. */
-    private static boolean isBelow(Path root, Path file) throws IOException {
-        for (Path directory = file.getParent(); directory != null; directory = directory.getParent())
-            if (Files.exists(directory) && Files.isSameFile(directory, root)) return true;
-        return false;
     }
 
     /** Resolves links also after a missing directory, because two dots can lead from it to an existing one. */

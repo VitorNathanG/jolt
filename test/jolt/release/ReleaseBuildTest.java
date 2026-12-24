@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -105,29 +104,27 @@ class ReleaseBuildTest {
         assertTargetIsUnchanged();
     }
 
-    /** Also through a link, in a directory that does not exist, and in one reached from such a directory. */
-    @ParameterizedTest
-    @ValueSource(strings = {"source/app.jar", "link/app.jar", "source/new/directory/app.jar",
-            "missing/../source/app.jar", "missing/../link/app.jar"})
-    void targetInTheSourceRootIsAnError(String path) throws Exception {
+    /** The path also leads through a link, and through a directory that does not exist. */
+    @Test
+    void targetCanBeInAModule() throws Exception {
         write("state/Store.java", STORE);
         Files.createSymbolicLink(directory.resolve("link"), root);
 
-        assertEquals(List.of("the target must not be in the source root: " + directory.resolve(path)),
-                errorsOf(directory.resolve(path).toString()));
-        assertEquals(List.of("state"), filesIn(root));
+        build(directory.resolve("missing/../link/state/app.jar").toString());
+        build(target.toString());
+
+        assertEquals(-1, Files.mismatch(target, root.resolve("state/app.jar")));
+        assertEquals(List.of("Store.java", "app.jar"), filesIn(root.resolve("state")));
+        assertFalse(Files.exists(directory.resolve("missing")));
     }
 
-    /** On macOS, this directory shows the volume that also has the directories of users and temporary files. */
     @Test
-    void targetInTheSourceRootThroughAnotherVolumePathIsAnError() throws Exception {
+    void sourceIsNotReplacedByTheTarget() throws Exception {
         write("state/Store.java", STORE);
-        Path sameRoot = Path.of("/System/Volumes/Data" + root);
-        assumeTrue(Files.isDirectory(sameRoot));
+        String source = root.resolve("state/Store.java").toString();
 
-        assertEquals(List.of("the target must not be in the source root: " + sameRoot.resolve("app.jar")),
-                errorsOf(sameRoot.resolve("app.jar").toString()));
-        assertEquals(List.of("state"), filesIn(root));
+        assertEquals(List.of("the target has the name of a Java source: " + source), errorsOf(source));
+        assertEquals(STORE, Files.readString(root.resolve("state/Store.java")));
     }
 
     @ParameterizedTest
