@@ -119,14 +119,14 @@ class ConfigurationRecordTest {
     @Test
     void defaultNeedsAConfigurationRecord() throws URISyntaxException {
         assertOneError("public record Bean(\n@Default(\"1\") int x) {}", 8,
-                "@Default needs a record with @Config or a query value of a route");
+                "@Default needs a record with @Config or a query, header or cookie value of a route");
     }
 
     /** The compiler does not copy the annotations of components to a constructor that the source has with its parameters. */
     @Test
     void defaultOnlyAtAParameterOfTheConstructorIsAnError() throws URISyntaxException {
         assertOneError("@Config(\"a\") public record Bean(int x) {\npublic Bean(@Default(\"1\") int x) { this.x = x; }\n}", 8,
-                "@Default needs a record with @Config or a query value of a route");
+                "@Default needs a record with @Config or a query, header or cookie value of a route");
     }
 
     @Test

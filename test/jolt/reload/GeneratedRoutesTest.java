@@ -137,13 +137,48 @@ class GeneratedRoutesTest extends EngineTest {
     }
 
     @Test
+    void headerAndCookieValuesAreConvertedByTheTypeOfTheirParameter() throws Throwable {
+        write("web/Web.java", """
+                package web;
+                import java.util.Optional;
+                import jolt.api.Default;
+                import jolt.web.*;
+                @Controller public class Web {
+                    @Get("/tenant") public HttpResponse<byte[]> tenant(@HeaderValue("X-Tenant") String tenant) { return text(tenant); }
+                    @Get("/count") public HttpResponse<byte[]> count(@HeaderValue("X-Count") @Default("7") int count) { return text(count); }
+                    @Get("/theme") public HttpResponse<byte[]> theme(@CookieValue("theme") Optional<String> theme) { return text(theme); }
+                    @Get("/size") public HttpResponse<byte[]> size(@CookieValue("size") int size) { return text(size); }
+                    @Get("/maybe") public HttpResponse<byte[]> maybe(@CookieValue("size") Optional<Integer> size) { return text(size); }
+                    private static HttpResponse<byte[]> text(Object value) { return HttpResponse.text(200, "" + value); }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("400 the header X-Tenant is missing\n", send("GET", "/tenant", "", Map.of()));
+        assertEquals("200 a", send("GET", "/tenant", "", Map.of("x-tenant", List.of("a", "b"))));
+        assertEquals("200 ", send("GET", "/tenant", "", Map.of("X-Tenant", List.of(""))));
+        assertEquals("200 7", send("GET", "/count", "", Map.of()));
+        assertEquals("200 1", send("GET", "/count", "", Map.of("X-Count", List.of("1"))));
+        assertEquals("400 the header X-Count is not valid\n", send("GET", "/count", "", Map.of("X-Count", List.of(""))));
+
+        assertEquals("200 Optional.empty", send("GET", "/theme", "", cookies("Theme=a; theme")));
+        assertEquals("200 Optional[]", send("GET", "/theme", "", cookies("theme=")));
+        assertEquals("200 Optional[\"a=%20\"]", send("GET", "/theme", "", cookies("size=1", "x;\ttheme = \"a=%20\" ;theme=b", "theme=c")));
+        assertEquals("400 the cookie size is missing\n", send("GET", "/size", "", Map.of()));
+        assertEquals("400 the cookie size is not valid\n", send("GET", "/size", "", cookies("size=")));
+        assertEquals("400 the cookie size is not valid\n", send("GET", "/maybe", "", cookies("size=x")));
+    }
+
+    private static Map<String, List<String>> cookies(String... headers) { return Map.of("Cookie", List.of(headers)); }
+
+    @Test
     void severalValuesArePassedInTheirPlacesOrTheFirstMistakeIsAnswered() throws Throwable {
         writeCodecs();
         write("web/Web.java", """
                 package web;
                 import jolt.web.*;
                 @Controller @Consumes(In.class) @Produces(Out.class) public class Web {
-                    @Post("/{id}") public HttpResponse<String> all(@Body int body, @QueryValue("b") int b, @QueryValue("a") int a,
+                    @Post("/{id}") public HttpResponse<String> all(@Body int body, @HeaderValue("b") int b, @QueryValue("a") int a,
                             @PathValue("id") int id) {
                         throw new IllegalStateException("called");
                     }
@@ -158,11 +193,10 @@ class GeneratedRoutesTest extends EngineTest {
         assertEquals("200 1 2 3", send("GET", "/2", "", Map.of("a", List.of("3"), "b", List.of("1")), Map.of()));
         Map<String, List<String>> unacceptable = Map.of("Accept", List.of("text/In"));
         assertEquals("404 not found\n", send("POST", "/x", "", Map.of(), unacceptable));
-        assertEquals("400 the query parameter b is missing\n", send("POST", "/1", "", Map.of("a", List.of("x")), unacceptable));
-        assertEquals("400 the query parameter a is not valid\n",
-                send("POST", "/1", "", Map.of("a", List.of("x"), "b", List.of("1")), unacceptable));
-        assertEquals("406 not acceptable\n",
-                send("POST", "/1", "", Map.of("a", List.of("1"), "b", List.of("1")), unacceptable));
+        assertEquals("400 the header b is missing\n", send("POST", "/1", "", Map.of("a", List.of("x")), unacceptable));
+        Map<String, List<String>> withB = Map.of("Accept", List.of("text/In"), "b", List.of("1"));
+        assertEquals("400 the query parameter a is not valid\n", send("POST", "/1", "", Map.of("a", List.of("x")), withB));
+        assertEquals("406 not acceptable\n", send("POST", "/1", "", Map.of("a", List.of("1")), withB));
     }
 
     /** The compiler adds a method with the erased parameter, to which it copies the annotations. */

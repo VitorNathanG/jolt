@@ -54,7 +54,7 @@ public final class Router {
         }
         RegisteredRoute route = match.get().route();
         try {
-            Object[] values = RequestValues.convert(route.values(), route.path(), match.get().texts(), request);
+            Object[] values = new RequestValues(route.path(), match.get().texts(), request).convert(route.values());
             HttpResponse<byte[]> response = route.handler().handle(request, bodies, values);
             if (response == null || response.body() == null)
                 throw new IllegalStateException("route returned a null raw response or body");

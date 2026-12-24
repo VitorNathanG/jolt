@@ -78,11 +78,12 @@ and body formats are described by annotations:
 - `@Service` marks an application singleton.
 - `@Controller` marks an HTTP endpoint singleton.
 - Repeatable `@Get`, `@Post`, `@Put`, `@Patch`, and `@Delete` map controller methods.
-- `@Body` marks a typed request-body parameter, and `@PathValue` and `@QueryValue` one that receives a converted
-  value of the path or the query.
+- `@Body` marks a typed request-body parameter, and `@PathValue`, `@QueryValue`, `@HeaderValue` and
+  `@CookieValue` one that receives a converted value of that part of the request.
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 - `@Direct` asks for the implementation of an interface instead of a reference.
-- `@Config` marks a record that receives settings, and `@Default` gives one of them, or a query value, a default.
+- `@Config` marks a record that receives settings, and `@Default` gives one of them, or a query,
+  header or cookie value, a default.
 - `@Kept` marks a static method that opens a resource, which survives the replacement of its module.
 
 Dependencies are public constructor parameters. `ModuleWiring`
@@ -259,8 +260,8 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
 - no two routes of a compilation module match the same requests with the same priority;
 - route methods return `HttpResponse<T>`;
 - route methods accept at most one `HttpRequest` and one `@Body` parameter, path values that
-  all their paths have, and query values, both with supported types;
-- `@Default` belongs to a component of a configuration record or to a single query value, and can be converted;
+  all their paths have, and query, header and cookie values, all with supported types;
+- `@Default` belongs to a component of a configuration record or to a single query, header or cookie value, and can be converted;
 - typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
 `ModuleWiring` itself rejects classes with a name that is reserved for generated ones.
@@ -346,8 +347,8 @@ invocation. The body is decoded inside the call that `encode` makes, so after th
 accepted the format of the response. For each parameterized payload type there is a subclass of
 `TypeRef`, `JoltModuleBootstrap$JoltType0`, whose signature reflection reads.
 
-A `RequestValue` describes a value of the path or the query with a `Setting`, as for a component of a configuration record. The router converts all
-values of a request before it calls the handler, which takes each from its place in `values` and casts it.
+A `RequestValue` describes a value of the path, the query, a header or a cookie with a `Setting`, as
+for a component of a configuration record. The router converts all values of a request before it calls the handler, which takes each from its place in `values` and casts it.
 
 A configuration record is declared with its settings. `Settings` reads them, and calls the
 constructor only if all are valid, so generated code needs no branches:
@@ -588,7 +589,7 @@ reference to a router, so an old one does not stay reachable.
 
 The routes of each method are sorted by their segments, with a parameter after every literal. `Router.dispatch` takes the
 first one that matches, converts its values with `RequestValues` and makes one interface call. A path value that is not valid gives
-`404`, and a query value that is missing or not valid `400`.
+`404`, and any other that is missing or not valid `400`.
 `HEAD` falls back to the corresponding `GET` handler; the HTTP adapter omits
 the response body. A known path with an unsupported method returns `405` and an
 `Allow` header that includes implicit `HEAD`. `NegotiatedBodies` validates request
@@ -748,7 +749,7 @@ Request handling:
 HttpExchange
   -> read the whole body into a stable HttpRequest
   -> take the published snapshot
-  -> Router lookup and conversion of the path and query values
+  -> Router lookup and conversion of the request values
   -> direct HttpHandler invocation
   -> stable HttpResponse
   -> write exchange
@@ -1255,7 +1256,7 @@ state preservation, or listener downtime.
 ## 17. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
-runs after all objects are created, typed header and cookie values, middleware, exception mappers, a bundled general JSON
+runs after all objects are created, middleware, exception mappers, a bundled general JSON
 or XML codec, configuration profiles, persistence, or
 security. Optional constructor dependencies are intentionally excluded.
 

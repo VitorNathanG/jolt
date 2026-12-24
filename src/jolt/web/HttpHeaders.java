@@ -63,6 +63,11 @@ public final class HttpHeaders {
         return Map.copyOf(copy);
     }
 
+    /** Whether a header can have the name. A cookie can have the same names. */
+    public static boolean isName(String text) {
+        return !text.isEmpty() && text.chars().allMatch(HttpHeaders::tokenCharacter);
+    }
+
     private static String key(String name) {
         return Objects.requireNonNull(name, "name").toLowerCase(Locale.ROOT);
     }
@@ -76,8 +81,7 @@ public final class HttpHeaders {
     }
 
     private static void validateName(String name) {
-        if (name.isEmpty() || !name.chars().allMatch(HttpHeaders::tokenCharacter))
-            throw new IllegalArgumentException("invalid HTTP header name: " + name);
+        if (!isName(name)) throw new IllegalArgumentException("invalid HTTP header name: " + name);
     }
 
     private static boolean tokenCharacter(int character) {

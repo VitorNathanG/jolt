@@ -37,7 +37,7 @@ Application classes are ordinary named Java types. Annotations
 describe singleton roles and HTTP routes, while public constructors describe
 dependencies. After Jolt's in-process `javac` task, Jolt reads them from the class files and
 generates direct `new` calls, typed dependency lookups, and direct route calls.
-Runtime request dispatch is a route-table lookup and the conversion of path and query values,
+Runtime request dispatch is a route-table lookup and the conversion of request values,
 followed by an `HttpHandler` interface call.
 
 > Jolt remains a focused PoC, not a production application server. See
@@ -241,8 +241,8 @@ Annotate a public concrete class with `@Controller`. It follows the same
 constructor rules as a service. Repeatable `@Get`, `@Post`, `@Put`, `@Patch`,
 and `@Delete` annotations map public methods by method and path. A segment such as `{id}`
 is a parameter, which a method receives with `@PathValue("id") long id`. Likewise,
-`@QueryValue("page") @Default("1") int page` receives a value of the query. A route also
-accepts at most one `HttpRequest` and one `@Body` parameter, in any order:
+`@QueryValue("page") @Default("1") int page` receives a value of the query, and
+`@HeaderValue` and `@CookieValue` one of a header or cookie. A route also accepts at most one `HttpRequest` and one `@Body` parameter, in any order:
 
 ```java
 @Post("/users")
@@ -462,7 +462,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Exports are checked when a module is compiled, not at run time.
 - Libraries are downloaded only from Maven Central. Others must be placed by hand.
 - Only singleton services are supported.
-- Header and cookie values have no typed binding, and a path parameter is always a whole segment.
+- A path parameter is always a whole segment.
 - The web component has an interface for codecs but no general JSON or XML
   implementation.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a

@@ -773,8 +773,8 @@ characters. Do not make it part of a file name without a check.
 
 ## Requests
 
-A route may accept one `HttpRequest`, one `@Body` parameter and any number of `@PathValue` and `@QueryValue`
-parameters, in any order.
+A route may accept one `HttpRequest`, one `@Body` parameter and any number of `@PathValue`, `@QueryValue`,
+`@HeaderValue` and `@CookieValue` parameters, in any order.
 
 ### Query values
 
@@ -791,16 +791,35 @@ public HttpResponse<byte[]> orders(@QueryValue("status") List<Status> statuses,
 - An empty value, or one that has only spaces, counts as missing, because a form sends every field. A `List` leaves it
   out. For a `String` and a `List<String>`, it is a value like any other, so `?name=` does not use the default.
 - A missing value is the `@Default`, an empty `Optional` or an empty `List`. Otherwise the answer is `400` with the text
-  `the query parameter page is missing`. For a value that is not valid, it is `the query parameter page is not valid`, also if there is a
-  default.
-- The compilation checks the text of a default. An `Optional` or a `List` cannot have one, and `@Default` at any
-  other parameter is a compilation error.
-- Mistakes in the path are answered first, then those in the query in the order of the parameters, and then those in
-  the headers `Accept` and `Content-Type` and in the body.
+  `the query parameter page is missing`. For a value that is not valid, it is `the query parameter page is not valid`,
+  also if there is a default.
+- The compilation checks the text of a default. An `Optional` or a `List` cannot have one. `@Default` at a
+  parameter that is not a query, header or cookie value is a compilation error.
+- Mistakes in the path are answered first, then those in the query, headers and cookies in the order of the
+  parameters, and then those in the headers `Accept` and `Content-Type` and in the body.
 - A checkbox without a `value` sends `on`, which is not a `boolean`. Give it the value `true`, and the parameter
   `@Default("false")`.
 
 The fields of a form that is sent with `POST` are in the body, not in the query.
+
+### Header and cookie values
+
+```java
+@Get("/dashboard")
+public HttpResponse<byte[]> dashboard(@HeaderValue("X-Tenant") String tenant,
+                                      @CookieValue("theme") @Default("LIGHT") Theme theme) { ... }
+```
+
+They follow the rules of query values, with answers such as `the header X-Tenant is missing` and
+`the cookie theme is not valid`. These rules differ:
+
+- They cannot be a `List`. A proxy can join several headers with one name. `request.headers().all(name)` has the values as
+  they arrived.
+- An empty value does not count as missing. For a type other than `String` the answer is `400`, also with a `@Default` or
+  in an `Optional`.
+- The case of the name of a header does not matter, but that of a cookie does.
+- The value of a cookie is not decoded, and quotes around it stay. Spaces around it are removed. The server reads each byte of a header as one
+  character, so other characters than ASCII must be encoded by the client.
 
 ### The complete request
 

@@ -33,7 +33,7 @@ final class ConfigurationReader {
     /** The JVM sets properties that begin with these, some of them only on some machines. */
     private static final Set<String> JVM_PREFIXES = Set.of("file", "ftp", "http", "https", "java", "jdk", "line", "native",
             "os", "path", "stderr", "stdin", "stdout", "sun", "user");
-    static final String MISPLACED_DEFAULT = "@Default needs a record with @Config or a query value of a route";
+    static final String MISPLACED_DEFAULT = "@Default needs a record with @Config or a query, header or cookie value of a route";
     private static final String FRAMEWORK_VARIABLES = "JOLT_";
     private static final ClassDesc OPTIONAL = Bytecode.typeOf(Optional.class);
     private static final Map<ClassDesc, Basic> OBJECTS = Map.of(ConstantDescs.CD_String, Basic.STRING,

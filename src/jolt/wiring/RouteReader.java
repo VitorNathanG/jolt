@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -30,8 +31,11 @@ import jolt.spi.Setting;
 import jolt.web.Body;
 import jolt.web.Consumes;
 import jolt.web.Controller;
+import jolt.web.CookieValue;
 import jolt.web.Delete;
 import jolt.web.Get;
+import jolt.web.HeaderValue;
+import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import jolt.web.Patch;
@@ -56,7 +60,8 @@ final class RouteReader {
             new RouteAnnotation("PATCH", Patch.class),
             new RouteAnnotation("DELETE", Delete.class));
     /** The annotations of which every parameter has one, except the request. */
-    private static final List<Class<? extends Annotation>> PARAMETERS = List.of(Body.class, PathValue.class, QueryValue.class);
+    private static final List<Class<? extends Annotation>> PARAMETERS = List.of(Body.class, PathValue.class, QueryValue.class,
+            HeaderValue.class, CookieValue.class);
     private static final String VALUE_TYPES = "String, boolean, int, long, double, Duration, URI, UUID or enum";
 
     private record RouteAnnotation(String httpMethod, Class<? extends Annotation> single) {
@@ -197,12 +202,16 @@ final class RouteReader {
                 else if (!found.add(HttpRequest.class)) errors.add(parameter, "route methods accept only one HttpRequest");
                 else parameters.add(new ParameterModel.OfRequest());
             } else if (annotations.size() != 1) {
-                errors.add(parameter, "a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue and"
-                        + " @QueryValue");
+                errors.add(parameter, "a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue,"
+                        + " @QueryValue, @HeaderValue and @CookieValue");
             } else if (parameter.has(PathValue.class)) {
                 pathValueOf(parameter, paths).ifPresent(parameters::add);
             } else if (parameter.has(QueryValue.class)) {
-                queryValueOf(parameter).ifPresent(parameters::add);
+                valueOf(parameter, RequestValue.Source.QUERY, QueryValue.class).ifPresent(parameters::add);
+            } else if (parameter.has(HeaderValue.class)) {
+                valueOf(parameter, RequestValue.Source.HEADER, HeaderValue.class).ifPresent(parameters::add);
+            } else if (parameter.has(CookieValue.class)) {
+                valueOf(parameter, RequestValue.Source.COOKIE, CookieValue.class).ifPresent(parameters::add);
             } else if (parameter.has(Default.class)) {
                 errors.add(parameter, ConfigurationReader.MISPLACED_DEFAULT);
             } else if (!found.add(Body.class)) {
@@ -230,23 +239,30 @@ final class RouteReader {
                 Optional.empty()));
     }
 
-    private Optional<ParameterModel> queryValueOf(CompiledParameter parameter) {
-        String name = parameter.textOf(QueryValue.class).orElseThrow();
-        if (name.isEmpty()) return error(parameter, "the name of a query value must not be empty");
-        Optional<ComponentType> found = valueTypeOf(parameter);
-        if (found.isEmpty())
-            return error(parameter, "a query value must be a " + VALUE_TYPES + ", or a List or Optional of one of these");
+    /** A value that a request can lack. */
+    private Optional<ParameterModel> valueOf(CompiledParameter parameter, RequestValue.Source source,
+                                             Class<? extends Annotation> annotation) {
+        boolean query = source == RequestValue.Source.QUERY;
+        String term = source.name().toLowerCase(Locale.ROOT);
+        String name = parameter.textOf(annotation).orElseThrow();
+        if (query && name.isEmpty()) return error(parameter, "the name of a query value must not be empty");
+        if (!query && !HttpHeaders.isName(name))
+            return error(parameter, "\"" + name + "\" is not a valid " + term + " name");
+        // A proxy can join several headers with one name, so a List could not have their values reliably.
+        Optional<ComponentType> found = valueTypeOf(parameter).filter(type -> query || type.shape() != Setting.Shape.LIST);
+        if (found.isEmpty()) return error(parameter, "a " + term + " value must be a " + VALUE_TYPES
+                + (query ? ", or a List or Optional of one of these" : ", or an Optional of one of these"));
         ComponentType type = found.get();
-        if (!isAccessible(type))
-            return error(parameter, "the enum of a query value must be accessible from the generated module bootstrap");
+        if (!isAccessible(type)) return error(parameter,
+                "the enum of a " + term + " value must be accessible from the generated module bootstrap");
         Optional<String> defaultText = parameter.textOf(Default.class);
         if (defaultText.isPresent() && type.shape() != Setting.Shape.ONE)
             return error(parameter, type.shape() == Setting.Shape.LIST ? "a List of query values cannot have a default"
                     : "an Optional cannot have a default");
         Optional<String> problem = defaultText.flatMap(text -> type.problemWithDefault(name, text));
         if (problem.isPresent())
-            return error(parameter, "the default of the query parameter " + name + " " + problem.get());
-        return Optional.of(new ParameterModel.OfValue(RequestValue.Source.QUERY, name, type, parameter.erasure(), defaultText));
+            return error(parameter, "the default of " + source.describe(name) + " " + problem.get());
+        return Optional.of(new ParameterModel.OfValue(source, name, type, parameter.erasure(), defaultText));
     }
 
     /** The type of a parameter that a text can have. A client must not choose files, so a Path cannot. */

@@ -191,15 +191,18 @@ class ReleaseTest {
 
     @Test
     void requestsRunConcurrently() throws Exception {
-        Path jar = build(write("source", Map.of("web/Web.java", """
+        Path jar = build(write("source", Map.of("base/Level.java", "package base; public enum Level { LOW, HIGH }", "web/Web.java", """
                 package web;
+                import java.util.Optional;
                 import java.util.concurrent.*;
                 import jolt.web.*;
                 @Controller public class Web {
                     private final CyclicBarrier barrier = new CyclicBarrier(2);
-                    @Get("/{number}") public HttpResponse<byte[]> meet(@PathValue("number") int number) throws Exception {
+                    @Get("/{number}") public HttpResponse<byte[]> meet(@PathValue("number") int number,
+                            @QueryValue("level") base.Level level, @HeaderValue("X-Name") String name,
+                            @CookieValue("size") Optional<Integer> size) throws Exception {
                         barrier.await(10, TimeUnit.SECONDS);
-                        return HttpResponse.text(200, "met " + number);
+                        return HttpResponse.text(200, String.join(" ", "met", "" + number, "" + level, name, "" + size));
                     }
                 }
                 """)), "app.jar");
@@ -207,10 +210,10 @@ class ReleaseTest {
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
              HttpClient client = HttpClient.newHttpClient()) {
             process.await("HTTP ready at ");
-            var first = client.sendAsync(process.request("/1").build(), BodyHandlers.ofString());
-            var second = client.sendAsync(process.request("/2").build(), BodyHandlers.ofString());
-            assertEquals("met 1", first.get().body(), process::log);
-            assertEquals("met 2", second.get().body(), process::log);
+            var first = client.sendAsync(process.request("/1?level=HIGH").header("X-Name", "a").header("Cookie", "size=3").build(), BodyHandlers.ofString());
+            var second = client.sendAsync(process.request("/2?level=LOW").header("X-Name", "b").build(), BodyHandlers.ofString());
+            assertEquals("met 1 HIGH a Optional[3]", first.get().body(), process::log);
+            assertEquals("met 2 LOW b Optional.empty", second.get().body(), process::log);
         }
     }
 

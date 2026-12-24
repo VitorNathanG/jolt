@@ -58,7 +58,6 @@ nor the recreation of a module.
 
 ### Programming model
 
-- [ ] Add typed header and cookie binding.
 - [ ] Build Jolt's own JSON support, kept separate from the web component.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,
   inheritance, fallback behavior, ownership, and mapper failure.

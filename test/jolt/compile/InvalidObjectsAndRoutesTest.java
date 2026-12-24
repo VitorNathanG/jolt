@@ -64,9 +64,9 @@ class InvalidObjectsAndRoutesTest {
             "@Post(\"/\") public HttpResponse<byte[]> post(@Body HttpRequest a) { return null; }"
                     + " | an HttpRequest must not have @Body",
             "@Post(\"/\") public HttpResponse<byte[]> post(String a) { return null; }"
-                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue and @QueryValue",
+                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue, @QueryValue, @HeaderValue and @CookieValue",
             "@Post(\"/{a}\") public HttpResponse<byte[]> post(@Body @PathValue(\"a\") String a) { return null; }"
-                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue and @QueryValue",
+                    + " | a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue, @QueryValue, @HeaderValue and @CookieValue",
             "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") HttpRequest a) { return null; }"
                     + " | an HttpRequest must not have @PathValue",
             "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") java.nio.file.Path a) { return null; }"
@@ -92,11 +92,19 @@ class InvalidObjectsAndRoutesTest {
             "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") @Default(\"x\") String a) { return null; }"
                     + " | a path value cannot have a default",
             "@Get(\"/\") public HttpResponse<byte[]> get(@Default(\"x\") HttpRequest a) { return null; }"
-                    + " | @Default needs a record with @Config or a query value of a route",
+                    + " | @Default needs a record with @Config or a query, header or cookie value of a route",
             "@Get(\"/\") public HttpResponse<byte[]> get(@Body @Default(\"x\") String a) { return null; }"
-                    + " | @Default needs a record with @Config or a query value of a route",
-            "public void run(@Default(\"x\") String a) {} | @Default needs a record with @Config or a query value of a route",
-            "public Web(@Default(\"x\") Codec a) {} | @Default needs a record with @Config or a query value of a route",
+                    + " | @Default needs a record with @Config or a query, header or cookie value of a route",
+            "public void run(@Default(\"x\") String a) {} | @Default needs a record with @Config or a query, header or cookie value of a route",
+            "public Web(@Default(\"x\") Codec a) {} | @Default needs a record with @Config or a query, header or cookie value of a route",
+            "@Get(\"/\") public HttpResponse<byte[]> get(@HeaderValue(\"X Tenant\") String a) { return null; }"
+                    + " | \"X Tenant\" is not a valid header name",
+            "@Get(\"/\") public HttpResponse<byte[]> get(@CookieValue(\"\") String a) { return null; }"
+                    + " | \"\" is not a valid cookie name",
+            "@Get(\"/\") public HttpResponse<byte[]> get(@HeaderValue(\"a\") java.util.List<String> a) { return null; }"
+                    + " | a header value must be a String, boolean, int, long, double, Duration, URI, UUID or enum, or an Optional of one of these",
+            "@Get(\"/\") public HttpResponse<byte[]> get(@CookieValue(\"a\") @Default(\"x\") int a) { return null; }"
+                    + " | the default of the cookie a is not a valid int",
             "@Get(\"/{a}/{a}\") public HttpResponse<byte[]> get() { return null; }"
                     + " | the path /{a}/{a} has several parameters named a",
             "@Post(\"/\") public HttpResponse<byte[]> post(@Body int a) { return null; }"
@@ -167,7 +175,7 @@ class InvalidObjectsAndRoutesTest {
                 file + ":13: error: Jolt beans must declare exactly one constructor\n"
                         + "    public static class Bean { public Bean() {} public Bean(int size) {} }\n"
                         + " ".repeat(18) + "^",
-                file + ":10: error: a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue and @QueryValue\n"
+                file + ":10: error: a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue, @QueryValue, @HeaderValue and @CookieValue\n"
                         + "                    id) { return null; }\n"
                         + " ".repeat(20) + "^",
                 file + ":11: error: route methods must return HttpResponse<T>\n"
