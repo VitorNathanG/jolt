@@ -11,6 +11,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import jolt.library.FixedAnswerServer;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
 import org.junit.jupiter.api.Test;
@@ -180,6 +181,24 @@ class LibraryApplicationTest {
             assertEquals(1, process.status(), process::log);
             assertTrue(process.log().contains("libraries need the agent: start java with -javaagent:jolt.jar"), process::log);
             assertFalse(process.log().contains("has no checksum"), process::log);
+        }
+    }
+
+    /** The proxy rejects the connection, so the test needs no network. */
+    @Test
+    void missingLibraryIsRequestedFromMavenCentral() throws Exception {
+        try (var proxy = new FixedAnswerServer("403 Forbidden\nContent-Length: 0", new byte[0], false);
+             JavaProcess process = JavaProcess.startApplication(directory, false, Map.of("libraries.txt", "com.acme:base:1.0"),
+                     Map.of(), "-javaagent:" + JavaProcess.framework(), "-Duser.home=" + directory.resolve("home"),
+                     "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=" + proxy.port())) {
+            assertEquals(1, process.status(), process::log);
+
+            assertEquals(List.of("CONNECT repo.maven.apache.org:443 HTTP/1.1"), proxy.requests());
+            String address = "https://repo.maven.apache.org/maven2/com/acme/base/1.0/base-1.0.jar";
+            assertTrue(process.log().contains("downloading com.acme:base:1.0 from " + address), process::log);
+            assertTrue(process.log().contains("cannot download com.acme:base:1.0 from " + address + ": "), process::log);
+            assertTrue(process.log().contains("; place its JAR at "
+                    + directory.resolve("home/.jolt/libraries/com.acme/base/1.0/base-1.0.jar")), process::log);
         }
     }
 

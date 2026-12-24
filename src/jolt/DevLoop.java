@@ -99,7 +99,7 @@ public final class DevLoop {
         LibraryFile file = LibraryFile.in(sourceRoot);
         if (file.listsLibraries() && !Agent.isActive())
             throw new IllegalStateException("libraries need the agent: start java with -javaagent:jolt.jar");
-        Libraries libraries = Libraries.of(file);
+        Libraries libraries = Libraries.of(file, DevLoop::log);
         for (Path jar : libraries.jars()) Agent.addToClassPath(jar);
         return libraries;
     }

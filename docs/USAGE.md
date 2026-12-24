@@ -537,10 +537,18 @@ org.postgresql:postgresql:42.7.4 sha256:<64 hexadecimal digits>
 
 To add a library:
 
-- Write its line without the checksum, and start Jolt. The start fails and names the place for the JAR, which is
-  `~/.jolt/libraries/<group>/<artifact>/<version>/<artifact>-<version>.jar`. Put the JAR there.
-- Start Jolt again. It prints the complete line with the checksum of that JAR. Compare it with the one that the publisher of
-  the library shows, and copy the line into the file.
+- Write its line without the checksum, and start Jolt. It downloads the JAR, prints the complete line with its checksum, and
+  ends.
+- Compare the checksum with the one that the publisher of the library shows, and copy the line into the file.
+- Start Jolt again. It downloads the JAR once more, and keeps it if it has this checksum.
+
+Jolt downloads from Maven Central (`https://repo.maven.apache.org/maven2/`) during a start in development and during a release
+build, and only libraries that are not in its directory. The place of a JAR there is
+`~/.jolt/libraries/<group>/<artifact>/<version>/<artifact>-<version>.jar`. Without access to the network, put the JAR there
+yourself. Set a proxy with the properties of the JVM, for example
+`JDK_JAVA_OPTIONS="-Dhttps.proxyHost=proxy.example -Dhttps.proxyPort=3128"`. A download fails if the server does not accept
+a connection within 10 seconds after its name was resolved, or sends nothing for 30 seconds. If the process ends during a download, a
+file whose name begins with `.download-` can remain. It is never used and can be deleted.
 
 Jolt compares the checksums at every start during development and in every release build. It does not read which other
 libraries one needs, so list these too. A missing one appears as a compilation error or, because classes of
@@ -1051,7 +1059,7 @@ Jolt starts, when a release is built, or while the integration suite runs.
 ## Current Boundaries
 
 - Jolt is a local-development proof of concept, not a production server.
-- The JARs of [libraries](#libraries) must be placed by hand.
+- [Libraries](#libraries) are downloaded only from Maven Central. Others must be placed by hand.
 - Dependency injection supports singleton beans.
 - Routing uses exact paths and has no path-parameter binding.
 - The web component has an interface for codecs but no bundled general-purpose

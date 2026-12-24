@@ -31,8 +31,10 @@ public final class LibraryFile {
 
         String error(String text) { return LibraryFile.error(line, text); }
 
+        String jarName() { return artifact + "-" + version + ".jar"; }
+
         Path jarIn(Path directory) {
-            return directory.resolve(group).resolve(artifact).resolve(version).resolve(artifact + "-" + version + ".jar");
+            return directory.resolve(group).resolve(artifact).resolve(version).resolve(jarName());
         }
     }
 

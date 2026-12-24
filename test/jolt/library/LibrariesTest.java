@@ -6,9 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -107,8 +109,10 @@ class LibrariesTest {
         List<String> errors = errors();
 
         assertEquals(4, errors.size(), errors::toString);
-        assertEquals("libraries.txt:1: com.acme:missing:1.0 is missing; place its JAR at "
-                + stored.resolve("com.acme/missing/1.0/missing-1.0.jar"), errors.get(0));
+        assertTrue(errors.get(0).startsWith("libraries.txt:1: cannot download com.acme:missing:1.0 from"
+                + " http://127.0.0.1:1/com/acme/missing/1.0/missing-1.0.jar: java.net.ConnectException"), errors::toString);
+        assertTrue(errors.get(0).endsWith("; place its JAR at " + stored.resolve("com.acme/missing/1.0/missing-1.0.jar")),
+                errors::toString);
         assertEquals("libraries.txt:2: com.acme:unpinned:1.0 has no checksum; compare that of " + unpinned.jar()
                 + " with the one of its publisher and use the line: " + unpinned.line(), errors.get(1));
         assertEquals("libraries.txt:3: " + changed.jar() + " is not the pinned file; expected sha256:" + CHECKSUM
@@ -157,7 +161,11 @@ class LibrariesTest {
 
     private void list(String text) throws IOException { Files.writeString(root.resolve("libraries.txt"), text); }
 
-    private Libraries read() throws Exception { return Libraries.of(LibraryFile.in(root), stored); }
+    /** Nothing listens at the address of the repository. */
+    private Libraries read() throws Exception {
+        return Libraries.of(LibraryFile.in(root), stored, new LibraryRepository(
+                URI.create("http://127.0.0.1:1/"), Duration.ofSeconds(10), Duration.ofSeconds(10), note -> {}));
+    }
 
     private List<String> errors() { return assertThrows(LibraryException.class, this::read).errors(); }
 }

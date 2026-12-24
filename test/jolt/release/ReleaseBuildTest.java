@@ -7,15 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
+import jolt.library.LibraryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -238,7 +241,9 @@ class ReleaseBuildTest {
     }
 
     private void build(String targetFile) throws Exception {
-        new ReleaseBuild(framework(), file -> Libraries.of(file, directory.resolve("libraries")), notes::add)
+        var repository = new LibraryRepository(
+                URI.create("http://127.0.0.1:1/"), Duration.ofSeconds(10), Duration.ofSeconds(10), notes::add);
+        new ReleaseBuild(framework(), file -> Libraries.of(file, directory.resolve("libraries"), repository), notes::add)
                 .build(directory.resolve("source").toString(), targetFile);
     }
 

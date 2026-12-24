@@ -85,7 +85,7 @@ Impact 1, because the start fails with a message that hides the cause. Frequency
 ## A library that is removed or replaced while Jolt runs is not noticed
 
 Jolt checks the JARs of libraries only at the start. If one disappears later, the compiler reports its packages as missing.
-Restart Jolt, which then names the file.
+Restart Jolt, which downloads a removed file again and names one that was replaced.
 
 Impact 3, because the messages hide the cause. Frequency 1, because the files are in a directory that applications do not
 change.
@@ -115,3 +115,11 @@ reports its libraries as missing at the start. Rename the directory as in the me
 
 Impact 4, because the application does not start until the directory is renamed. Frequency 1, because it needs two such names,
 and a build and a start on different file systems.
+
+## A loss of power right after a download can leave a damaged library
+
+Jolt does not wait until the disk has stored a downloaded JAR. After a loss of power, the file can be at its place without its
+complete content. The next start reports that it is not the pinned file. Delete it, and Jolt downloads it again.
+
+Impact 2, because the damaged file is recognized but must be deleted by hand. Frequency 1, because it needs a loss of power
+within seconds after a download.

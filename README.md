@@ -456,7 +456,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Dependency discovery reads names from the compiler's parser without resolving them,
   so a variable that is named like a package can add an unneeded dependency.
 - Exports are checked when a module is compiled, not at run time.
-- The JARs of libraries must be placed by hand.
+- Libraries are downloaded only from Maven Central. Others must be placed by hand.
 - Only singleton services are supported.
 - Routing supports exact paths only; path parameters are not implemented.
 - The web component has an interface for codecs but no general JSON or XML

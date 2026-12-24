@@ -1152,6 +1152,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records, and their errors |
 | `Candidate` / `ChangedSettings` / `UnreadKeys` | Version that a reload tries to apply, the modules whose settings it changes, and warnings about keys |
 | `Libraries` / `LibraryFile` / `LibraryException` | JARs and packages of the libraries, the file that lists them, and their errors |
+| `LibraryRepository` | Download of a missing library |
 | `SourceWatcher` | Low-latency signal that the metadata of sources, the configuration file or the list of libraries changed |
 | `SourceRoot` | Validation of the source root, and links in it that are not modules |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |

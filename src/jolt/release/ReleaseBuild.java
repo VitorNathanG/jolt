@@ -44,8 +44,10 @@ public final class ReleaseBuild {
     private final LibraryReader reader;
     private final Consumer<String> notes;
 
-    /** The notes are about circumstances that do not stop a build. */
-    public ReleaseBuild(Path frameworkJar, Consumer<String> notes) { this(frameworkJar, Libraries::of, notes); }
+    /** The notes are about circumstances that do not stop a build, and about downloads. */
+    public ReleaseBuild(Path frameworkJar, Consumer<String> notes) {
+        this(frameworkJar, file -> Libraries.of(file, notes), notes);
+    }
 
     ReleaseBuild(Path frameworkJar, LibraryReader reader, Consumer<String> notes) {
         this.frameworkJar = frameworkJar;
