@@ -320,25 +320,22 @@ final class RouteReader {
         return TypeRules.bodyTypeOf(body);
     }
 
-    /** Returns null if the declaration has no such annotation, or after reporting why the codec cannot be used. */
+    /**
+     * Returns null only if the declaration has no such annotation. A codec that cannot be used is still returned after the
+     * error, which prevents the generation, so that its routes are not also reported as lacking the annotation.
+     */
     private CodecModel codecOf(Declaration declaration, CompiledClass user, Class<? extends Annotation> annotation,
                                Supplier<Position> position) {
         Optional<AnnotationValue> value = declaration.valueOf(annotation);
         if (value.isEmpty()) return null;
         ClassDesc type = ((AnnotationValue.OfClass) value.get()).classSymbol();
         CompiledClass codec = classes.find(type, user.binaryName());
-        if (!codec.isOrdinary() || codec.isAbstract()) {
+        if (!codec.isOrdinary() || codec.isAbstract())
             errors.add(declaration, "format codec must be a concrete BodyCodec class");
-            return null;
-        }
-        if (!rules.isAccessible(codec)) {
+        else if (!rules.isAccessible(codec))
             errors.add(declaration, "format codec must be accessible from the generated module bootstrap");
-            return null;
-        }
-        if (classes.isOwn(codec) && !codec.has(Service.class) && !codec.has(Controller.class)) {
+        else if (classes.isOwn(codec) && !codec.has(Service.class) && !codec.has(Controller.class))
             errors.add(declaration, "a same-module format codec must be a @Service or @Controller bean");
-            return null;
-        }
         return new CodecModel(type, new Dependency(Dependency.Kind.CLASS, codec.binaryName(), position.get()));
     }
 

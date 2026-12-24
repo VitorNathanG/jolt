@@ -113,9 +113,9 @@ class InvalidObjectsAndRoutesTest {
                     + " | @Body types must not contain unresolved type variables",
             "@Post(\"/\") @Consumes(Codec.class) public HttpResponse<byte[]> post(@Body Hidden a) { return null; }"
                     + " | @Body types must be accessible from the generated module bootstrap",
-            "@Get(\"/\") @Produces(AbstractCodec.class) public HttpResponse<byte[]> get() { return null; }"
+            "@Get(\"/\") @Produces(AbstractCodec.class) public HttpResponse<String> get() { return null; }"
                     + " | format codec must be a concrete BodyCodec class",
-            "@Get(\"/\") @Produces(HiddenCodec.class) public HttpResponse<byte[]> get() { return null; }"
+            "@Post(\"/\") @Consumes(HiddenCodec.class) public HttpResponse<byte[]> post(@Body int a) { return null; }"
                     + " | format codec must be accessible from the generated module bootstrap"})
     void invalidRouteIsOneError(String method, String reason) throws URISyntaxException {
         assertOneError("@Controller\npublic class Web {\n" + method + "\nprivate static class Hidden {}\nprivate enum Secret {}\n" + CODEC + "}",

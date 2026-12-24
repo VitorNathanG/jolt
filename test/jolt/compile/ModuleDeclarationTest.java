@@ -168,8 +168,7 @@ class ModuleDeclarationTest {
         List<String> errors = compile("web", Map.of(
                 "Codec.java", codecThatIsNoBean("com.acme.codec"), "Web.java", controllerWith("com.acme.codec.Codec")));
 
-        assertTrue(errors.getFirst().contains("a same-module format codec must be a @Service or @Controller bean"),
-                errors::toString);
+        assertOneError(errors, "web/Web.java:3:", "a same-module format codec must be a @Service or @Controller bean");
     }
 
     /** On a file system that ignores case, the path of the interface also leads to the class of the first module. */
