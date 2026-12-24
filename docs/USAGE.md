@@ -757,7 +757,9 @@ order, or no parameters.
 `HttpRequest` provides access to:
 
 - The HTTP method and path.
-- Query values with optional defaults.
+- Query values. `request.query(name, fallback)` returns the first value of a name, and `request.query()` all
+  values of each name in the order of the request. For `?tag=a&tag=b&debug`, `tag` has the values `a` and `b`, and
+  `debug` has one empty value.
 - Case-insensitive, multi-value headers.
 - Raw body bytes.
 - UTF-8 body text.

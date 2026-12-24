@@ -13,7 +13,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -174,15 +175,16 @@ public final class HttpHost {
         }
     }
 
-    private static Map<String, String> parseQuery(String rawQuery) {
-        if (rawQuery == null || rawQuery.isEmpty()) return Map.of();
-        Map<String, String> query = new LinkedHashMap<>();
+    private static Map<String, List<String>> parseQuery(String rawQuery) {
+        if (rawQuery == null) return Map.of();
+        Map<String, List<String>> query = new HashMap<>();
         for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) continue;
             String[] parts = pair.split("=", 2);
             String name = URLDecoder.decode(parts[0], java.nio.charset.StandardCharsets.UTF_8);
             String value = parts.length == 1 ? "" : URLDecoder.decode(parts[1], java.nio.charset.StandardCharsets.UTF_8);
-            query.put(name, value);
+            query.computeIfAbsent(name, _ -> new ArrayList<>()).add(value);
         }
-        return Map.copyOf(query);
+        return query;
     }
 }

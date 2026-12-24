@@ -179,7 +179,7 @@ polling design.
 system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
-`HttpRequest` contains method, path, decoded query values, immutable headers,
+`HttpRequest` contains method, path, all decoded query values, immutable headers,
 and the complete body. `HttpResponse<T>`
 is an immutable fluent value containing status, multi-value headers, and a typed
 body. Raw byte, text, HTML, and JSON factories bypass codec conversion.

@@ -59,8 +59,7 @@ nor the recreation of a module.
 ### Programming model
 
 - [ ] Add path parameters and typed query, header, and cookie binding.
-- [ ] Preserve repeated query values and define optional and default-value
-  semantics.
+- [ ] Define optional and default-value semantics for query values.
 - [ ] Build Jolt's own JSON support, kept separate from the web component.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,
   inheritance, fallback behavior, ownership, and mapper failure.

@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -117,7 +118,13 @@ class HttpHostTest {
     private synchronized HttpResponse<byte[]> dispatchAlone(HttpRequest request) throws Throwable {
         dispatched.add(request.path());
         if (request.path().equals("/failure")) throw failure;
+        if (request.path().equals("/query")) return HttpResponse.text(200, new TreeMap<>(request.query()).toString());
         return HttpResponse.text(200, request.path() + " " + request.bodyText());
+    }
+
+    @Test
+    void allQueryValuesAreKeptInTheirOrder() throws Exception {
+        assertEquals("{a=[2, 1, 1], b=[, ], c d=[é=&]}", get("/query?a=2&&b&a=1&c+d=%C3%A9=%26&b=&a=1&"));
     }
 
     @Test
