@@ -607,7 +607,7 @@ logged once. Only a fatal JVM error, such as lack of memory, ends the loop.
 not keep serving. It does not wait for shutdown hooks registered by the
 application, which may never finish after such an error.
 
-`DevLoop` resolves links in the source root once, at startup.
+`SourceRoot` resolves links in the source root once, at startup.
 
 Larger projects would require a native recursive watcher or incremental index.
 
@@ -816,12 +816,13 @@ whose name the manifest of the JAR defines.
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
-| `CompiledModule` | Output, fingerprint and model of one compilation |
+| `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
-| `HttpHost` | Stable HTTP transport and value adaptation |
+| `HttpHost` | Stable HTTP transport, its port, and value adaptation |
 | `SourceWatcher` | Low-latency signal that source metadata changed |
+| `SourceRoot` | Validation of the source root, and links in it that are not modules |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
@@ -830,7 +831,7 @@ whose name the manifest of the JAR defines.
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Creation and ownership of the objects |
 | `Router` / `NegotiatedBodies` | Route lookup and dispatch, and conversion of typed bodies |
-| `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, and where the source says so |
+| `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, where the source says so, and the name of the generated class |
 | `ObjectGraph` / `CreationOrder` | Objects for each dependency, wiring errors, creation order and cycles |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |

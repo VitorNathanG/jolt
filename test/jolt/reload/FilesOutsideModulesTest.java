@@ -8,7 +8,7 @@ import java.nio.file.Files;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-class SourceRootTest extends EngineTest {
+class FilesOutsideModulesTest extends EngineTest {
     private static final String WEB = """
             package web;
             import jolt.web.*;

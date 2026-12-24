@@ -2,6 +2,7 @@ package jolt.reload;
 
 import jolt.compile.CompileErrors;
 import jolt.compile.CompiledModule;
+import jolt.compile.Directories;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
 import jolt.model.ModuleModel;

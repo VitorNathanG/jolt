@@ -1,6 +1,7 @@
 package jolt.processor;
 
 import jolt.model.Dependency;
+import jolt.model.ModuleModel;
 import jolt.model.ObjectModel;
 
 import java.util.ArrayList;
@@ -25,7 +26,7 @@ final class RouteGenerator {
         for (ControllerModel controller : controllers) {
             String origin = controller.bean().binaryName();
             Dependency onController = new Dependency(Dependency.Kind.CLASS, origin, controller.position());
-            String type = module + "." + BootstrapGenerator.GENERATED_CLASS + "$" + className(objects.size());
+            String type = ModuleModel.bootstrapOf(module) + "$" + className(objects.size());
             objects.add(new ObjectModel(type, origin, List.of(),
                     Stream.concat(Stream.of(onController), controller.codecs().stream().map(CodecModel::dependency))
                             .toList()));

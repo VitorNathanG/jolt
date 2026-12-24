@@ -22,8 +22,6 @@ import java.util.stream.Stream;
 
 /** Renders the validated application model as direct Java wiring code. */
 final class BootstrapGenerator {
-    static final String GENERATED_CLASS = "JoltModuleBootstrap";
-
     private final Filer filer;
 
     BootstrapGenerator(Filer filer) { this.filer = filer; }
@@ -34,7 +32,7 @@ final class BootstrapGenerator {
         ModuleModel model = new ModuleModel(module,
                 Stream.concat(beans.stream().map(BeanModel::object), routes.objects().stream()).toList());
         JavaFileObject source = filer.createSourceFile(
-                module + "." + GENERATED_CLASS,
+                ModuleModel.bootstrapOf(module),
                 beans.stream().map(BeanModel::origin).toArray(Element[]::new));
         try (Writer writer = source.openWriter()) {
             writer.write(render(model, beans, controllers, routes));
@@ -46,8 +44,8 @@ final class BootstrapGenerator {
                                  RouteGenerator routes) {
         StringBuilder source = new StringBuilder();
         source.append("package ").append(model.module()).append(";\n\n")
-                .append("public final class ").append(GENERATED_CLASS).append(" {\n")
-                .append("  private ").append(GENERATED_CLASS).append("() {}\n")
+                .append("public final class ").append(ModuleModel.BOOTSTRAP).append(" {\n")
+                .append("  private ").append(ModuleModel.BOOTSTRAP).append("() {}\n")
                 .append("  public static jolt.spi.ModuleBootstrap create() {\n")
                 .append("    return context -> {\n");
 

@@ -1,4 +1,4 @@
-package jolt.reload;
+package jolt.compile;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -7,22 +7,22 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.stream.Stream;
 
-/** Filesystem operations for staged and versioned compilation output. */
-final class Directories {
+/** File system operations on directories with compilation output. */
+public final class Directories {
     private Directories() {}
 
-    static Path recreate(Path directory) throws IOException {
+    public static Path recreate(Path directory) throws IOException {
         delete(directory);
         return Files.createDirectories(directory);
     }
 
-    static Path move(Path staged, Path target) throws IOException {
+    public static Path move(Path staged, Path target) throws IOException {
         if (Files.exists(target)) throw new IOException("output already exists: " + target);
         Files.createDirectories(target.getParent());
         return Files.move(staged, target);
     }
 
-    static void delete(Path path) throws IOException {
+    public static void delete(Path path) throws IOException {
         if (!Files.exists(path)) return;
         try (Stream<Path> entries = Files.walk(path)) {
             for (Path entry : entries.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);

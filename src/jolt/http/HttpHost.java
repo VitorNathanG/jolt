@@ -35,6 +35,16 @@ public final class HttpHost {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
     }
 
+    /** The port in the environment variable {@code JOLT_HTTP_PORT}, or 8080 without it. */
+    public static int configuredPort() {
+        String configured = System.getenv().getOrDefault("JOLT_HTTP_PORT", "8080");
+        try {
+            return Integer.parseInt(configured);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid JOLT_HTTP_PORT: " + configured, e);
+        }
+    }
+
     public void start() {
         server.start();
         log.accept("HTTP ready at http://127.0.0.1:" + server.getAddress().getPort());

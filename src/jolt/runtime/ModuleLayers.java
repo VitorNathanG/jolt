@@ -2,6 +2,7 @@ package jolt.runtime;
 
 import jolt.compile.CompiledClasses;
 import jolt.compile.CompiledModule;
+import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.spi.ApplicationObjects;
 import jolt.spi.ModuleBootstrap;
@@ -100,7 +101,7 @@ public final class ModuleLayers {
     }
 
     private static ModuleBootstrap createBootstrap(String module, ModuleLoader loader) throws Exception {
-        Class<?> generated = loader.loadClass(module + ".JoltModuleBootstrap");
+        Class<?> generated = loader.loadClass(ModuleModel.bootstrapOf(module));
         MethodHandle factory = MethodHandles.publicLookup()
                 .findStatic(generated, "create", BOOTSTRAP_FACTORY);
         try {
