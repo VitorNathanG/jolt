@@ -58,7 +58,6 @@ nor the recreation of a module.
 
 ### Programming model
 
-- [ ] Use records and the generated JSON in the demo.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,
   inheritance, fallback behavior, ownership, and mapper failure.
 - [ ] Design middleware and interceptors, including cross-module ordering,

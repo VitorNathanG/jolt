@@ -144,8 +144,8 @@ The `import state.VisitorStore` line has two roles:
    `greeting -> state`.
 
 The service normalizes visitor names, applies the current scoring rule, and
-serializes the small demo payload by hand. The reload fixtures contain changed copies
-of this file, so a change to `jolt.json` would have to be made in all of them.
+returns a `Greeting`, a record that the controller passes on as JSON. The reload fixtures contain changed copies
+of the service, which use the same record.
 
 ### 3.3 `DashboardController`
 
@@ -158,14 +158,13 @@ public final class DashboardController {
     public DashboardController(GreetingService greetings) { ... }
 
     @Get("/api/greet")
-    public HttpResponse<byte[]> greet(HttpRequest request) { ... }
+    public HttpResponse<Greeting> greet(HttpRequest request) { ... }
 }
 ```
 
 The controller also maps `POST`, `PUT`, `PATCH`, and `DELETE /api/echo` plus a
-repeatable `POST /api/echo-alias`. These routes use the application-local
-`DemoJsonCodec` to exercise typed input, parameterized output, content
-negotiation, and request-body reuse. It converts its types to and from the values of `jolt.json`.
+repeatable `POST /api/echo-alias`. These routes exercise typed input, parameterized output, content
+negotiation, and request-body reuse. Generated code converts their types and `Greeting`.
 The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
 needs no static-resource subsystem or frontend build.
 
@@ -331,14 +330,14 @@ annotations of its routes name, so a missing codec is an ordinary wiring error, 
 
 ```java
 context.declare("web.JoltModuleBootstrap$JoltRoutes0",
-        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
-                dependencies.require(DemoJsonCodec.class)));
+        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class)));
 
 final class JoltModuleBootstrap$JoltRoutes0 implements RouteSource {
     ...
     public String module() { return "web"; }
     public void register(RouteRegistry routes) {
-        routes.route("GET", "/api/greet", new RequestValue[0], (request, bodies, values) -> controller.greet(request));
+        routes.route("GET", "/api/greet", new RequestValue[0],
+                (request, bodies, values) -> bodies.writeJson(request, () -> controller.greet(request), JoltJson2.INSTANCE));
     }
 }
 ```
@@ -1027,7 +1026,8 @@ startup. OS caches, JIT state, source size, and hardware still affect results.
 
 These latencies of `/api/greet` come from a copy of the demo whose sources changed every 600 ms, 13 times for each kind of
 reload. The requests were sent at a fixed rate, and each latency counts from the time at which the request was due, so it
-includes pauses. The client ran on the same computer, with 10 processors and macOS.
+includes pauses. The client ran on the same computer, with 10 processors and macOS. The demo still built its
+JSON from texts.
 
 | Requests each second | Sources | Median | 99% | 99.9% | Slowest |
 |---|---|---|---|---|---|
@@ -1066,7 +1066,7 @@ sends 200 health probes while applying five fixtures.
 
 The `test` target runs the JUnit tests in `test/jolt/` at the same time as this
 sequence. When both have succeeded, it also asserts generated method routing,
-route aliases, typed codec input/output, content negotiation failures, identity
+route aliases, typed input and output, content negotiation failures, identity
 transitions, profiles, cycle rejection, and zero health failures.
 
 ## 14. Release build

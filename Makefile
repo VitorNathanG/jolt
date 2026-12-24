@@ -265,7 +265,7 @@ test:
 	check "grep -q 'status=415' <<< \"$$UNSUPPORTED\"" "Content-Type mismatch returns 415"; \
 	check "grep -q 'status=406' <<< \"$$UNACCEPTABLE\"" "unacceptable response format returns 406"; \
 	check "grep -q 'status=406' <<< \"$$REJECTED_SPECIFIC\"" "specific Accept rejection overrides wildcard"; \
-	check "grep -q 'status=400' <<< \"$$MALFORMED\"" "codec decode failure returns 400"; \
+	check "grep -q 'status=400 .*body=line 1, column 1: ' <<< \"$$MALFORMED\"" "malformed body returns 400 with the place of the mistake"; \
 	check "grep -q 'status=405' <<< \"$$METHOD\" && grep -q 'allow=POST' <<< \"$$METHOD\"" "known path method mismatch returns 405 with Allow"; \
 	check "grep -q 'status=405' <<< \"$$HEAD_ALLOW\" && grep -q 'allow=GET,HEAD' <<< \"$$HEAD_ALLOW\"" "Allow advertises implicit HEAD fallback"; \
 	check 'grep -q "\"version\":\"v1\"" <<< "$$B1"' "baseline endpoint serves v1 rules"; \

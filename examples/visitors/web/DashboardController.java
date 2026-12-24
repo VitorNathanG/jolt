@@ -1,9 +1,9 @@
 package web;
 
+import greeting.Greeting;
 import greeting.GreetingService;
 import jolt.api.Ids;
 import jolt.web.Body;
-import jolt.web.Consumes;
 import jolt.web.Controller;
 import jolt.web.Delete;
 import jolt.web.Get;
@@ -11,15 +11,12 @@ import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import jolt.web.Patch;
 import jolt.web.Post;
-import jolt.web.Produces;
 import jolt.web.Put;
 
 import java.util.List;
 
 /** HTTP routes; Jolt generates direct handlers from these annotations. */
 @Controller
-@Consumes(DemoJsonCodec.class)
-@Produces(DemoJsonCodec.class)
 public final class DashboardController {
     public record EchoInput(String message) {}
     public record EchoOutput(String method, String message, int bytes, int calls) {}
@@ -59,13 +56,13 @@ public final class DashboardController {
     public HttpResponse<byte[]> dashboard() { return HttpResponse.html(DASHBOARD); }
 
     @Get("/api/greet")
-    public HttpResponse<byte[]> greet(HttpRequest request) {
-        return HttpResponse.json(greetings.greetJson(request.query("name", "world"), id));
+    public HttpResponse<Greeting> greet(HttpRequest request) {
+        return HttpResponse.ok(greetings.greet(request.query("name", "world"), id));
     }
 
     @Get("/api/stats")
-    public HttpResponse<byte[]> stats(HttpRequest request) {
-        return HttpResponse.json(greetings.statsJson(request.query("name", "world"), id));
+    public HttpResponse<Greeting> stats(HttpRequest request) {
+        return HttpResponse.ok(greetings.stats(request.query("name", "world"), id));
     }
 
     @Post("/api/echo")

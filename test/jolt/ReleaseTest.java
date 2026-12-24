@@ -208,20 +208,28 @@ class ReleaseTest {
         assertEquals("", missing.toString());
     }
 
+    /** A codec of the application converts the answers. */
     @Test
     void requestsRunConcurrently() throws Exception {
         Path jar = JavaProcess.build(directory, Map.of("base/Level.java", "package base; public enum Level { LOW, HIGH }", "web/Web.java", """
                 package web;
-                import java.util.Optional;
+                import java.util.*;
                 import java.util.concurrent.*;
                 import jolt.web.*;
-                @Controller public class Web {
+                @Controller @Produces(Web.Words.class) public class Web {
+                    @jolt.api.Service public static class Words implements BodyCodec {
+                        public String mediaType() { return "text/words; charset=utf-8"; }
+                        public Object decode(byte[] body, String mediaType, java.lang.reflect.Type type) { return null; }
+                        public byte[] encode(Object body, String mediaType, java.lang.reflect.Type type) {
+                            return (body + " " + mediaType + " " + type).getBytes();
+                        }
+                    }
                     private final CyclicBarrier barrier = new CyclicBarrier(2);
-                    @Get("/{number}") public HttpResponse<byte[]> meet(@PathValue("number") int number,
+                    @Get("/{number}") public HttpResponse<List<String>> meet(@PathValue("number") int number,
                             @QueryValue("level") base.Level level, @HeaderValue("X-Name") String name,
                             @CookieValue("size") Optional<Integer> size) throws Exception {
                         barrier.await(10, TimeUnit.SECONDS);
-                        return HttpResponse.text(200, String.join(" ", "met", "" + number, "" + level, name, "" + size));
+                        return HttpResponse.ok(List.of("" + number, "" + level, name, "" + size));
                     }
                 }
                 """));
@@ -229,10 +237,13 @@ class ReleaseTest {
         try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
              HttpClient client = HttpClient.newHttpClient()) {
             process.await("HTTP ready at ");
-            var first = client.sendAsync(process.request("/1?level=HIGH").header("X-Name", "a").header("Cookie", "size=3").build(), BodyHandlers.ofString());
+            var first = client.sendAsync(process.request("/1?level=HIGH").header("Accept", "text/words")
+                    .header("X-Name", "a").header("Cookie", "size=3").build(), BodyHandlers.ofString());
             var second = client.sendAsync(process.request("/2?level=LOW").header("X-Name", "b").build(), BodyHandlers.ofString());
-            assertEquals("met 1 HIGH a Optional[3]", first.get().body(), process::log);
-            assertEquals("met 2 LOW b Optional.empty", second.get().body(), process::log);
+            String type = " text/words; charset=utf-8 java.util.List<java.lang.String>";
+            assertEquals("[1, HIGH, a, Optional[3]]" + type, first.get().body(), process::log);
+            assertEquals("[2, LOW, b, Optional.empty]" + type, second.get().body(), process::log);
+            assertEquals(List.of("text/words; charset=utf-8"), first.get().headers().allValues("Content-Type"));
         }
     }
 

@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 
 /** Calls that generated code makes for the routes of a controller. */
 class GeneratedRoutesTest extends EngineTest {
-    /** Records the types that it receives. Encodes its own name with the body, and decodes only an int. */
+    /** Records the types that it receives. Encodes its own name with the body, and decodes only an int. Rejects the body "wrong". */
     private static final String CODEC = """
             package web;
             import java.lang.reflect.Type;
@@ -23,6 +23,7 @@ class GeneratedRoutesTest extends EngineTest {
                 public String mediaType() { return "text/%1$s"; }
                 public Object decode(byte[] body, String mediaType, Type type) {
                     Seen.decoded = type;
+                    if (new String(body).equals("wrong")) throw new jolt.web.BodyDecodeException("secret");
                     return type == int.class ? (Object) Integer.valueOf(new String(body)) : null;
                 }
                 public byte[] encode(Object body, String mediaType, Type type) {
@@ -60,6 +61,7 @@ class GeneratedRoutesTest extends EngineTest {
         assertEquals("200 quoted", send("GET", "/a\"b\\c\nd", "", Map.of()));
         Map<String, List<String>> number = Map.of("Content-Type", List.of("text/In"));
         assertEquals("200 Out 42", send("POST", "/number", "41", number));
+        assertEquals("400 bad request\n", send("POST", "/number", "wrong", number));
         assertEquals("415 unsupported media type\n", send("POST", "/number", "41", Map.of()));
         assertEquals("406 not acceptable\n", send("POST", "/number", "41", Map.of("Accept", List.of("text/In"))));
     }

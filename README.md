@@ -26,9 +26,8 @@ public final class DashboardController {
     }
 
     @Get("/api/greet")
-    public HttpResponse<byte[]> greet(HttpRequest request) {
-        return HttpResponse.json(
-                greetings.greetJson(request.query("name", "world"), id));
+    public HttpResponse<Greeting> greet(HttpRequest request) {
+        return HttpResponse.ok(greetings.greet(request.query("name", "world"), id));
     }
 }
 ```
@@ -291,16 +290,16 @@ return context -> {
 ```
 
 For the routes of its controller, `web` also has a generated class. The bootstrap
-declares it as one more object, which receives the controller and the `BodyCodec` services that its annotations name:
+declares it as one more object, which receives the controller, and each `BodyCodec` that an annotation names:
 
 ```java
 context.declare("web.JoltModuleBootstrap$JoltRoutes0",
-        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
-                dependencies.require(DemoJsonCodec.class)));
+        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class)));
 
 // in JoltRoutes0
 public void register(RouteRegistry routes) {
-    routes.route("GET", "/api/greet", new RequestValue[0], (request, bodies, values) -> controller.greet(request));
+    routes.route("GET", "/api/greet", new RequestValue[0],
+            (request, bodies, values) -> bodies.writeJson(request, () -> controller.greet(request), JoltJson2.INSTANCE));
 }
 ```
 
@@ -408,7 +407,7 @@ time. Run only the JUnit tests with `make unit`. They also build releases and st
 used only by tests and is not part of `work/jolt.jar`.
 
 The integration suite verifies the stable listener, generated wiring, typed
-body codecs, all supported HTTP methods, aliases, negotiation failures, both
+bodies, all supported HTTP methods, aliases, negotiation failures, both
 reload tiers, state preservation, failed-bootstrap rollback, cycle rejection,
 phase profiles, and zero failed health requests during reloads.
 
@@ -421,9 +420,9 @@ the downloaded JUnit jar.
 ```text
 examples/visitors/
   state/VisitorStore.java
+  greeting/Greeting.java
   greeting/GreetingService.java
   web/DashboardController.java
-  web/DemoJsonCodec.java
 src/jolt/
   DevLoop.java                   development loop
   Release.java                   command that builds a release
