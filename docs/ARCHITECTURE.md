@@ -983,6 +983,27 @@ The dominant cost is compiler work, not file detection or handler activation.
 Measurements are made in the already-running VM; they do not include JVM
 startup. OS caches, JIT state, source size, and hardware still affect results.
 
+### Requests during reloads
+
+These latencies of `/api/greet` come from a copy of the demo whose sources changed every 600 ms, 13 times for each kind of
+reload. The requests were sent at a fixed rate, and each latency counts from the time at which the request was due, so it
+includes pauses. The client ran on the same computer, with 10 processors and macOS.
+
+| Requests each second | Sources | Median | 99% | 99.9% | Slowest |
+|---|---|---|---|---|---|
+| 1000 | unchanged | 0.54 ms | 0.85 ms | 5.3 ms | 8.1 ms |
+| 1000 | method body of `greeting`, Tier 1 | 0.50 ms | 2.6 ms | 8.7 ms | 10.1 ms |
+| 1000 | `web` recreated | 0.51 ms | 1.1 ms | 9.6 ms | 12.5 ms |
+| 1000 | all modules recreated | 0.51 ms | 1.0 ms | 9.1 ms | 11.9 ms |
+| 5000 | unchanged | 0.13 ms | 0.33 ms | 2.4 ms | 5.3 ms |
+| 5000 | method body of `greeting`, Tier 1 | 0.13 ms | 1.3 ms | 6.6 ms | 7.9 ms |
+| 5000 | `web` recreated | 0.13 ms | 0.28 ms | 7.5 ms | 11.0 ms |
+| 5000 | all modules recreated | 0.13 ms | 0.35 ms | 8.3 ms | 11.8 ms |
+
+No request failed. The JVM stopped all threads for 7 to 8 ms in the median to replace methods, and for 8 to 10 ms in the median for the
+collections that look for replaced modules in memory. The publication of a new version needs no such pause. The pause of a collection
+grows with the objects in memory, which are few in the demo.
+
 ## 13. Deterministic proof
 
 The [`Makefile`](../Makefile) `demo` target builds Jolt, copies `examples/visitors` to a

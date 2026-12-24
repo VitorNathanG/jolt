@@ -56,10 +56,6 @@ Done when a JSON service with a database, configuration, error handling, and pat
 parameters needs no workaround, and a slow request delays neither other requests
 nor the recreation of a module.
 
-### Requests during a reload
-
-- [ ] Measure request latency and reload handoff behavior under concurrent load.
-
 ### Programming model
 
 - [ ] Add path parameters and typed query, header, and cookie binding.
