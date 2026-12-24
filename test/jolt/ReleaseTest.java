@@ -34,7 +34,7 @@ class ReleaseTest {
 
     /** The packages of the demo and the framework, and the generated main class. */
     private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("greeting", "state", "web", "jolt/application",
-            "jolt/api", "jolt/config", "jolt/http", "jolt/launch", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
+            "jolt/api", "jolt/config", "jolt/http", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
 
     /**
      * The lower module uses objects of upper ones. By class name, the list has another order than the creation, and the
@@ -46,7 +46,8 @@ class ReleaseTest {
             "base/Hidden.java", "package base; interface Hidden {}",
             "base/First.java", """
                     package base;
-                    @jolt.api.Service public class First implements Task {
+                    @jolt.api.Service public class First implements Task, AutoCloseable {
+                        public void close() {}
                         public First(Second second, Hidden hidden) throws java.io.IOException {
                             System.out.println("created First with " + second.name());
                         }
@@ -55,7 +56,8 @@ class ReleaseTest {
                     """,
             "base/Second.java", """
                     package base;
-                    @jolt.api.Service public class Second implements Task {
+                    @jolt.api.Service public class Second implements Task, AutoCloseable {
+                        public void close() {}
                         public Second() { System.out.println("created Second"); }
                         public String name() { return "second"; }
                     }
@@ -63,7 +65,8 @@ class ReleaseTest {
             "base/Outer.java", """
                     package base;
                     class Outer {
-                        @jolt.api.Service public static class Nested implements Hidden {
+                        @jolt.api.Service public static class Nested implements Hidden, AutoCloseable {
+                            public void close() {}
                             public Nested() { System.out.println("created Nested"); }
                         }
                     }
@@ -71,7 +74,8 @@ class ReleaseTest {
             "base/User.java", """
                     package base;
                     import java.util.List;
-                    @jolt.api.Service public class User {
+                    @jolt.api.Service public class User implements AutoCloseable {
+                        public void close() {}
                         public User(Port port, @jolt.api.Direct Port direct, List<Task> tasks) {
                             System.out.println("created User with " + port.name() + " " + direct.name() + " "
                                     + tasks.stream().map(Task::name).toList() + " " + tasks.contains(null)
@@ -86,7 +90,8 @@ class ReleaseTest {
                     """,
             "Process/Jobs.java", """
                     package com.acme.jobs;
-                    @jolt.api.Service public class Jobs implements base.Port {
+                    @jolt.api.Service public class Jobs implements base.Port, AutoCloseable {
+                        public void close() {}
                         public Jobs() { System.out.println("created Jobs"); }
                         public String name() { return "jobs"; }
                     }
@@ -94,7 +99,8 @@ class ReleaseTest {
             "top/module-info.java", "module top { requires jolt; requires base; }",
             "top/Top.java", """
                     package top;
-                    @jolt.api.Service public class Top {
+                    @jolt.api.Service public class Top implements AutoCloseable {
+                        public void close() {}
                         public Top(base.User user) { System.out.println("created Top"); }
                     }
                     """);
@@ -114,7 +120,8 @@ class ReleaseTest {
             assertEquals(0, release.status(), release::log);
             assertEquals(CREATED, linesWith("created ", release));
             assertEquals(List.of("same object: true"), linesWith("same object", release));
-            assertEquals("", release.errors());
+            assertEquals("[jolt] closed: [top.Top, base.User, base.First, com.acme.jobs.Jobs, base.Second, base.Outer$Nested]\n",
+                    release.errors());
         }
         try (JavaProcess development = JavaProcess.start(directory, "0",
                 List.of("-cp", JavaProcess.framework().toString(), "jolt.DevLoop", source.toString()))) {
@@ -211,7 +218,8 @@ class ReleaseTest {
         Path jar = build(write("source", Map.of(
                 "state/A.java", """
                         package state;
-                        @jolt.api.Service public class A {
+                        @jolt.api.Service public class A implements AutoCloseable {
+                            public void close() {}
                             public A() {
                                 new Thread(() -> { while (true) Thread.onSpinWait(); }).start();
                                 Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) Thread.onSpinWait(); }));
@@ -237,6 +245,7 @@ class ReleaseTest {
             assertTrue(process.errors().contains("java.lang.ExceptionInInitializerError"), process::log);
             assertTrue(process.errors().contains("java.lang.NumberFormatException: For input string: \"not a number\""),
                     process::log);
+            assertTrue(process.errors().endsWith("\n[jolt] closed: [state.A]\n"), process::log);
             assertEquals("", process.output());
         }
     }

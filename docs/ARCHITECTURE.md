@@ -464,7 +464,7 @@ enough for a request that spans several reloads. A read outside of a request ret
 
 The current version, its container and its loaders refer to nothing that only an earlier version uses. The
 classloaders of that one can therefore be collected when its last request ends, unless the application
-still refers to its objects.
+still refers to its objects or they wait to be closed.
 
 Beans are keyed internally by fully qualified type name. The generated code
 still calls a generic, typed API:
@@ -481,7 +481,32 @@ The container also records which module declared each bean. A candidate containe
 copies the beans of preserved modules, then adds rebuilt modules without mutating the
 active container. Bootstrap contexts detach from the container after initialization.
 
-### 5.2 Components
+### 5.2 Closing
+
+Services and controllers that implement `AutoCloseable` are closed when no version uses them. Nothing is generated for that: the
+runtime checks the objects. A [`ClosingGroup`](../src/jolt/lifecycle/ClosingGroup.java) selects the closeable objects of a list
+in creation order, closes them in the reverse, and refers to no other object.
+
+[`ApplicationVersions`](../src/jolt/reload/ApplicationVersions.java) owns the published snapshot. Each version of the objects
+counts its requests. All snapshots with the same objects share this count, also after Tier 1.
+
+- Publication adds the previous version to a queue, with the group of its objects that the new one does not contain.
+- After a publication and after each request, versions without requests leave the front of the queue, and their
+  groups can be closed. An object can belong to several versions, so each one waits for all earlier ones, also if they
+  have nothing to close.
+- The groups are closed one after the other in a separate thread, because an older object can use one that a later version
+  replaced. A group that exceeds 4 seconds continues, but no longer delays the next.
+- The group of a rejected candidate is closed at once, before the reason is logged. No other version has its objects.
+
+One lock covers entering and leaving a version, publication, the start of a group and the end of the engine. It is never held
+while application code runs, so a constructor that calls `System.exit` cannot block the end.
+
+The order in a group is that of the object graph, not that of the creation in time: a reload can recreate an
+implementation and preserve its consumer, which is then older and still must be closed first. At the end, all remaining groups form one
+group, earlier versions first. It waits up to 2 of the 4 seconds for groups that are already being closed, because their
+objects can use its own.
+
+### 5.3 Components
 
 A component turns the objects of an application into a view that others use. The web
 router is the only one so far. `ReloadEngine` receives a function that builds the view
@@ -497,7 +522,7 @@ objects of a type in module order. It knows nothing else about the component:
   not reach it. At that time, references also still lead to the previous
   implementations.
 
-### 5.3 Router
+### 5.4 Router
 
 [`Router`](../src/jolt/web/runtime/Router.java) is the view of the web component. It
 collects the routes of all generated `RouteSource` objects. Routes are immutable pairs of
@@ -659,10 +684,15 @@ Reading the body before taking the snapshot keeps a client that stalls from keep
 an earlier version in use. Each body stays in memory during its request, without
 a limit on its size or on the time that it takes to arrive.
 
-Requests take no lock. Each one reads one snapshot from
+Requests do not wait for reloads. Each one takes a lock for a moment when it starts and when it ends, reads one snapshot from
 [`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) and uses its router and its version of the
 objects until it ends, while reloads compile, create objects and publish. Of the steps of a reload, only
 the replacement of methods in place pauses them, for a moment.
+
+`HttpHost.stop` lets running requests finish within a limit. The server of the JDK then refuses new connections, but still accepts
+requests on open ones, which get `503`. `HttpHost` counts the requests itself, because the JDK waits for the whole limit
+after a client that disconnected before its response was complete. Requests count from the time when their body is
+complete, so a client that stalls does not delay the stop.
 
 ## 10. Change detection
 
@@ -802,6 +832,7 @@ For any other change:
 8. Create the objects, configuration records first, and let the component build its view from them.
 9. Seal the candidate container. Keep the present targets of references and lists in the previous version for its requests,
    switch those of preserved objects to the new implementations, and atomically publish the complete snapshot.
+10. Close the replaced objects once no request can use them. The reload does not wait for that.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -830,11 +861,11 @@ still import a deleted one, and errors in the dependencies between objects occur
 staging directories. Class loading, constructor, generated bootstrap, route, and
 output-promotion failures occur against a separate candidate. A stack overflow in
 application code counts as such a failure. In each case the active snapshot keeps serving.
-Failed candidate output versions are deleted.
+The objects of a failed candidate are closed and its output versions deleted.
 
 Application constructors can still cause arbitrary external side effects or
 mutate preserved objects. Jolt can make publication transactional,
-but it cannot roll back user code side effects.
+but it cannot roll back user code side effects. An object can undo its own ones when it is closed.
 
 ## 12. Profiling
 
@@ -844,7 +875,7 @@ Every reload records:
 - `compile`: warm in-process compilation;
 - `fingerprint`: class-file normalization and hashing;
 - `apply`: redefinition or loader/container replacement;
-- `total`: wall time for the complete reload.
+- `total`: wall time for the complete reload. If the reload is rejected, this includes the closing of its objects.
 
 Typical output from the integration run is:
 
@@ -936,9 +967,20 @@ again.
 ### 14.3 Start
 
 [`Launcher`](../src/jolt/launch/Launcher.java) reads the configuration, lets the main class create all
-objects, keeps them reachable, and starts the router and the HTTP host if an object is a `RouteSource`.
-After any failure it halts the process with status 1, without waiting for threads or shutdown
-hooks of the application.
+objects, and starts the router and the HTTP host if an object is a `RouteSource`. The main class passes each object to the launcher
+right after its creation. The launcher keeps them reachable and can close those of a start that fails or is interrupted.
+
+[`ApplicationProcess`](../src/jolt/lifecycle/ApplicationProcess.java) is the same for a release and the development loop:
+
+- It registers one shutdown hook before anything starts. The hook stops the HTTP host and then closes the objects. It does so
+  in a daemon thread and waits for that within a limit, because output that nobody reads could block it.
+- A failed start and an end during the start exclude each other. What happens first decides. After a failure, the
+  objects are closed and the process halts with status 1, without waiting for threads or shutdown hooks of the application, and the
+  hook only waits for that. After an end, no server starts any more, and a failure is not reported.
+- After a fatal error of the JVM, the process halts with status 1 without closing anything.
+
+An interrupted release refuses further objects, so its start stops after at most one more constructor of a service or controller. In
+development, the objects belong to the engine only once they are published or the start has failed.
 
 The JVM loads each class at its first use. An error in the wiring still cannot appear then,
 because the graph is resolved during the build and all objects exist before the first
@@ -951,10 +993,10 @@ directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `config`, `http`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt` | `config`, `http`, `lifecycle`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
 | `jolt.release` | `compile`, `launch`, `model`, `source`, `spi` |
-| `jolt.launch` | `config`, `http`, `spi`, `web`, `web.runtime`, `web.spi` |
-| `jolt.reload` | `compile`, `config`, `model`, `runtime`, `source`, `spi` |
+| `jolt.launch` | `config`, `http`, `lifecycle`, `spi`, `web`, `web.runtime`, `web.spi` |
+| `jolt.reload` | `compile`, `config`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
 | `jolt.wiring` | `api`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
@@ -962,11 +1004,11 @@ directions:
 | `jolt.config` | `spi` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
-| `jolt.api`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
+| `jolt.api`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
 `jolt.wiring` reads objects and routes. Of the web component, only `RouteReader` and `RouteGenerator`
-use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
+use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
@@ -982,11 +1024,14 @@ reference between them. `jdeps` cannot see the links that are strings:
 | Source | Responsibility |
 |---|---|
 | `DevLoop` | Composition root, process configuration, and exit after a fatal error |
+| `ApplicationProcess` | Start of an application, its failure, and the end of the process |
+| `ClosingGroup` / `Failures` | Closing of objects within a limit, and the description of exceptions |
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
 | `Launcher` / `Application` | Start of a released application, and the contract with its main class |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
+| `ApplicationVersions` | Publication, requests of each version, and when to close replaced objects |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
 | `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
 | `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
@@ -1056,16 +1101,18 @@ The development loop depends on these invariants:
    keeps the values of all references and lists of preserved objects before any of them changes, and
    the snapshot is published after all changes. Tier 1 keeps the version.
 10. The current version, its container and its loaders refer to nothing that only an earlier version uses.
-11. The HTTP socket is owned outside the reloadable graph.
+11. An object is closed at most once, after all requests on the versions that contain it, and no request starts on a version
+    whose objects may be closed. The end of the process breaks the first part only when its limit is reached.
+12. The HTTP socket is owned outside the reloadable graph.
 
 Breaking any of these can cause stale references, linkage errors, incorrect
 state preservation, or listener downtime.
 
 ## 17. Deliberate limitations and next steps
 
-The PoC does not yet provide qualifiers, scopes, maps or sets of beans, lifecycle
-hooks, path parameters, middleware, exception mappers, a bundled general JSON
-or XML codec, configuration profiles, persistence, production shutdown, or
+The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
+runs after all objects are created, path parameters, middleware, exception mappers, a bundled general JSON
+or XML codec, configuration profiles, persistence, or
 security. Optional constructor dependencies are intentionally excluded.
 
 Change detection and reloads have these limits:
@@ -1120,7 +1167,9 @@ Change detection and reloads have these limits:
   the same reload, the dependents of all of them, and the modules that use one of
   their objects directly, with their own dependents.
 - Objects that a removed module registered inside a preserved module stay
-  reachable through it.
+  reachable through it, also after they are closed.
+- Only requests delay the closing of replaced objects, not other threads that use them. A request that never ends
+  delays all later closing and keeps the replaced closeable objects in memory.
 - A file written slowly in several nonempty parts can be read midway, and an
   operation over many files, such as a branch switch, can be applied in parts.
   The last part is always compared again, but a module may lose its state on the

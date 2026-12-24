@@ -59,10 +59,12 @@ public class ApplicationClassTest {
         List<ModuleModel> modules = List.of(new ModuleModel("many", objects));
         ObjectGraph graph = new ObjectGraph(modules);
         CREATED.clear();
+        List<Object> passedOn = new ArrayList<>();
 
-        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects(NO_SETTINGS);
+        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects(NO_SETTINGS, passedOn::add);
 
         assertEquals(graph.creationOrder(), CREATED.stream().map(ApplicationClassTest::name).toList());
+        assertEquals(CREATED, passedOn.stream().map(object -> ((Created) object).index()).toList());
         assertEquals(IntStream.range(0, OBJECTS).boxed().toList(),
                 Stream.of(created).map(object -> ((Created) object).index()).toList());
         List<Integer> others = IntStream.range(LIST_OWNER + 1, OBJECTS).boxed().toList();

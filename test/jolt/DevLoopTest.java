@@ -83,6 +83,23 @@ class DevLoopTest {
         }
     }
 
+    @Test
+    void fatalErrorDuringTheStartEndsTheProcessWithoutClosing() throws Exception {
+        Path root = directory.resolve("source");
+        Files.createDirectories(root.resolve("state"));
+        Files.writeString(root.resolve("state/First.java"), """
+                package state;
+                @jolt.api.Service public final class First implements AutoCloseable { public void close() {} }
+                """);
+        Files.writeString(root.resolve("state/Store.java"),
+                STORE.formatted(FATAL).replace("public Store()", "public Store(First first)"));
+        try (JavaProcess process = start(root)) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.log().contains("java.lang.OutOfMemoryError: fatal in constructor"), process::log);
+            assertFalse(process.log().contains("closed"), process::log);
+        }
+    }
+
     /** The edited module restarts its counter and the lower module continues. */
     @Test
     void methodChangeWithoutTheAgentRecreatesTheModule() throws Exception {

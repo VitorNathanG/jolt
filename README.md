@@ -322,7 +322,7 @@ reflective application discovery or invocation.
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Changed value in the configuration file | Tier 2 for the modules whose records read it, their dependents, and those that use their objects through `@Direct` | All other modules survive, and nothing is compiled for it |
 | Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
-| Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
+| Bootstrap or activation error | Close the created objects and discard the candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
 
 A rejected edit stays pending: the next reload compares the sources with the
@@ -338,6 +338,9 @@ The governing rule is:
 
 Jolt does not serialize or migrate state. It preserves state by leaving valid
 lower layers untouched.
+
+Services and controllers that implement `AutoCloseable` are closed when a reload has
+replaced them and no request uses them any more, and at the end of the process.
 
 ## Deterministic demonstration
 
@@ -404,6 +407,7 @@ src/jolt/
   reload/                        reload transaction and active snapshot
   release/                       release build: main class and JAR
   launch/                        start of a released application
+  lifecycle/                     start and end of a process, closing of objects
   wiring/                        objects and routes from class files, and generated classes
   web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
@@ -441,7 +445,7 @@ Jolt is available under the [MIT License](LICENSE).
   threads and parallel streams that it uses see the newest one.
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it
   accepts connections only from its own machine.
-- No graceful shutdown, configuration profiles, persistence, security,
+- No configuration profiles, persistence, security,
   observability integration, or state migration is provided.
 
 Those constraints keep the repository centered on its experiment: whether a

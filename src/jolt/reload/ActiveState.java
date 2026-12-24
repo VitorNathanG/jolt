@@ -12,8 +12,10 @@ import java.util.Optional;
  *
  * @param settings the sources from which the configuration records of the layers were created
  * @param view what a component built from the objects of the layers, which is missing before the start
+ * @param version the requests that use the objects of the layers
  */
-record ActiveState<V>(ApplicationGraph graph, ModuleLayers layers, SettingSources settings, Optional<V> view) {
+record ActiveState<V>(ApplicationGraph graph, ModuleLayers layers, SettingSources settings, Optional<V> view,
+                      ApplicationVersions.Version version) {
     ActiveState {
         if (!layers.sealed()) throw new IllegalArgumentException("active module layers must be sealed");
     }

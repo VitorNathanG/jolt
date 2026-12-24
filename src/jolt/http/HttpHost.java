@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /** HTTP transport adapter around the dispatcher of an application. */
@@ -29,6 +30,9 @@ public final class HttpHost {
     private final HttpServer server;
     private final Dispatcher dispatcher;
     private final Consumer<String> log;
+    /** Requests from the time when their body is complete until their response is written. */
+    private int running;
+    private boolean stopping;
 
     /** Fails with a {@link ConfigurationException} if it cannot listen as the settings say. */
     public HttpHost(ListenerSettings settings, Dispatcher dispatcher, Consumer<String> log) {
@@ -61,17 +65,72 @@ public final class HttpHost {
         return address instanceof Inet6Address ? "[" + address.getHostAddress() + "]" : address.getHostAddress();
     }
 
-    void stop() { server.stop(0); }
+    /**
+     * Refuses new connections, and answers new requests on open ones with 503. Returns whether all running requests have
+     * ended, for which it waits at most for the limit. Open connections can stay open until the limit.
+     */
+    public boolean stop(int limitSeconds) {
+        synchronized (this) { stopping = true; }
+        // The server waits for its whole limit after a client that disconnected before its response was complete.
+        Thread.ofPlatform().daemon().name("jolt-http-stop").start(() -> server.stop(limitSeconds));
+        return awaitRequests(System.nanoTime() + TimeUnit.SECONDS.toNanos(limitSeconds));
+    }
+
+    /** An interruption does not shorten the wait. */
+    private synchronized boolean awaitRequests(long deadline) {
+        boolean interrupted = false;
+        for (long left = deadline - System.nanoTime(); running > 0 && left > 0; left = deadline - System.nanoTime()) {
+            try {
+                TimeUnit.NANOSECONDS.timedWait(this, left);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        return running == 0;
+    }
 
     private void handle(HttpExchange exchange) throws IOException {
-        HttpResponse<byte[]> response;
+        HttpRequest request;
         try {
-            response = dispatcher.dispatch(toRequest(exchange));
+            request = toRequest(exchange);
         } catch (Throwable e) {
-            log.accept("HTTP request failed: " + describe(e));
-            response = HttpResponse.text(500, "internal server error\n");
+            write(exchange, failed(e));
+            return;
         }
-        write(exchange, response);
+        if (!begin()) {
+            write(exchange, HttpResponse.text(503, "the server is stopping\n").header("Connection", "close"));
+            return;
+        }
+        try {
+            write(exchange, answer(request));
+        } finally {
+            finish();
+        }
+    }
+
+    private synchronized boolean begin() {
+        if (stopping) return false;
+        running++;
+        return true;
+    }
+
+    private synchronized void finish() {
+        running--;
+        notifyAll();
+    }
+
+    private HttpResponse<byte[]> answer(HttpRequest request) {
+        try {
+            return dispatcher.dispatch(request);
+        } catch (Throwable e) {
+            return failed(e);
+        }
+    }
+
+    private HttpResponse<byte[]> failed(Throwable failure) {
+        log.accept("HTTP request failed: " + describe(failure));
+        return HttpResponse.text(500, "internal server error\n");
     }
 
     /** Application exceptions can fail to describe themselves. */

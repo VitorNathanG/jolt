@@ -225,7 +225,7 @@ public final class MailNotifier implements Notifier { ... }
   `hashCode` belong to the reference, so they do not change after a reload.
 - When only the implementation is recreated, the consumer survives and uses the
   new one from the next request on. Results that it stored earlier, such as a
-  session, still belong to the old one.
+  session, still belong to the old one, which can be [closed](#release-resources).
 - The constructors of a reload that has not been published yet can call surviving
   objects. Those still use the old implementation.
 
@@ -300,10 +300,63 @@ public final class Broadcast {
   a service, controller or configuration record that implements the interface.
 - Keep the received list and read it when needed. A copy, or a map built from it in
   the constructor, does not receive implementations that are added later, and an
-  element that left the list still calls the old object.
+  element that left the list still calls the old object, which can be [closed](#release-resources).
 - Outside of the thread of a request, iterate over the list instead of combining `size` and
   `get`, because a reload can change it between two calls. An iterator or stream
   keeps the elements with which it started.
+
+### Release resources
+
+Jolt closes every service and controller that implements `java.lang.AutoCloseable`, directly or by a
+supertype, when a reload has replaced or removed it and no request can use it any more, or when the
+process ends:
+
+```java
+@Service
+public final class Cleanup implements AutoCloseable {
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+
+    public Cleanup(Sessions sessions) {
+        scheduler.scheduleWithFixedDelay(sessions::removeExpired, 1, 1, TimeUnit.MINUTES);
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+        scheduler.shutdownNow();
+        scheduler.awaitTermination(1, TimeUnit.SECONDS);
+    }
+}
+```
+
+- An object is closed once: after a reload that recreated or removed its module, when a reload is rejected
+  after it created the object, when the start fails, or at the [end of the process](#end-of-the-process).
+- An object is closed before the ones that it needs, one after the other. The log lists them as
+  `closed: [web.Web, state.Store]`. An exception is logged, and the next object is closed.
+- Close only what the object opened itself. Jolt closes the services that it received, which can survive it.
+- Limit every wait in `close`. All objects that are closed together have 4 seconds. Then Jolt logs which one is still
+  closing and continues without them. A service that extends an `ExecutorService` waits in the inherited `close`
+  until its tasks have ended.
+- If a constructor fails after it opened something, it must close that itself, because Jolt never gets
+  the object. The same applies to objects that the application creates.
+- `close` should tolerate a second call if the application calls it too.
+- A configuration record is not closed.
+
+These rules apply to reloads:
+
+- After a published reload, the replaced objects are closed when all requests have ended that started
+  before it. A reload and other requests do not wait for that. A request that never ends delays all later closing.
+- Only requests delay the closing. A thread, executor or `CompletableFuture` that a request or an object started can still
+  call a closed object. End such work in `close`.
+- If a reload is rejected, it waits for `close`, so that the next attempt can open the same resources.
+- The new object is created before the old one is closed. If both need the same port or file lock, the new
+  constructor fails, and every reload that recreates the object is rejected.
+- Save data when it changes if another version of the object also uses it, for example in a file. `close` can complete
+  a write that has already begun, but must not write the data again. The new object, or the running one after a rejected
+  reload, can have changed it meanwhile, and `close` would overwrite that without an error.
+- `close` is the place where an object removes what it registered in a surviving object, such as a listener. Until
+  then, the registrations of the old and the new object exist together.
+- A surviving object can have stored something that it got from a closed one, such as a connection, which
+  then no longer works. Ask the reference each time, or use [`@Direct`](#direct-parameters).
 
 ## Configuration
 
@@ -465,7 +518,7 @@ client takes to send it. Every response waits for the complete body, also when n
 route uses it.
 
 A route method may declare checked exceptions. Any exception or error that it
-throws is logged and produces a `500` response.
+throws is logged and produces a `500` response. While the process ends, a new request can get a `503` response.
 
 ## Responses
 
@@ -577,7 +630,7 @@ because some editors save that way. Other edits made meanwhile wait with it. An
 operation over many files, such as a branch switch, can be applied in parts, and
 a module may lose its state on the way.
 
-A fatal JVM error during a reload, such as lack of memory, ends the process with
+A fatal JVM error during a reload or in `close`, such as lack of memory, ends the process with
 status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
 link, or after such a link is pointed to another directory.
 
@@ -611,7 +664,28 @@ the implementations behind the references and lists of its objects, stay the sam
 - A recreated class differs from the earlier one with the same name. If a surviving object holds objects of such a class,
   for example in a cache, a request on one version cannot cast those that another version stored.
 - The constructors of a reload run at the same time as requests. An object that a constructor registers in a surviving
-  one can be called before the new version is published, and also if the reload is then rejected.
+  one can be called before the new version is published, and also if the reload is then rejected, when it is
+  [closed](#release-resources).
+
+## End Of The Process
+
+At `SIGTERM`, `SIGINT`, `System.exit`, or the end of the last thread that is not a daemon, an application ends in this order, in
+development and in a release:
+
+- The HTTP server refuses new connections. Running requests can finish within 5 seconds. Another one that arrives on an open
+  connection gets a `503` response.
+- The objects are [closed](#release-resources) within 4 seconds, first those of earlier versions. If some are already being
+  closed after a reload, the others can have only 2 of these seconds. A running reload is not
+  waited for and publishes nothing. The objects that it created can stay open.
+
+If a limit is reached, Jolt logs that and continues, so a request that takes longer can meet closed objects. The limits cannot be
+changed. The process also waits for shutdown hooks of the application, which run at the same time.
+
+Jolt does not end a process while a thread of the application runs that is not a daemon. Nothing is closed after `SIGKILL`,
+`Runtime.halt`, or a fatal JVM error.
+
+If the start fails, Jolt reports the error, closes the objects that were created, and ends the process with status 1. It does
+not wait for threads and does not run shutdown hooks.
 
 ## Release An Application
 
@@ -632,8 +706,8 @@ files. The name of the JAR must not end with `.java`.
 
 At its start, the application reads its [configuration](#configuration) and creates all objects. It
 then serves its routes on the configured address and port. If a value is invalid, an object
-cannot be created, or two modules have the same route, the process prints the error and ends
-with status 1. The build does not detect any of these.
+cannot be created, or two modules have the same route, the process prints the error, closes the objects that exist, and
+ends with status 1. The build does not detect any of these.
 
 A release differs from development:
 
@@ -644,7 +718,7 @@ A release differs from development:
   application is left, except daemon threads. In development, the HTTP server always runs.
 - A source root without modules is an error.
 - An application can use only the packages `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`,
-  `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
+  `jolt.lifecycle`, `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
   is a compilation error.
 - All modules have the same classloader, so a module can find the classes of every other
   by name. In development it finds only those of modules on which it depends. Exports are
@@ -652,7 +726,10 @@ A release differs from development:
 - Classes are loaded when they are first used. A JDK module that was added on the
   command line of the build must also be added at the start, or the code that uses it fails
   when it runs.
-- A failed start does not run shutdown hooks.
+- The lines about closing go to the error output, because an application without routes can write its results to the
+  standard output.
+- An end while objects are being created closes those that exist. In development it closes nothing. The object whose
+  constructor runs at that moment can stay open.
 
 These limits apply to a release:
 
@@ -705,5 +782,5 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - Routing uses exact paths and has no path-parameter binding.
 - The web component has an interface for codecs but no bundled general-purpose
   serializer.
-- Jolt has no configuration profiles, persistence, security, graceful shutdown, or state
+- Jolt has no configuration profiles, persistence, security, or state
   migration facilities.

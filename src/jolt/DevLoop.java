@@ -4,6 +4,7 @@ import jolt.config.ConfigurationException;
 import jolt.config.SettingSources;
 import jolt.http.HttpHost;
 import jolt.http.ListenerSettings;
+import jolt.lifecycle.ApplicationProcess;
 import jolt.reload.ReloadEngine;
 import jolt.source.SourceRoot;
 import jolt.source.SourceWatcher;
@@ -12,22 +13,30 @@ import jolt.web.runtime.Router;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 
 /** Composition root for the compiler, reload engine, router, source watcher, and HTTP host. */
 public final class DevLoop {
     private static final long WATCH_INTERVAL_MILLIS = 5;
 
-    public static void main(String[] arguments) throws Throwable {
-        try {
-            run(arguments);
-        } catch (ConfigurationException invalid) {
-            invalid.lines().forEach(DevLoop::log);
-            // An ordinary end would wait for the threads of the application, although nothing serves requests.
-            Runtime.getRuntime().halt(1);
-        }
+    /** Missing until the start has read its arguments and settings. */
+    private volatile Optional<ReloadEngine<Router>> application = Optional.empty();
+    private final ApplicationProcess process = new ApplicationProcess(
+            DevLoop::report, () -> application.ifPresent(ReloadEngine::end), DevLoop::log);
+
+    private DevLoop() {}
+
+    public static void main(String[] arguments) {
+        DevLoop loop = new DevLoop();
+        loop.process.start(() -> loop.run(arguments));
     }
 
-    private static void run(String[] arguments) throws Throwable {
+    private static void report(Throwable failure) {
+        if (failure instanceof ConfigurationException invalid) invalid.lines().forEach(DevLoop::log);
+        else failure.printStackTrace();
+    }
+
+    private void run(String[] arguments) throws Throwable {
         if (arguments.length != 1 || arguments[0].isEmpty())
             throw new IllegalArgumentException("usage: jolt.DevLoop <source root>");
         Path sourceRoot = SourceRoot.of(arguments[0]);
@@ -45,6 +54,7 @@ public final class DevLoop {
                 Router::of,
                 new ListenerChanges(listener)::report,
                 DevLoop::log);
+        application = Optional.of(reloads);
 
         log("jolt dev loop — Java " + System.getProperty("java.version")
                 + " (" + System.getProperty("java.vm.name") + ")");
@@ -61,7 +71,7 @@ public final class DevLoop {
 
         HttpHost http = new HttpHost(listener,
                 request -> reloads.use(router -> router.dispatch(request)), DevLoop::log);
-        http.start();
+        process.serve(http::start, http::stop);
 
         try {
             new SourceWatcher(sourceRoot, settings.file(), WATCH_INTERVAL_MILLIS, reloads::reload, DevLoop::log).watch();

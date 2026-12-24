@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import jolt.release.ReleaseBuild;
 
 /** A Java process, which ends at the latest when it is closed. */
 final class JavaProcess implements AutoCloseable {
@@ -57,6 +59,26 @@ final class JavaProcess implements AutoCloseable {
         return new JavaProcess(builder.start(), output, errors);
     }
 
+    /** Writes the sources to a directory and starts them as a release or in development. */
+    static JavaProcess startApplication(Path directory, boolean release, Map<String, String> sources,
+                                        Map<String, String> variables, String... options) throws Exception {
+        Path root = directory.resolve("source");
+        for (var source : sources.entrySet()) {
+            Path path = root.resolve(source.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, source.getValue());
+        }
+        List<String> arguments = new ArrayList<>(List.of(options));
+        if (release) {
+            Path jar = directory.resolve("app.jar");
+            new ReleaseBuild(framework(), note -> {}).build(root.toString(), jar.toString());
+            arguments.addAll(List.of("-jar", jar.toString()));
+        } else {
+            Stream.of("-cp", framework().toString(), "jolt.DevLoop", root.toString()).forEach(arguments::add);
+        }
+        return start(directory, variables, arguments);
+    }
+
     static Path framework() throws URISyntaxException {
         return Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     }
@@ -70,6 +92,9 @@ final class JavaProcess implements AutoCloseable {
             Thread.sleep(10);
         }
     }
+
+    /** Sends SIGTERM. */
+    void terminate() { process.destroy(); }
 
     /** Waits for the end of the process. */
     int status() throws InterruptedException {

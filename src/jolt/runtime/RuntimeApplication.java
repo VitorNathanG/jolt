@@ -28,6 +28,8 @@ final class RuntimeApplication implements ApplicationObjects {
     private final List<BeanDeclaration<?>> declaredBeans = new ArrayList<>();
     private final List<SwitchedValue.Change> preparedChanges = new ArrayList<>();
     private final ObjectVersion version = new ObjectVersion();
+    /** The types of all objects except configuration records, once the creation has begun. */
+    private List<String> creationOrder = List.of();
     private boolean sealed;
 
     RuntimeApplication retaining(Set<String> modules) {
@@ -60,6 +62,7 @@ final class RuntimeApplication implements ApplicationObjects {
      */
     void createObjects(ObjectGraph graph, Settings settings) throws Throwable {
         requireMutable();
+        creationOrder = graph.creationOrder();
         List<RegisteredBean> preserved = List.copyOf(beans.values());
         Map<String, BeanDeclaration<?>> declarations = new HashMap<>();
         declaredBeans.forEach(bean -> declarations.put(bean.type(), bean));
@@ -146,6 +149,22 @@ final class RuntimeApplication implements ApplicationObjects {
     public <T> List<T> implementing(Class<T> type) {
         if (!declaredBeans.isEmpty()) throw new IllegalStateException("the objects are not created yet");
         return beans.values().stream().map(RegisteredBean::instance).filter(type::isInstance).map(type::cast).toList();
+    }
+
+    /** The objects that exist, without configuration records, each after those that it needs. */
+    List<Object> objectsInCreationOrder() { return objectsWithout(Map.of()); }
+
+    /** The same without the objects that the other application has too. */
+    List<Object> objectsWithout(RuntimeApplication other) { return objectsWithout(other.beans); }
+
+    private List<Object> objectsWithout(Map<String, RegisteredBean> others) {
+        List<Object> objects = new ArrayList<>();
+        for (String type : creationOrder) {
+            RegisteredBean bean = beans.get(type);
+            // An application takes over the registration of an object that it preserves.
+            if (bean != null && bean != others.get(type)) objects.add(bean.instance());
+        }
+        return objects;
     }
 
     void seal() { sealed = true; }

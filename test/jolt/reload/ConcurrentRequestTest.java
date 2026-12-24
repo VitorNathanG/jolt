@@ -7,17 +7,14 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.lang.ref.WeakReference;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
-import jolt.spi.ApplicationObjects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,8 +23,6 @@ import org.junit.jupiter.api.Test;
  * the module alpha, and its plugins from beta and gamma.
  */
 class ConcurrentRequestTest extends EngineTest {
-    private static final long LIMIT_SECONDS = 20;
-
     private static final String HOST = """
             package plugins;
             import java.util.List;
@@ -56,6 +51,9 @@ class ConcurrentRequestTest extends EngineTest {
             }
             """;
 
+    private static final String CLOSEABLE_ALPHA = ALPHA.replace("implements ", "implements AutoCloseable, ")
+            .replace("public String text()", "public void close() {} public String text()");
+
     private static final String PLUGIN = """
             package %1$s;
             @jolt.api.Service public final class Named implements plugins.Plugin {
@@ -83,13 +81,6 @@ class ConcurrentRequestTest extends EngineTest {
     @BeforeEach
     void createApplication() throws URISyntaxException { application = newEngine(ConcurrentRequestTest::byClassName); }
 
-    private static Map<String, Supplier<?>> byClassName(ApplicationObjects objects) {
-        Map<String, Supplier<?>> suppliers = new HashMap<>();
-        for (Supplier<?> supplier : objects.implementing(Supplier.class))
-            suppliers.put(supplier.getClass().getName(), supplier);
-        return suppliers;
-    }
-
     private void startApplication() throws Throwable {
         write("plugins/Text.java", "package plugins; public interface Text { String text(); }");
         write("plugins/Plugin.java", "package plugins; public interface Plugin { String name(); }");
@@ -113,24 +104,7 @@ class ConcurrentRequestTest extends EngineTest {
 
     private static String description(Map<String, Supplier<?>> view) { return (String) view.get("plugins.Host").get(); }
 
-    private static <T> FutureTask<T> start(Callable<T> action) {
-        FutureTask<T> task = new FutureTask<>(action);
-        Thread.ofPlatform().daemon().start(task);
-        return task;
-    }
-
-    private static <T> T result(FutureTask<T> task) throws Exception { return task.get(LIMIT_SECONDS, TimeUnit.SECONDS); }
-
-    /** Runs the action in another thread and waits for its end. */
-    private static <T> T elsewhere(Callable<T> action) throws Exception { return result(start(action)); }
-
-    private void reloadElsewhere(String outcome) throws Exception {
-        elsewhere(() -> {
-            application.reload();
-            return null;
-        });
-        assertTrue(log.getLast().startsWith("profile: " + outcome + " "), log::toString);
-    }
+    private void reloadElsewhere(String outcome) throws Exception { reloadElsewhere(application, outcome); }
 
     @Test
     void requestKeepsItsVersionAcrossReloads() throws Throwable {
@@ -220,7 +194,7 @@ class ConcurrentRequestTest extends EngineTest {
         assertEquals("host a1 [b1, c1] 0", describe());
     }
 
-    /** Both implementations and the object in the view have the number of the same configuration. */
+    /** Both implementations and the object in the view have the number of the same configuration. A closed one has none. */
     @Test
     void everyRequestSeesOneVersionDuringManyReloads() throws Throwable {
         int reloads = 200;
@@ -240,10 +214,11 @@ class ConcurrentRequestTest extends EngineTest {
         write("numbers/Number.java", "package numbers; @jolt.api.Config(\"number\") public record Number(int value) {}");
         write("numbers/Lefty.java", """
                 package numbers;
-                @jolt.api.Service public final class Lefty implements ports.Left {
-                    private final Number number;
+                @jolt.api.Service public final class Lefty implements ports.Left, AutoCloseable {
+                    private volatile Number number;
                     public Lefty(Number number) { this.number = number; }
                     public int left() { return number.value(); }
+                    public void close() { number = null; }
                 }
                 """);
         write("numbers/Righty.java", """
@@ -290,6 +265,7 @@ class ConcurrentRequestTest extends EngineTest {
         result(longRequests);
         result(shortRequests);
         assertEquals(reloads, published.size(), log::toString);
+        awaitClosings(reloads);
         assertEquals(List.of(reloads, reloads), application.use(view -> view.get("ports.Both").get()));
     }
 
@@ -315,15 +291,40 @@ class ConcurrentRequestTest extends EngineTest {
     @Test
     void classloaderOfAnEarlierVersionIsReleasedWhileALaterOneIsInUse() throws Throwable {
         startApplication();
+        write("alpha/Alpha.java", CLOSEABLE_ALPHA);
+        reloadElsewhere("tier-2");
         WeakReference<ClassLoader> first = loaderOfAlpha();
         write("alpha/Alpha.java", ALPHA.replace("a1", "a2"));
         reloadElsewhere("tier-2");
+        awaitClosings(1);
 
         application.use(view -> {
             write("alpha/Alpha.java", ALPHA.replace("a1", "a3"));
             reloadElsewhere("tier-2");
             awaitRelease(first);
             assertEquals("host a2 [b1, c1] 0", description(view));
+            return null;
+        });
+    }
+
+    @Test
+    void classloaderOfALaterVersionIsReleasedWhileAnEarlierOneIsInUse() throws Throwable {
+        startApplication();
+
+        application.use(view -> {
+            write("alpha/Alpha.java", ALPHA.replace("a1", "a2"));
+            reloadElsewhere("tier-2");
+            WeakReference<ClassLoader> second = elsewhere(() -> {
+                try {
+                    return loaderOfAlpha();
+                } catch (Throwable e) {
+                    throw new AssertionError(e);
+                }
+            });
+            write("alpha/Alpha.java", ALPHA.replace("a1", "a3"));
+            reloadElsewhere("tier-2");
+            awaitRelease(second);
+            assertEquals("host a1 [b1, c1] 0", description(view));
             return null;
         });
     }

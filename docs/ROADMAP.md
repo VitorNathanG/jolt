@@ -45,7 +45,7 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can hide its internals and release its resources.
+Done when a module can hide its internals, and resources can survive a reload.
 
 ### Interfaces between modules
 
@@ -57,8 +57,6 @@ release always passes the implementation itself.
 
 ### Lifecycle and kept resources
 
-- [ ] Design how objects release threads, connections, and other resources when
-  their module is recreated or removed, when a candidate fails, and at shutdown.
 - [ ] Let the application declare a resource that Jolt keeps across reloads, such
   as a connection pool, for example with `@Kept`. Its classes are loaded below all
   application modules. When its configuration or the method that creates it
@@ -102,7 +100,8 @@ nor the recreation of a module.
 ### Server and database
 
 - [ ] Build Jolt's own HTTP server. The one of the JDK remains in use until then.
-- [ ] Define graceful shutdown.
+- [ ] Let the application set the limits for the end of the process, and report
+  during it that it accepts no more requests.
 - [ ] Add a connection pool as a kept resource. It rolls back unfinished
   transactions when a connection is returned.
 

@@ -9,6 +9,7 @@ import jolt.config.ConfigurationException;
 import jolt.config.SettingSources;
 import jolt.config.SettingsReader;
 import jolt.config.UnreadableFileException;
+import jolt.lifecycle.Failures;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.model.WiringException;
@@ -33,7 +34,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -67,7 +67,7 @@ public final class ReloadEngine<V> {
     private final UnreadKeys unreadKeys;
     /** Also contains edits that were not applied. */
     private ApplicationSources lastRead = ApplicationSources.none();
-    private final AtomicReference<ActiveState<V>> active;
+    private final ApplicationVersions<V> versions;
 
     /**
      * The component builds a view for each version of the objects. It must not call methods of the
@@ -87,14 +87,15 @@ public final class ReloadEngine<V> {
         this.unreadKeys = new UnreadKeys(log);
         ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
         emptyLayers.seal();
-        this.active = new AtomicReference<>(
-                new ActiveState<>(ApplicationGraph.empty(), emptyLayers, settings, Optional.empty()));
+        this.versions = new ApplicationVersions<>(new ActiveState<>(ApplicationGraph.empty(), emptyLayers, settings,
+                Optional.empty(), new ApplicationVersions.Version()), log);
     }
 
     public boolean hotSwapAvailable() { return redefiner.available(); }
-    public String graphDescription() { return active.get().graphDescription(); }
-    public List<String> moduleOrder() { return active.get().moduleOrder(); }
+    public String graphDescription() { return versions.current().graphDescription(); }
+    public List<String> moduleOrder() { return versions.current().moduleOrder(); }
 
+    /** Publishes the first version. After a failure, {@link #end} closes the objects that were created. */
     public void initialize() throws Throwable {
         lastRead = lastRead.readAgain(sourceRoot);
         lastRead.requireOnlyModules();
@@ -114,37 +115,50 @@ public final class ReloadEngine<V> {
         ObjectGraph objects = resolveInitial(models);
         for (String moduleName : discovered.order())
             initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
-        SettingSources settings = active.get().settings();
+        SettingSources settings = versions.current().settings();
         unreadKeys.check(settings, models, Set.of());
-        initialLayers.createObjects(objects, new SettingsReader(settings, _ -> {}));
-        V view = component.apply(initialLayers.objects());
-        initialLayers.seal();
-        active.set(new ActiveState<>(discovered, initialLayers, settings, Optional.of(view)));
+        try {
+            initialLayers.createObjects(objects, new SettingsReader(settings, _ -> {}));
+            V view = component.apply(initialLayers.objects());
+            initialLayers.seal();
+            versions.replace(new ActiveState<>(discovered, initialLayers, settings, Optional.of(view),
+                    new ApplicationVersions.Version()));
+        } catch (Throwable failure) {
+            versions.keepUnpublished(initialLayers.objectsInCreationOrder());
+            throw failure;
+        }
     }
 
     /**
      * Calls with the view of the running application. Calls run concurrently, also with a reload, and each one stays in the
-     * version in which it started, except that a replacement in place also changes the methods that it calls.
+     * version in which it started, except that a replacement in place also changes the methods that it calls. The objects of
+     * the version stay open during the call. Fails after the {@link #end} of the application.
      */
     public <R> R use(ViewCall<V, R> action) throws Throwable {
-        ActiveState<V> state = active.get();
-        V view = state.view().orElseThrow(() -> new IllegalStateException("the application has not started"));
-        return state.layers().call(() -> action.call(view));
+        ActiveState<V> state = versions.enter();
+        try {
+            V view = state.view().orElseThrow(() -> new IllegalStateException("the application has not started"));
+            return state.layers().call(() -> action.call(view));
+        } finally {
+            versions.leave(state.version());
+        }
     }
 
     /**
      * Applies the differences between the sources and the configuration file on disk and the running application, except
      * edits to modules that do not compile, cannot be parsed, or whose packages are missing or reserved, or changes nothing.
-     * Fails when a file cannot be read, in which case the caller can try again.
+     * Fails when a file cannot be read, in which case the caller can try again. Does nothing after the {@link #end} of the
+     * application.
      */
     public void reload() throws IOException {
+        if (versions.ended()) return;
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
             Optional<SettingSources> settings = readSettings(profile);
             Optional<ApplicationSources> sources = settings.isPresent() ? readSources(profile) : Optional.empty();
             try {
                 if (sources.isPresent()) apply(sources.get(), settings.get(), profile);
-                if (settings.isPresent() && active.get().settings() == settings.get()) published.accept(settings.get());
+                if (settings.isPresent() && versions.current().settings() == settings.get()) published.accept(settings.get());
             } catch (SourceGraph.RootException e) {
                 rejectGraph(e, "root-rejected", profile);
             } catch (SourceGraph.ConflictException e) {
@@ -157,16 +171,20 @@ public final class ReloadEngine<V> {
                 log.accept(ABORTED);
             } catch (RejectedSettingsException e) {
                 rejectSettings(e.lines, profile);
-            } catch (VirtualMachineError e) {
-                if (!(e instanceof StackOverflowError)) throw e;
-                reject(e, profile);
             } catch (Throwable e) {
+                if (e instanceof VirtualMachineError fatal && Failures.isFatal(fatal)) throw fatal;
                 reject(e, profile);
             } finally {
                 log.accept(profile.summary());
             }
         }
     }
+
+    /**
+     * Ends the application: closes its objects, and those of earlier versions that are still open, within a limit. A running
+     * reload is not waited for and publishes nothing any more.
+     */
+    public void end() { versions.end(); }
 
     /** The settings of a candidate are not valid. */
     private static final class RejectedSettingsException extends Exception {
@@ -198,23 +216,14 @@ public final class ReloadEngine<V> {
 
     private void reject(Throwable failure, ReloadProfile profile) {
         profile.outcome("reload-error");
-        log.accept("ERROR during reload: " + describe(failure) + REJECTED);
-    }
-
-    /** Application exceptions can fail to describe themselves. */
-    private static String describe(Throwable failure) {
-        try {
-            return failure.toString();
-        } catch (Exception | StackOverflowError broken) {
-            return failure.getClass().getName();
-        }
+        log.accept("ERROR during reload: " + Failures.describe(failure) + REJECTED);
     }
 
     /** Returns nothing when the configuration file cannot be used. */
     private Optional<SettingSources> readSettings(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
         try {
-            return Optional.of(active.get().settings().readAgain());
+            return Optional.of(versions.current().settings().readAgain());
         } catch (UnreadableFileException e) {
             throw new UnreadableSettingsException(e);
         } catch (ConfigurationException e) {
@@ -242,7 +251,7 @@ public final class ReloadEngine<V> {
 
     private void apply(ApplicationSources sources, SettingSources settings, ReloadProfile profile) throws Throwable {
         sources.requireOnlyModules();
-        ActiveState<V> current = active.get();
+        ActiveState<V> current = versions.current();
         boolean settingsChanged = settings.fileDiffersFrom(current.settings());
         Map<String, List<String>> sourceErrors = timedScan(sources::sourceErrors, profile);
         Set<String> pending = new TreeSet<>(sourceErrors.keySet());
@@ -295,7 +304,8 @@ public final class ReloadEngine<V> {
             return;
         }
         unreadKeys.check(candidate.settings(), models, candidate.held());
-        active.set(new ActiveState<>(current.graph(), current.layers(), candidate.settings(), current.view()));
+        versions.update(new ActiveState<>(current.graph(), current.layers(), candidate.settings(), current.view(),
+                current.version()));
         if (candidate.held().isEmpty()) {
             profile.outcome("no-change");
             log.accept("no record of the running application has a changed value");
@@ -406,10 +416,10 @@ public final class ReloadEngine<V> {
         try {
             for (String module : changed) promoted.put(module, promote(staged.get(module), module));
             ModuleLayers updatedLayers = current.layers().withCompiled(promoted);
-            ActiveState<V> updated =
-                    new ActiveState<>(attempt.graph(), updatedLayers, attempt.settings(), current.view());
+            ActiveState<V> updated = new ActiveState<>(attempt.graph(), updatedLayers, attempt.settings(), current.view(),
+                    current.version());
             redefined = redefiner.redefine(promoted.keySet(), current.layers(), updatedLayers);
-            active.set(updated);
+            versions.update(updated);
             committed = true;
         } finally {
             if (!committed) promoted.values().forEach(module -> deleteFailedOutput(module.output()));
@@ -440,13 +450,7 @@ public final class ReloadEngine<V> {
         try {
             for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));
             ModuleLayers candidateLayers = load(recreated, current, candidate, promoted);
-            createObjects(candidateLayers, objects, attempt, models);
-            V view = component.apply(candidateLayers.objects());
-            candidateLayers.seal();
-            ActiveState<V> updated =
-                    new ActiveState<>(candidate, candidateLayers, attempt.settings(), Optional.of(view));
-            candidateLayers.replace(current.layers());
-            active.set(updated);
+            publish(candidateLayers, objects, attempt, models);
             committed = true;
         } finally {
             if (!committed) {
@@ -465,6 +469,21 @@ public final class ReloadEngine<V> {
         Set<String> added = new TreeSet<>(recreated);
         added.removeAll(selected);
         if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);
+    }
+
+    /** Creates the objects of loaded layers and publishes them, or closes them again. */
+    private void publish(ModuleLayers layers, ObjectGraph objects, Candidate<V> attempt, List<ModuleModel> models)
+            throws Throwable {
+        try {
+            createObjects(layers, objects, attempt, models);
+            V view = component.apply(layers.objects());
+            layers.seal();
+            versions.replace(new ActiveState<>(attempt.graph(), layers, attempt.settings(), Optional.of(view),
+                    new ApplicationVersions.Version()));
+        } catch (Throwable failure) {
+            if (!Failures.isFatal(failure)) versions.closeRejected(layers.objectsWithout(attempt.current().layers()));
+            throw failure;
+        }
     }
 
     private static void createObjects(ModuleLayers layers, ObjectGraph objects, Candidate<?> attempt,

@@ -5,60 +5,82 @@ import jolt.config.SettingSources;
 import jolt.config.SettingsReader;
 import jolt.http.HttpHost;
 import jolt.http.ListenerSettings;
+import jolt.lifecycle.ApplicationProcess;
+import jolt.lifecycle.ClosingGroup;
 import jolt.spi.ApplicationObjects;
 import jolt.web.runtime.Router;
 import jolt.web.spi.RouteSource;
 
-import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
 /** Starts a released application. */
 public final class Launcher {
-    /** Keeps objects until the process ends that no thread and no other object uses. */
-    private static Object[] running;
+    private final CreatedObjects created = new CreatedObjects();
+    private final ApplicationProcess process =
+            new ApplicationProcess(Launcher::report, this::closeObjects, Launcher::logClosing);
 
     private Launcher() {}
 
     /**
-     * Creates the objects and then serves the routes, if there are any. After a failure the process ends with status 1. It
-     * does not wait for threads and shutdown hooks of the application, which may never finish.
+     * Creates the objects and then serves the routes, if there are any. After a failure, the created objects are closed
+     * within a limit, and the process ends with status 1. It does not wait for threads and shutdown hooks of the application,
+     * which may never finish. If the process ends otherwise, running requests get some time before the objects are closed.
      */
     public static void start(Application application) {
-        try {
-            SettingSources sources = SettingSources.ofProcess();
-            running = application.createObjects(new SettingsReader(sources,
-                    keys -> sources.unreadKeys(keys).values().forEach(System.err::println)));
-            serve(new Objects(running), sources);
-        } catch (Throwable failure) {
-            try {
-                report(failure);
-            } finally {
-                Runtime.getRuntime().halt(1);
-            }
-        }
+        Launcher launcher = new Launcher();
+        launcher.process.start(() -> launcher.run(application));
     }
 
-    private static void serve(ApplicationObjects objects, SettingSources sources) throws IOException {
+    private void run(Application application) throws Throwable {
+        SettingSources sources = SettingSources.ofProcess();
+        Object[] objects = application.createObjects(new SettingsReader(sources,
+                keys -> sources.unreadKeys(keys).values().forEach(System.err::println)), created::add);
+        serve(new Objects(objects), sources);
+    }
+
+    private void closeObjects() {
+        ClosingGroup.closeAtTheEnd(List.of(), ClosingGroup.of(created.end(), Launcher::logClosing), Launcher::logClosing);
+    }
+
+    private void serve(ApplicationObjects objects, SettingSources sources) {
         if (objects.implementing(RouteSource.class).isEmpty()) return;
         Router router = Router.of(objects);
         log("configuration file: " + sources.fileDescription());
-        new HttpHost(ListenerSettings.in(sources), router::dispatch, Launcher::log).start();
+        HttpHost http = new HttpHost(ListenerSettings.in(sources), router::dispatch, Launcher::log);
+        process.serve(http::start, http::stop);
     }
 
-    /** Application exceptions can fail to describe themselves, and the application can have replaced the streams. */
     private static void report(Throwable failure) {
-        try {
-            if (failure instanceof ConfigurationException invalid) invalid.lines().forEach(System.err::println);
-            else failure.printStackTrace();
-        } catch (Throwable broken) {
-            System.err.println(failure.getClass().getName());
-        }
-        System.err.flush();
-        System.out.flush();
+        if (failure instanceof ConfigurationException invalid) invalid.lines().forEach(System.err::println);
+        else failure.printStackTrace();
     }
 
     private static void log(String message) { System.out.println("[jolt] " + message); }
+
+    /** An application without routes can write its results to the standard output. */
+    private static void logClosing(String message) { System.err.println("[jolt] " + message); }
+
+    /**
+     * Collects objects in the order of their creation until the process ends. This also keeps those reachable that no thread
+     * and no other object uses.
+     */
+    private static final class CreatedObjects {
+        private final List<Object> objects = new ArrayList<>();
+        private boolean ended;
+
+        /** Fails after the end, which ends a start that still creates objects. */
+        private synchronized void add(Object object) {
+            if (ended) throw new IllegalStateException("the process ends");
+            objects.add(object);
+        }
+
+        private synchronized List<Object> end() {
+            ended = true;
+            return List.copyOf(objects);
+        }
+    }
 
     private record Objects(Object[] all) implements ApplicationObjects {
         @Override

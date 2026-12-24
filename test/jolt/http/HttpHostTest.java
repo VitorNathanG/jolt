@@ -1,12 +1,14 @@
 package jolt.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.ConnectException;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,7 +19,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import jolt.config.ConfigurationException;
 import jolt.config.SettingSources;
@@ -31,11 +35,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/** Serves real connections, one dispatch at a time, so that a body that is read during a dispatch delays the others. */
+/**
+ * Serves real connections, one dispatch at a time, so that a body that is read during a dispatch delays the others. Only
+ * the path /blocked waits for the test beside them.
+ */
 class HttpHostTest {
     private final BlockingQueue<String> log = new LinkedBlockingQueue<>();
     private final BlockingQueue<String> dispatched = new LinkedBlockingQueue<>();
     private final HttpClient client = HttpClient.newHttpClient();
+    private final Semaphore blocked = new Semaphore(0);
+    private final Semaphore proceed = new Semaphore(0);
     private volatile Throwable failure;
     private HttpHost host;
     private URI address;
@@ -49,7 +58,7 @@ class HttpHostTest {
 
     @AfterEach
     void stop() {
-        host.stop();
+        host.stop(0);
         client.close();
     }
 
@@ -72,7 +81,7 @@ class HttpHostTest {
             assertTrue(open.address().getAddress().isAnyLocalAddress());
             assertEquals(List.of("HTTP ready at http://0.0.0.0:" + open.address().getPort()), List.copyOf(log));
         } finally {
-            open.stop();
+            open.stop(0);
         }
     }
 
@@ -97,7 +106,14 @@ class HttpHostTest {
                 settings(Map.of("jolt.http.address", " ::1 ")).description());
     }
 
-    private synchronized HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
+    private HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
+        if (!request.path().equals("/blocked")) return dispatchAlone(request);
+        blocked.release();
+        proceed.acquire();
+        return HttpResponse.text(200, "done");
+    }
+
+    private synchronized HttpResponse<byte[]> dispatchAlone(HttpRequest request) throws Throwable {
         dispatched.add(request.path());
         if (request.path().equals("/failure")) throw failure;
         return HttpResponse.text(200, request.path() + " " + request.bodyText());
@@ -127,6 +143,67 @@ class HttpHostTest {
         assertTrue(failure != null && failure.startsWith("HTTP request failed: java.io.IOException"), failure);
         assertEquals("/other ", get("/other"));
         assertEquals("[/other]", dispatched.toString());
+    }
+
+    @Test
+    void disconnectedClientsDoNotDelayTheStop() throws Exception {
+        sendPartialBody().close();
+        assertTrue(log.poll(10, TimeUnit.SECONDS) != null);
+        try (Socket client = new Socket(address.getHost(), address.getPort())) {
+            client.getOutputStream().write("GET /blocked HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            assertTrue(blocked.tryAcquire(10, TimeUnit.SECONDS));
+            // The connection is reset instead of closed, so the response cannot be written.
+            client.setSoLinger(true, 0);
+        }
+        Thread.sleep(100);
+        proceed.release();
+
+        assertTrue(CompletableFuture.supplyAsync(() -> host.stop(60)).get(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void stopReportsARequestThatTakesTooLong() throws Exception {
+        CompletableFuture<?> request = client.sendAsync(request("/blocked"), BodyHandlers.ofString());
+        assertTrue(blocked.tryAcquire(10, TimeUnit.SECONDS));
+
+        assertFalse(host.stop(1));
+
+        proceed.release();
+        request.exceptionally(_ -> null).get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void onlyRequestsThatRunAreFinishedDuringTheStop() throws Exception {
+        try (Socket stalled = sendPartialBody()) {
+            var running = client.sendAsync(request("/blocked"), BodyHandlers.ofString());
+            assertTrue(blocked.tryAcquire(10, TimeUnit.SECONDS));
+            CompletableFuture<Boolean> stop = CompletableFuture.supplyAsync(() -> host.stop(20));
+            awaitRefusal();
+
+            stalled.getOutputStream().write("def".getBytes(StandardCharsets.UTF_8));
+
+            BufferedReader response = reader(stalled);
+            assertEquals("HTTP/1.1 503 Service Unavailable", response.readLine());
+            assertTrue(response.lines().takeWhile(line -> !line.isEmpty())
+                    .anyMatch(line -> line.equalsIgnoreCase("Connection: close")));
+            assertFalse(stop.isDone());
+            proceed.release();
+            assertTrue(stop.get(10, TimeUnit.SECONDS));
+            assertEquals("done", running.get(10, TimeUnit.SECONDS).body());
+            assertEquals("[]", dispatched.toString());
+        }
+    }
+
+    private void awaitRefusal() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true) {
+            try (Socket _ = new Socket(address.getHost(), address.getPort())) {
+                assertTrue(System.nanoTime() < deadline, "the server still accepts connections");
+                Thread.sleep(5);
+            } catch (ConnectException refused) {
+                return;
+            }
+        }
     }
 
     static List<Arguments> failures() {
@@ -183,7 +260,10 @@ class HttpHostTest {
     private String get(String path) throws Exception { return send(path).body(); }
 
     private java.net.http.HttpResponse<String> send(String path) throws Exception {
-        return client.send(java.net.http.HttpRequest.newBuilder(address.resolve(path))
-                .timeout(Duration.ofSeconds(5)).build(), BodyHandlers.ofString());
+        return client.send(request(path), BodyHandlers.ofString());
+    }
+
+    private java.net.http.HttpRequest request(String path) {
+        return java.net.http.HttpRequest.newBuilder(address.resolve(path)).timeout(Duration.ofSeconds(5)).build();
     }
 }

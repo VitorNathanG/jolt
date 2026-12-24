@@ -13,6 +13,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -37,6 +38,10 @@ public final class ModuleLayers {
 
     /** The objects of all modules, once they are created. */
     public ApplicationObjects objects() { return application; }
+    /** The objects that exist, without configuration records, each after those that it needs. */
+    public List<Object> objectsInCreationOrder() { return application.objectsInCreationOrder(); }
+    /** The same without the objects that the other layers have too. */
+    public List<Object> objectsWithout(ModuleLayers other) { return application.objectsWithout(other.application); }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public CompiledModule compiledOf(String module) { return compiled.get(module); }
     public Path outputOf(String module) { return compiled.get(module).output(); }

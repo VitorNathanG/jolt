@@ -9,9 +9,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import jolt.config.SettingSources;
 import jolt.spi.ApplicationObjects;
@@ -24,9 +30,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** Runs an application from sources in a temporary directory, which a test edits between reloads. */
 abstract class EngineTest {
+    static final long LIMIT_SECONDS = 20;
+
     @TempDir
     private Path directory;
-    final List<String> log = new ArrayList<>();
+    final List<String> log = new CopyOnWriteArrayList<>();
     /** The settings that reloads published. */
     final List<SettingSources> published = new ArrayList<>();
     ReloadEngine<Router> engine;
@@ -65,6 +73,46 @@ abstract class EngineTest {
             return new String(response.body(), StandardCharsets.UTF_8);
         } catch (Throwable e) {
             throw new AssertionError("request failed: " + path + " " + log, e);
+        }
+    }
+
+    /** A view for applications without routes. */
+    static Map<String, Supplier<?>> byClassName(ApplicationObjects objects) {
+        Map<String, Supplier<?>> suppliers = new HashMap<>();
+        for (Supplier<?> supplier : objects.implementing(Supplier.class))
+            suppliers.put(supplier.getClass().getName(), supplier);
+        return suppliers;
+    }
+
+    static <T> FutureTask<T> start(Callable<T> action) {
+        FutureTask<T> task = new FutureTask<>(action);
+        Thread.ofPlatform().daemon().start(task);
+        return task;
+    }
+
+    static <T> T result(FutureTask<T> task) throws Exception { return task.get(LIMIT_SECONDS, TimeUnit.SECONDS); }
+
+    /** Runs the action in another thread and waits for its end. */
+    static <T> T elsewhere(Callable<T> action) throws Exception { return result(start(action)); }
+
+    void reloadElsewhere(ReloadEngine<?> application, String outcome) throws Exception {
+        int before = log.size();
+        elsewhere(() -> {
+            application.reload();
+            return null;
+        });
+        List<String> profiles = log.stream().skip(before).filter(line -> line.startsWith("profile: ")).toList();
+        assertEquals(1, profiles.size(), log::toString);
+        assertTrue(profiles.getFirst().startsWith("profile: " + outcome + " "), log::toString);
+    }
+
+    List<String> closings() { return log.stream().filter(line -> line.startsWith("closed: ")).toList(); }
+
+    void awaitClosings(int count) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
+        while (closings().size() < count) {
+            assertTrue(System.nanoTime() < deadline, log::toString);
+            Thread.sleep(5);
         }
     }
 

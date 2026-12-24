@@ -29,3 +29,26 @@ build ends without a message about the cause and keeps an existing JAR.
 
 Impact 2, because no JAR can be built, but none is damaged. Frequency 1, because few
 applications have so many objects.
+
+## Objects stay open if the JVM cannot create a thread
+
+Replaced objects are closed in threads of their own. If the JVM cannot create one after a request, that request gets
+a `500` response. If it cannot create the one of a group, the objects of that group are never closed. Later groups are still closed.
+
+Impact 5, because threads and connections stay open until the process ends. Frequency 1, because
+it needs a machine without free threads or memory.
+
+## A connection can wait for the end of a process that was interrupted at its start
+
+If a process gets `SIGTERM` just before it starts to serve, its port can already be open. A client can then
+connect and gets no response until the process ends.
+
+Impact 2, because the connection fails a few seconds late. Frequency 1, because the signal must arrive
+within a moment.
+
+## An object can be reported as open although it was closed
+
+If the last object of a group is closed at the moment when its limit is reached, the log contains both the line
+`closed` and the one that it is still closing.
+
+Impact 1, because only the log is wrong. Frequency 1, because it needs that exact moment.

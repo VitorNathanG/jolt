@@ -9,11 +9,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
-import jolt.release.ReleaseBuild;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,7 +22,8 @@ class ConfigurationTest {
     private static final String WEB = """
             package web;
             import jolt.web.*;
-            @Controller public class Web {
+            @Controller public class Web implements AutoCloseable {
+                public void close() {}
                 @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "served"); }
             }
             """;
@@ -43,12 +41,15 @@ class ConfigurationTest {
                     import jolt.api.*;
                     @Config("app.all") public record All(String text, boolean flag, int small, long large, double ratio,
                             Duration wait0, Path file, URI address, base.Level level, @Default("B, A") List<Kind> kinds,
-                            Optional<Integer> some, Optional<base.Level> none, @Default("1,2") List<Long> numbers) {}
+                            Optional<Integer> some, Optional<base.Level> none, @Default("1,2") List<Long> numbers) implements AutoCloseable {
+                        public void close() {}
+                    }
                     """,
             "app/Start.java", """
                     package app;
-                    @jolt.api.Service public class Start {
+                    @jolt.api.Service public class Start implements AutoCloseable {
                         public Start(All all) { System.out.println("created " + all); }
+                        public void close() {}
                     }
                     """);
 
@@ -112,7 +113,7 @@ class ConfigurationTest {
             else process.await("sources match the running application");
             assertEquals(List.of(CREATED), process.output().lines().filter(line -> line.startsWith("created")).toList(),
                     process::log);
-            assertEquals("", process.errors());
+            assertEquals(release ? "[jolt] closed: [app.Start]\n" : "", process.errors());
             assertEquals(!release, process.output().contains("[jolt] configuration file: " + file + "\n"), process::log);
         }
     }
@@ -159,6 +160,7 @@ class ConfigurationTest {
             assertTrue(process.log().contains("configuration error: cannot listen on 127.0.0.1:" + used.getLocalPort()
                     + " (address from its default, port from variable JOLT_HTTP_PORT): Address already in use\n"),
                     process::log);
+            assertTrue((release ? process.errors() : process.output()).contains("[jolt] closed: [web.Web]\n"), process::log);
         }
     }
 
@@ -189,20 +191,6 @@ class ConfigurationTest {
 
     private JavaProcess start(boolean release, Map<String, String> sources, Map<String, String> variables,
                               String... options) throws Exception {
-        Path root = directory.resolve("source");
-        for (var source : sources.entrySet()) {
-            Path path = root.resolve(source.getKey());
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, source.getValue());
-        }
-        List<String> arguments = new ArrayList<>(List.of(options));
-        if (release) {
-            Path jar = directory.resolve("app.jar");
-            new ReleaseBuild(JavaProcess.framework(), note -> {}).build(root.toString(), jar.toString());
-            arguments.addAll(List.of("-jar", jar.toString()));
-        } else {
-            Stream.of("-cp", JavaProcess.framework().toString(), "jolt.DevLoop", root.toString()).forEach(arguments::add);
-        }
-        return JavaProcess.start(directory, variables, arguments);
+        return JavaProcess.startApplication(directory, release, sources, variables, options);
     }
 }

@@ -31,8 +31,10 @@ final class ApplicationClass {
     private static final ClassDesc MAIN = ClassDesc.of(NAME);
     private static final ClassDesc OBJECTS = ConstantDescs.CD_Object.arrayType();
     private static final ClassDesc SETTINGS = descriptorOf(Settings.class);
-    /** Creates a part of the objects and writes them to the array. */
-    private static final MethodTypeDesc CREATE = MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, SETTINGS);
+    private static final ClassDesc CONSUMER = descriptorOf(Consumer.class);
+    /** Creates a part of the objects, writes them to the array and passes them to the consumer. */
+    private static final MethodTypeDesc CREATE =
+            MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, SETTINGS, CONSUMER);
     /** A method can have at most 64 KB, and each value that it passes takes up to 10 bytes. */
     private static final int VALUES_PER_METHOD = 2_000;
 
@@ -91,20 +93,20 @@ final class ApplicationClass {
             withStaticMethod("fill" + chunk, MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, OBJECTS),
                     code -> fill(content, code));
         }
-        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS, SETTINGS), ClassFile.ACC_PUBLIC, method -> method
+        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS, SETTINGS, CONSUMER), ClassFile.ACC_PUBLIC, method -> method
                 .with(ExceptionsAttribute.ofSymbols(ConstantDescs.CD_Throwable))
                 .withCode(code -> {
-                    code.loadConstant(factories.size()).anewarray(ConstantDescs.CD_Object).astore(2);
+                    code.loadConstant(factories.size()).anewarray(ConstantDescs.CD_Object).astore(3);
                     for (int part = 0; part < configurations; part++) callPart(part, code);
                     code.aload(1).invokeinterface(SETTINGS, "failIfInvalid", ConstantDescs.MTD_void);
                     for (int part = configurations; part < parts.size(); part++) callPart(part, code);
-                    code.aload(2).areturn();
+                    code.aload(3).areturn();
                 }));
     }
 
-    /** Local variable 1 has the settings, and 2 the array of all objects. */
+    /** Local variable 1 has the settings, 2 the consumer, and 3 the array of all objects. */
     private static void callPart(int part, CodeBuilder code) {
-        code.aload(2).aload(1).invokestatic(MAIN, "create" + part, CREATE);
+        code.aload(3).aload(1).aload(2).invokestatic(MAIN, "create" + part, CREATE);
     }
 
     /** Divides objects in their creation order into the content of the methods. */
@@ -124,7 +126,10 @@ final class ApplicationClass {
         return parts;
     }
 
-    /** Local variable 0 has the array of all objects, and 1 the settings, which only a configuration record needs. */
+    /**
+     * Local variable 0 has the array of all objects, 1 the settings, which only a configuration record needs, and 2 the
+     * consumer, which gets all other objects.
+     */
     private void create(String object, boolean configuration, CodeBuilder code) {
         Factory factory = factories.get(object);
         List<ClassDesc> parameters = new ArrayList<>();
@@ -139,7 +144,12 @@ final class ApplicationClass {
             else code.aload(0).loadConstant(indexOf(targets.types().getFirst())).aaload();
         }
         code.invokestatic(factory.bootstrap(), factory.method(),
-                MethodTypeDesc.of(ConstantDescs.CD_Object, parameters)).aastore();
+                MethodTypeDesc.of(ConstantDescs.CD_Object, parameters));
+        if (!configuration) code.dup_x2();
+        code.aastore();
+        if (!configuration)
+            code.aload(2).swap().invokeinterface(CONSUMER, "accept",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object));
     }
 
     /** Unlike {@link List#of}, the list answers questions about null. */
