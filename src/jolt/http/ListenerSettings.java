@@ -21,12 +21,8 @@ public record ListenerSettings(SettingText address, SettingText port) {
     /** The keys whose texts differ both from those at the start and from the previous ones. */
     public Stream<String> changesSince(ListenerSettings start, ListenerSettings previous) {
         return Stream.concat(
-                changed(address, start.address, previous.address) ? Stream.of(SettingSources.HTTP_ADDRESS) : Stream.empty(),
-                changed(port, start.port, previous.port) ? Stream.of(SettingSources.HTTP_PORT) : Stream.empty());
-    }
-
-    private static boolean changed(SettingText text, SettingText start, SettingText previous) {
-        return !text.value().equals(start.value()) && !text.value().equals(previous.value());
+                address.changedSince(start.address, previous.address) ? Stream.of(SettingSources.HTTP_ADDRESS) : Stream.empty(),
+                port.changedSince(start.port, previous.port) ? Stream.of(SettingSources.HTTP_PORT) : Stream.empty());
     }
 
     /** Fails with a {@link ConfigurationException} for the first setting that cannot be used, first of all the port. */

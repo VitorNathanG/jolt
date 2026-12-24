@@ -43,7 +43,7 @@ it needs a machine without free threads or memory.
 If a process gets `SIGTERM` just before it starts to serve, its port can already be open. A client can then
 connect and gets no response until the process ends.
 
-Impact 2, because the connection fails a few seconds late. Frequency 1, because the signal must arrive
+Impact 2, because the connection fails late, by default after a few seconds. Frequency 1, because the signal must arrive
 within a moment.
 
 ## Kept resources in large packages are compared slowly

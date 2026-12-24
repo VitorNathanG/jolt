@@ -16,6 +16,11 @@ public record SettingText(String value, String source, boolean decodedByJvm) {
         if (isUndecodable()) throw new ConfigurationException(undecodable(key) + " or the file");
     }
 
+    /** Whether the text differs both from the one at the start and from the previous one. */
+    public boolean changedSince(SettingText start, SettingText previous) {
+        return !value.equals(start.value) && !value.equals(previous.value);
+    }
+
     String undecodable(String key) {
         return key + " in " + source + " contains a character that the JVM could not decode; use a UTF-8 locale";
     }

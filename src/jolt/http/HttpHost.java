@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -69,13 +70,16 @@ public final class HttpHost {
 
     /**
      * Refuses new connections, and answers new requests on open ones with 503. Returns whether all running requests have
-     * ended, for which it waits at most for the limit. Open connections can stay open until the limit.
+     * ended, for which it waits at most for the limit. Open connections can stay open until the
+     * limit, rounded up to whole seconds.
      */
-    public boolean stop(int limitSeconds) {
+    public boolean stop(Duration limit) {
         synchronized (this) { stopping = true; }
+        // Rounded up, because the server closes the connections of running requests after its limit.
+        int seconds = Math.toIntExact(limit.plusNanos(999_999_999).toSeconds());
         // The server waits for its whole limit after a client that disconnected before its response was complete.
-        Thread.ofPlatform().daemon().name("jolt-http-stop").start(() -> server.stop(limitSeconds));
-        return awaitRequests(System.nanoTime() + TimeUnit.SECONDS.toNanos(limitSeconds));
+        Thread.ofPlatform().daemon().name("jolt-http-stop").start(() -> server.stop(seconds));
+        return awaitRequests(System.nanoTime() + limit.toNanos());
     }
 
     /** An interruption does not shorten the wait. */

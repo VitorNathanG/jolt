@@ -112,7 +112,7 @@ class ClosingGroupTest {
         ClosingGroup earlier = groupOf(blocked);
         earlier.start();
         Thread end = Thread.ofPlatform().daemon().start(() ->
-                ClosingGroup.closeAtTheEnd(List.of(earlier), groupOf(new Last()), log::add));
+                ClosingGroup.closeAtTheEnd(List.of(earlier), groupOf(new Last()), Duration.ofSeconds(10), log::add));
 
         assertFalse(end.join(Duration.ofMillis(100)));
         assertEquals(List.of(), log);

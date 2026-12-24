@@ -152,6 +152,24 @@ class ConfigurationTest {
         }
     }
 
+    /** The application has no routes. Only the first of the two errors is reported. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unusableEndLimitEndsTheStartBeforeAnyObject(boolean release) throws Exception {
+        Files.writeString(file, "jolt.end.closing=secret\njolt.end.requests=secret\n");
+        String start = "package app; @jolt.api.Service public class Start { public Start() { System.out.println(\"created\"); } }";
+
+        try (JavaProcess process = start(release, Map.of("app/Start.java", start), Map.of())) {
+            assertEquals(1, process.status(), process::log);
+            assertEquals(List.of("configuration error: jolt.end.requests in " + file
+                    + " is not a duration longer than zero and at most PT1H, such as PT5S"),
+                    process.log().lines().filter(line -> line.contains("configuration error: "))
+                            .map(line -> line.replaceFirst("^\\[jolt] ", "")).toList(), process::log);
+            assertFalse(process.log().contains("secret"), process::log);
+            assertFalse(process.log().contains("created"), process::log);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void portInUseEndsTheStart(boolean release) throws Exception {
@@ -177,16 +195,29 @@ class ConfigurationTest {
 
     /** The last line of a reload tells that it reported everything. */
     @Test
-    void changedListenerIsReportedOnceInDevelopment() throws Exception {
+    void changedSettingOfTheProcessIsReportedOnceInDevelopment() throws Exception {
         Files.writeString(file, "jolt.http.port=0\n");
         try (JavaProcess process = start(false, Map.of("web/Web.java", WEB), Map.of())) {
             process.await("sources match the running application");
-            Files.writeString(file, "jolt.http.port=1\njolt.http.address=0.0.0.0\n");
+            Files.writeString(file, """
+                    jolt.http.port=1
+                    jolt.http.address=0.0.0.0
+                    jolt.end.requests=PT1S
+                    jolt.end.closing=no duration
+                    """);
             process.awaitCount("profile: no-change", 2);
-            Files.writeString(file, "jolt.http.port=1\njolt.http.address=0.0.0.0\nunrelated=1\n");
+            Files.writeString(file, """
+                    jolt.http.port=1
+                    jolt.http.address=0.0.0.0
+                    jolt.end.requests=PT5S
+                    jolt.end.closing=no duration
+                    unrelated=1
+                    """);
             process.awaitCount("profile: no-change", 3);
             assertEquals(List.of("[jolt] jolt.http.address changed; restart to apply it",
-                    "[jolt] jolt.http.port changed; restart to apply it"),
+                    "[jolt] jolt.http.port changed; restart to apply it",
+                    "[jolt] jolt.end.requests changed; restart to apply it",
+                    "[jolt] jolt.end.closing changed; restart to apply it"),
                     process.output().lines().filter(line -> line.contains("restart")).toList(), process::log);
         }
     }

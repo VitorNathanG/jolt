@@ -26,6 +26,7 @@ import jolt.spi.ApplicationObjects;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -76,10 +77,10 @@ public final class ReloadEngine<V> {
     /**
      * The component builds a view for each version of the objects. It must not call methods of the
      * application: their references still lead to the previous version, and a replacement in place keeps the view. The
-     * other consumer gets the settings that a reload publishes.
+     * limit is that for closing objects. The other consumer gets the settings that a reload publishes.
      */
     public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar, Libraries libraries,
-                        SettingSources settings,
+                        SettingSources settings, Duration closingLimit,
                         Function<ApplicationObjects, V> component, Consumer<SettingSources> published, Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
@@ -95,7 +96,7 @@ public final class ReloadEngine<V> {
         ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
         emptyLayers.seal();
         this.versions = new ApplicationVersions<>(new ActiveState<>(ApplicationGraph.empty(), emptyLayers, settings,
-                Optional.empty(), new ApplicationVersions.Version()), log);
+                Optional.empty(), new ApplicationVersions.Version()), closingLimit, log);
     }
 
     public boolean hotSwapAvailable() { return redefiner.available(); }

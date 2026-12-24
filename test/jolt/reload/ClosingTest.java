@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URISyntaxException;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -64,15 +65,24 @@ class ClosingTest extends EngineTest {
             }
             """;
 
+    /** A reload that changes only the setting compiles nothing. */
     private static final String OTHER = """
             package other;
             @jolt.api.Service public final class Other implements AutoCloseable {
                 private final gate.Gate gate;
-                private final String version = "1";
-                public Other(gate.Gate gate) { this.gate = gate; }
-                public void close() { gate.closed.add("other " + version); }
+                private final Version version;
+                public Other(gate.Gate gate, Version version) { this.gate = gate; this.version = version; }
+                public void close() { gate.closed.add("other " + version.number()); }
             }
             """;
+
+    private static final String VERSION = """
+            package other;
+            @jolt.api.Config("other") public record Version(@jolt.api.Default("1") int number) {}
+            """;
+
+    /** Longer than two reloads without compilation take on a computer that runs other tests. */
+    private static final Duration SHORT_LIMIT = Duration.ofSeconds(2);
 
     private ReloadEngine<Map<String, Supplier<?>>> application;
 
@@ -223,6 +233,8 @@ class ClosingTest extends EngineTest {
         write("slow/Lower.java", LOWER);
         write("slow/Slow.java", SLOW);
         write("other/Other.java", OTHER);
+        write("other/Version.java", VERSION);
+        application = newEngine(EngineTest::byClassName, SHORT_LIMIT);
         application.initialize();
         write("slow/Slow.java", SLOW.replace("version = \"1\"", "version = \"2\""));
         reload("tier-2");
@@ -231,18 +243,25 @@ class ClosingTest extends EngineTest {
 
     @Test
     void blockedClosingDelaysOnlyTheNextGroupWithinItsLimit() throws Throwable {
-        startWithABlockedClosing();
-        String tooLong = "ERROR closing takes longer than 4 seconds: slow.Slow is still closing, not closed yet: [slow.Lower]";
-
-        write("other/Other.java", OTHER.replace("version = \"1\"", "version = \"2\""));
-        reload("tier-2");
         write("bad/Part.java", PART.formatted("bad"));
+        write("bad/Broken.java", """
+                package bad;
+                @jolt.api.Config("bad") public record Broken(@jolt.api.Default("false") boolean fails) {}
+                """);
         write("bad/Failing.java", """
                 package bad;
                 @jolt.api.Service public final class Failing {
-                    public Failing(Part part) { throw new IllegalStateException("not this version"); }
+                    public Failing(Part part, Broken broken) {
+                        if (broken.fails()) throw new IllegalStateException("not this version");
+                    }
                 }
                 """);
+        startWithABlockedClosing();
+        String tooLong = "ERROR closing takes longer than 2 seconds: slow.Slow is still closing, not closed yet: [slow.Lower]";
+
+        Files.writeString(settingsFile(), "other.number=2\n");
+        reload("tier-2");
+        Files.writeString(settingsFile(), "other.number=2\nbad.fails=true\n");
         reload("reload-error");
         List<?> gate = gate();
         assertEquals(List.of("closed: [bad.Part]"), closings());
@@ -258,7 +277,7 @@ class ClosingTest extends EngineTest {
     @Test
     void endClosesTheGroupsThatWaitForABlockedOne() throws Throwable {
         startWithABlockedClosing();
-        write("other/Other.java", OTHER.replace("version = \"1\"", "version = \"2\""));
+        Files.writeString(settingsFile(), "other.number=2\n");
         reload("tier-2");
         List<?> gate = gate();
 

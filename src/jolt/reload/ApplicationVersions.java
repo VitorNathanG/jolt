@@ -1,8 +1,10 @@
 package jolt.reload;
 
 import jolt.lifecycle.ClosingGroup;
+import jolt.lifecycle.EndLimits;
 
 import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -28,6 +30,7 @@ final class ApplicationVersions<V> {
         private Map<String, WeakReference<ClassLoader>> replacedLoaders;
     }
 
+    private final Duration closingLimit;
     private final Consumer<String> log;
     private final Object lock = new Object();
     private volatile ActiveState<V> current;
@@ -43,8 +46,9 @@ final class ApplicationVersions<V> {
     private boolean closing;
     private volatile boolean ended;
 
-    ApplicationVersions(ActiveState<V> initial, Consumer<String> log) {
+    ApplicationVersions(ActiveState<V> initial, Duration closingLimit, Consumer<String> log) {
         this.current = initial;
+        this.closingLimit = closingLimit;
         this.log = log;
         this.loaders = new ReplacedLoaders(ClassUnloading::request, this::ended, log);
     }
@@ -130,7 +134,7 @@ final class ApplicationVersions<V> {
             free.clear();
             retired.clear();
         }
-        ClosingGroup.closeAtTheEnd(earlier, ClosingGroup.joined(remaining, log), log);
+        ClosingGroup.closeAtTheEnd(earlier, ClosingGroup.joined(remaining, log), closingLimit, log);
     }
 
     private void requireNotEnded() {
@@ -212,7 +216,7 @@ final class ApplicationVersions<V> {
 
     /** Closes a group that is marked as started. After the end of the application, only that reports it. */
     private void close(ClosingGroup group) {
-        long deadline = System.nanoTime() + ClosingGroup.LIMIT.toNanos();
+        long deadline = System.nanoTime() + closingLimit.toNanos();
         boolean closed = false;
         boolean reported;
         try {
@@ -224,6 +228,6 @@ final class ApplicationVersions<V> {
                 reported = closed || ended;
             }
         }
-        if (!reported) log.accept("ERROR closing takes longer than " + ClosingGroup.LIMIT.toSeconds() + " seconds: " + group.remaining());
+        if (!reported) log.accept("ERROR closing takes longer than " + EndLimits.inSeconds(closingLimit) + ": " + group.remaining());
     }
 }

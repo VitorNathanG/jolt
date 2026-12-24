@@ -11,11 +11,6 @@ import java.util.function.Consumer;
 
 /** Objects that are closed once, one after the other. It refers to no object without the interface {@link AutoCloseable}. */
 public final class ClosingGroup {
-    /** How long others wait for a group. It continues afterwards. */
-    public static final Duration LIMIT = Duration.ofSeconds(4);
-    /** How long the last group waits for earlier ones, which can use its objects. */
-    private static final Duration LIMIT_BEFORE_THE_LAST = Duration.ofSeconds(2);
-
     private record Named(String name, AutoCloseable object) {}
 
     private final List<Named> objects;
@@ -79,12 +74,12 @@ public final class ClosingGroup {
 
     /**
      * Closes the last group of a process after those that have started, and waits for all of them at most for the limit. The
-     * last one does not wait for the others until the limit, because its own objects need time too.
+     * others can use the objects of the last one, but it waits for them only for half of the limit, because its own need time too.
      */
-    public static void closeAtTheEnd(Collection<ClosingGroup> started, ClosingGroup last, Consumer<String> log) {
+    public static void closeAtTheEnd(Collection<ClosingGroup> started, ClosingGroup last, Duration limit, Consumer<String> log) {
         long now = System.nanoTime();
-        long deadline = now + LIMIT.toNanos();
-        for (ClosingGroup group : started) group.awaitUntil(now + LIMIT_BEFORE_THE_LAST.toNanos());
+        long deadline = now + limit.toNanos();
+        for (ClosingGroup group : started) group.awaitUntil(now + limit.dividedBy(2).toNanos());
         last.start();
         List<ClosingGroup> all = new ArrayList<>(started);
         all.add(last);

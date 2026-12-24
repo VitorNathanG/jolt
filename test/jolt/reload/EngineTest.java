@@ -10,6 +10,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +25,7 @@ import java.util.stream.Stream;
 import jolt.config.SettingSources;
 import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
+import jolt.lifecycle.EndLimits;
 import jolt.spi.ApplicationObjects;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
@@ -47,7 +49,7 @@ abstract class EngineTest {
     void createEngine() throws URISyntaxException { engine = newEngine(Router::of); }
 
     <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component) throws URISyntaxException {
-        return newEngine(component, SettingSources.read(Map.of(), Map.of(), settingsFile()));
+        return newEngine(component, EndLimits.DEFAULT.closing());
     }
 
     <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings)
@@ -57,9 +59,19 @@ abstract class EngineTest {
 
     <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings, Libraries libraries)
             throws URISyntaxException {
+        return newEngine(component, settings, libraries, EndLimits.DEFAULT.closing());
+    }
+
+    <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, Duration closingLimit) throws URISyntaxException {
+        return newEngine(component, SettingSources.read(Map.of(), Map.of(), settingsFile()),
+                LibraryBuilder.noLibraries(directory.resolve("source")), closingLimit);
+    }
+
+    private <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings,
+                                          Libraries libraries, Duration closingLimit) throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, libraries, settings, component, published::add, log::add);
+                framework, libraries, settings, closingLimit, component, published::add, log::add);
     }
 
     Path settingsFile() { return directory.resolve("application.properties"); }

@@ -15,8 +15,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -60,7 +60,7 @@ class HttpHostTest {
 
     @AfterEach
     void stop() {
-        host.stop(0);
+        host.stop(Duration.ZERO);
         client.close();
     }
 
@@ -83,7 +83,7 @@ class HttpHostTest {
             assertTrue(open.address().getAddress().isAnyLocalAddress());
             assertEquals(List.of("HTTP ready at http://0.0.0.0:" + open.address().getPort()), List.copyOf(log));
         } finally {
-            open.stop(0);
+            open.stop(Duration.ZERO);
         }
     }
 
@@ -191,18 +191,22 @@ class HttpHostTest {
         Thread.sleep(100);
         proceed.release();
 
-        assertTrue(CompletableFuture.supplyAsync(() -> host.stop(60)).get(10, TimeUnit.SECONDS));
+        assertTrue(CompletableFuture.supplyAsync(() -> host.stop(Duration.ofSeconds(60))).get(10, TimeUnit.SECONDS));
     }
 
+    /** The server of the JDK closes the connection a second after the stop, because it knows only whole seconds. */
     @Test
     void stopReportsARequestThatTakesTooLong() throws Exception {
-        CompletableFuture<?> request = client.sendAsync(request("/blocked"), BodyHandlers.ofString());
+        var request = client.sendAsync(request("/blocked"), BodyHandlers.ofString());
         assertTrue(blocked.tryAcquire(10, TimeUnit.SECONDS));
+        long start = System.nanoTime();
 
-        assertFalse(host.stop(1));
+        assertFalse(host.stop(Duration.ofMillis(100)));
 
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(millis >= 100 && millis < 1000, "the stop took " + millis + " ms");
         proceed.release();
-        request.exceptionally(_ -> null).get(10, TimeUnit.SECONDS);
+        assertEquals("done", request.get(10, TimeUnit.SECONDS).body());
     }
 
     @Test
@@ -210,7 +214,7 @@ class HttpHostTest {
         try (Socket stalled = sendPartialBody()) {
             var running = client.sendAsync(request("/blocked"), BodyHandlers.ofString());
             assertTrue(blocked.tryAcquire(10, TimeUnit.SECONDS));
-            CompletableFuture<Boolean> stop = CompletableFuture.supplyAsync(() -> host.stop(20));
+            CompletableFuture<Boolean> stop = CompletableFuture.supplyAsync(() -> host.stop(Duration.ofSeconds(20)));
             awaitRefusal();
 
             stalled.getOutputStream().write("def".getBytes(StandardCharsets.UTF_8));

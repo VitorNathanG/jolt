@@ -15,11 +15,14 @@ public final class SettingSources {
     /** The settings of the HTTP listener. */
     public static final String HTTP_PORT = "jolt.http.port";
     public static final String HTTP_ADDRESS = "jolt.http.address";
+    /** The settings of the end of the process. */
+    static final String END_REQUESTS = "jolt.end.requests";
+    static final String END_CLOSING = "jolt.end.closing";
 
     private static final String FILE = "jolt.config";
     private static final Path DEFAULT_FILE = Path.of("application.properties");
     private static final String FRAMEWORK_PREFIX = "jolt.";
-    private static final Set<String> FRAMEWORK_KEYS = Set.of(HTTP_PORT, HTTP_ADDRESS);
+    private static final Set<String> FRAMEWORK_KEYS = Set.of(HTTP_PORT, HTTP_ADDRESS, END_REQUESTS, END_CLOSING);
 
     private final Map<String, String> properties;
     private final Map<String, String> variables;

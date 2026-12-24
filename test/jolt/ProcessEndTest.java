@@ -27,6 +27,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ProcessEndTest {
     private static final int TERMINATED = 143;
     private static final Map<String, String> ANY_PORT = Map.of("JOLT_HTTP_PORT", "0");
+    /** With these, Jolt ends a process after 1.9 seconds if its output blocks, and with the default limits after 9.5. */
+    private static final Map<String, String> SHORT_LIMITS =
+            Map.of("JOLT_HTTP_PORT", "0", "JOLT_END_REQUESTS", "PT0.3S", "JOLT_END_CLOSING", "PT0.4S");
 
     private static final String STORE = """
             package state;
@@ -59,6 +62,12 @@ class ProcessEndTest {
     private JavaProcess start(boolean release, Map<String, String> sources) throws Exception {
         return JavaProcess.startApplication(directory, release, sources, ANY_PORT);
     }
+
+    private JavaProcess startWithShortLimits(boolean release, Map<String, String> sources) throws Exception {
+        return JavaProcess.startApplication(directory, release, sources, SHORT_LIMITS);
+    }
+
+    private static long millisSince(long start) { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start); }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
@@ -99,11 +108,12 @@ class ProcessEndTest {
         }
     }
 
-    @Test
-    void endIsNotDelayedBeyondItsLimits() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void endIsNotDelayedBeyondItsLimits(boolean release) throws Exception {
         String store = STORE.formatted("Thread.sleep(60_000);");
         try (HttpClient client = HttpClient.newHttpClient();
-             JavaProcess process = start(true, Map.of("state/Store.java", store, "web/Web.java", WEB))) {
+             JavaProcess process = startWithShortLimits(release, Map.of("state/Store.java", store, "web/Web.java", WEB))) {
             process.await("HTTP ready at ");
             client.sendAsync(process.request("/wait").timeout(Duration.ofSeconds(60)).build(), BodyHandlers.ofString());
             process.await("the request waits");
@@ -112,32 +122,70 @@ class ProcessEndTest {
             process.terminate();
 
             assertEquals(TERMINATED, process.status(), process::log);
-            long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start);
-            assertTrue(seconds < 12, "the end took " + seconds + " seconds");
-            assertEquals("""
-                    [jolt] ERROR requests take longer than 5 seconds
-                    [jolt] ERROR the process ends before closing is complete: state.Store is still closing, not closed yet: []
-                    """, process.errors());
+            long millis = millisSince(start);
+            assertTrue(millis >= 700, "the end took only " + millis + " ms");
+            assertEquals(List.of("[jolt] ERROR requests take longer than 0.3 seconds",
+                    "[jolt] ERROR the process ends before closing is complete: state.Store is still closing, not closed yet: []"),
+                    (release ? process.errors().lines() : process.output().lines().filter(line -> line.contains(" ERROR "))).toList(),
+                    process::log);
         }
     }
 
     /** A terminal or pipe that nobody reads has the same effect as this stream. */
     @Test
     void blockedOutputDoesNotKeepTheProcessAlive() throws Exception {
-        try (JavaProcess process = start(true, Map.of("state/Store.java", """
+        try (JavaProcess process = startWithShortLimits(true, Map.of("state/Store.java", """
                 package state;
                 import java.io.*;
+                import java.util.concurrent.locks.LockSupport;
                 @jolt.api.Service public class Store implements AutoCloseable {
                     public Store() {
                         System.setErr(new PrintStream(OutputStream.nullOutputStream()) {
-                            @Override public void println(String line) { while (true) Thread.onSpinWait(); }
+                            @Override public void println(String line) { while (true) LockSupport.park(); }
                         });
                     }
                     public void close() { System.out.println("closed"); }
                 }
                 """))) {
+            process.await("closed");
+            long start = System.nanoTime();
+
             assertEquals(0, process.status(), process::log);
+            long millis = millisSince(start);
+            assertTrue(millis < 4000, "the end took " + millis + " ms");
             assertEquals("closed\n", process.output());
+        }
+    }
+
+    /** The start holds a lock while it writes this line. */
+    @Test
+    void outputThatBlocksTheStartDoesNotKeepTheProcessAlive() throws Exception {
+        try (JavaProcess process = startWithShortLimits(true, Map.of("web/Web.java", """
+                package web;
+                import java.io.*;
+                import java.util.concurrent.locks.LockSupport;
+                import jolt.web.*;
+                @Controller public class Web {
+                    public Web() {
+                        PrintStream output = System.out;
+                        System.setOut(new PrintStream(OutputStream.nullOutputStream()) {
+                            @Override public void println(String line) {
+                                output.println(line);
+                                while (line.contains("HTTP ready at ")) LockSupport.park();
+                            }
+                        });
+                    }
+                    @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "served"); }
+                }
+                """))) {
+            process.await("HTTP ready at ");
+            long start = System.nanoTime();
+
+            process.terminate();
+
+            assertEquals(TERMINATED, process.status(), process::log);
+            long millis = millisSince(start);
+            assertTrue(millis < 4000, "the end took " + millis + " ms");
         }
     }
 

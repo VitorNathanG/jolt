@@ -337,8 +337,8 @@ public final class Cleanup implements AutoCloseable {
   `closed: [web.Web, state.Store]`. An exception is logged, and the next object is closed.
 - Close only what the object opened itself. Jolt closes the services and resources that it received, which can
   survive it.
-- Limit every wait in `close`. All objects that are closed together have 4 seconds. Then Jolt logs which one is still
-  closing and continues without them. A service that extends an `ExecutorService` waits in the inherited `close`
+- Limit every wait in `close`. All objects that are closed together have 4 seconds, or the
+  [configured time](#limits-at-the-end). Then Jolt logs which one is still closing and continues without them. A service that extends an `ExecutorService` waits in the inherited `close`
   until its tasks have ended.
 - If a constructor fails after it opened something, it must close that itself, because Jolt never gets
   the object. The same applies to objects that the application creates.
@@ -543,7 +543,7 @@ public final class Cleanup implements AutoCloseable {
 - Jolt closes only the returned object. An executor that the method gives to an `HttpClient` stays open. If the method
   throws after it opened something, it must close that itself.
 - Jolt calls only `close`. That of an executor or an HTTP client waits for running work, which the services that started it
-  should end in their own `close`. After 4 seconds Jolt continues without the resource, but others that are closed together with it wait.
+  should end in their own `close`. After the [limit](#limits-at-the-end) Jolt continues without the resource, but others that are closed together with it wait.
 - An object without `AutoCloseable` is replaced without closing. Do not keep one that owns a thread or a connection, such as
   a `Timer`.
 - In a release without routes, idle threads of an executor keep the process alive, unless they are daemon threads.
@@ -658,7 +658,7 @@ no record reads gives a warning.
 
 ### Things to know
 
-- All missing and invalid values are reported together, and the process ends with status 1 before any
+- All missing and invalid values of records are reported together, and the process ends with status 1 before any
   other object is created or resource opened. Errors name the key and the source, never the value of a record.
 - If the constructor of a record throws, Jolt reports the class of the exception and its line, which can be one in a
   [library](#libraries), but not its
@@ -677,7 +677,7 @@ Jolt watches the file. A changed value recreates the modules whose records read 
 depend on them, and those that use one of their objects through `@Direct`, without compiling them.
 It also opens the [kept resources](#kept-resources) again whose records read it, and recreates the modules that receive
 one of them by its class or with `@Direct`, with those that depend on them. [Caches](#caches) whose type names a class of a
-recreated module are replaced. Other changes of the file recreate nothing. An invalid value is reported, and the
+recreated module are replaced. Other changes of the file recreate nothing. An invalid value of a record is reported, and the
 application continues with the previous ones. Variables and properties need a restart.
 
 If sources were edited in the same reload as a changed value, the edited modules and those that depend on
@@ -697,6 +697,21 @@ so only the same machine can connect. Both come from the same sources, for examp
 
 The address `0.0.0.0` accepts connections from other machines, without TLS and without a limit on the
 size of requests.
+
+### Limits at the end
+
+Two durations limit the [end of the process](#end-of-the-process). They come from the same sources, for example from
+`JOLT_END_REQUESTS` and `JOLT_END_CLOSING`, and must be longer than zero and at most one hour (`PT1H`):
+
+- `jolt.end.requests` is the time for running requests, by default `PT5S`.
+- `jolt.end.closing` is the time for objects that are closed together, by default `PT4S`. It also applies to the objects of
+  a failed start, and to those that a reload replaces. A rejected reload waits up to this time until the objects that it created are closed, and no other reload
+  runs meanwhile.
+
+The start fails if a value is invalid. A change needs a restart.
+
+A container platform should wait at least for both limits and two more seconds before it kills a process, and longer if the
+application has slow shutdown hooks. Kubernetes waits 30 seconds by default.
 
 ## Controllers
 
@@ -1121,14 +1136,14 @@ Costs and limits of this report:
 At `SIGTERM`, `SIGINT`, `System.exit`, or the end of the last thread that is not a daemon, an application ends in this order, in
 development and in a release:
 
-- The HTTP server refuses new connections. Running requests can finish within 5 seconds. Another one that arrives on an open
+- The HTTP server refuses new connections. Running requests can finish within 5 seconds by default. Another one that arrives on an open
   connection gets a `503` response.
-- The objects are [closed](#release-resources) within 4 seconds, first those of earlier versions. If some are already being
-  closed after a reload, the others can have only 2 of these seconds. A running reload is not
+- The objects are [closed](#release-resources) within 4 seconds by default, first those of earlier versions. If some are already
+  being closed after a reload, the others can have only half of this time. A running reload is not
   waited for and publishes nothing. The objects that it created can stay open.
 
-If a limit is reached, Jolt logs that and continues, so a request that takes longer can meet closed objects. The limits cannot be
-changed. The process also waits for shutdown hooks of the application, which run at the same time.
+If a limit is reached, Jolt logs that and continues, so a request that takes longer can meet closed objects. The limits are
+[settings](#limits-at-the-end). The process also waits for shutdown hooks of the application, which run at the same time.
 
 Jolt does not end a process while a thread of the application runs that is not a daemon. Nothing is closed after `SIGKILL`,
 `Runtime.halt`, or a fatal JVM error.

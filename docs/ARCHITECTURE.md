@@ -447,6 +447,10 @@ compilation of a module. The build and the process therefore accept the same def
 Errors never contain the value of a record. Exceptions of conversions and constructors are therefore not kept as
 causes, and only the class and place of the latter are reported.
 
+[`EndSettings`](../src/jolt/config/EndSettings.java) converts the limits for the end of the process. It gets their defaults from
+its caller, because `jolt.config` does not depend on `jolt.lifecycle`. The start checks them before it creates any object. A reload
+only reports that a changed one needs a restart.
+
 `jolt.config` can read the file again, but knows neither versions nor modules. `jolt.reload` compares the texts of
 two snapshots.
 
@@ -532,7 +536,7 @@ counts its requests. All snapshots with the same objects share this count, also 
   groups can be closed. An object can belong to several versions, so each one waits for all earlier ones, also if they
   have nothing to close.
 - The groups are closed one after the other in a separate thread, because an older object can use one that a later version
-  replaced. A group that exceeds 4 seconds continues, but no longer delays the next.
+  replaced. A group that exceeds the limit for closing continues, but no longer delays the next.
 - The group of a rejected candidate is closed at once, before the reason is logged. No other version has its objects.
 
 One lock covers entering and leaving a version, publication, the start of a group and the end of the engine. It is never held
@@ -540,7 +544,7 @@ while application code runs, so a constructor that calls `System.exit` cannot bl
 
 The order in a group is that of the object graph, not that of the creation in time: a reload can recreate an
 implementation and preserve its consumer, which is then older and still must be closed first. At the end, all remaining groups form one
-group, earlier versions first. It waits up to 2 of the 4 seconds for groups that are already being closed, because their
+group, earlier versions first. It waits up to half of the limit for groups that are already being closed, because their
 objects can use its own.
 
 #### Replaced classloaders
@@ -767,7 +771,7 @@ the replacement of methods in place pauses them, for a moment. The collections o
 
 `HttpHost.stop` lets running requests finish within a limit. The server of the JDK then refuses new connections, but still accepts
 requests on open ones, which get `503`. `HttpHost` counts the requests itself, because the JDK waits for the whole limit
-after a client that disconnected before its response was complete. Requests count from the time when their body is
+after a client that disconnected before its response was complete. The JDK accepts only whole seconds, so its own limit is rounded up. Requests count from the time when their body is
 complete, so a client that stalls does not delay the stop.
 
 ## 10. Change detection
@@ -1110,7 +1114,10 @@ right after its creation, a resource with its name. The launcher keeps them reac
 [`ApplicationProcess`](../src/jolt/lifecycle/ApplicationProcess.java) is the same for a release and the development loop:
 
 - It registers one shutdown hook before anything starts. The hook stops the HTTP host and then closes the objects. It does so
-  in a daemon thread and waits for that within a limit, because output that nobody reads could block it.
+  in a daemon thread and waits for that within a limit, because output that nobody reads could block it. For the same reason, it reads
+  the limits without the lock that is held while the server starts and logs its address.
+- [`EndLimits`](../src/jolt/lifecycle/EndLimits.java) derives this limit from those for requests and for closing. The defaults apply until the
+  settings are read, and an end that has begun keeps its limits.
 - A failed start and an end during the start exclude each other. What happens first decides. After a failure, the
   objects are closed and the process halts with status 1, without waiting for threads or shutdown hooks of the application, and the
   hook only waits for that. After an end, no server starts any more, and a failure is not reported.
@@ -1164,6 +1171,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 |---|---|
 | `DevLoop` | Composition root, process configuration, and exit after a fatal error |
 | `ApplicationProcess` | Start of an application, its failure, and the end of the process |
+| `EndLimits` | Limits for the end of the process, and the times that follow from them |
 | `ClosingGroup` / `Failures` | Closing of objects within a limit, and the description of exceptions |
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
@@ -1183,6 +1191,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `HttpHost` / `ListenerSettings` | Stable HTTP transport and value adaptation, and its address and port |
 | `SettingSources` / `SettingsFile` / `VariableName` | Snapshot of properties, variables and the configuration file, and the names of variables |
 | `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records with their errors, and the conversion that the router shares |
+| `EndSettings` | Texts of the limits for the end of the process, and their conversion |
 | `Candidate` / `ChangedSettings` / `UnreadKeys` | Version that a reload tries to apply, the modules whose settings it changes, and warnings about keys |
 | `Libraries` / `LibraryFile` / `LibraryException` | JARs and packages of the libraries, the file that lists them, and their errors |
 | `LibraryRepository` | Download of a missing library |

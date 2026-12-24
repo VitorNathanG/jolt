@@ -47,15 +47,12 @@ in this file are provisional.
 
 This comes first; the stages after it continue afterwards. `make test` took 75 to 103
 seconds on an Apple M5 with ten processors, mostly because the tests run one after
-another and wait for real time limits. A profile found no work in the framework
+another. A profile found no work in the framework
 itself that is worth avoiding for this: most processor time belongs to `javac`.
 
 Done when `make test` runs every present test and check in about 30 seconds on that
 computer, and ten runs in a row pass.
 
-- [ ] Let the application set the limits for running requests and for closing objects
-  at the end of the process. The tests then use short limits instead of waiting for
-  the default ones.
 - [ ] Run test classes in parallel, with one worker for every two processors. Run the
   methods of a class in parallel only if they mostly wait or start processes.
 - [ ] Build the framework once in `make test`, and run the demo at the same time as

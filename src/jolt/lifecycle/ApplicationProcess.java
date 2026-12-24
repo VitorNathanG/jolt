@@ -17,28 +17,24 @@ public final class ApplicationProcess {
     /** Stops accepting requests, and returns whether those that ran have ended within the limit. */
     @FunctionalInterface
     public interface ServerStop {
-        boolean stop(int limitSeconds);
+        boolean stop(Duration limit);
     }
 
-    private static final int REQUEST_LIMIT_SECONDS = 5;
-    /** Longer than the requests and the closing together. Only blocked output reaches it. */
-    private static final Duration END_LIMIT = ClosingGroup.LIMIT.plusSeconds(REQUEST_LIMIT_SECONDS).plusMillis(500);
-    /** Longer than a failed start takes to close its objects. */
-    private static final Duration HALT_LIMIT = ClosingGroup.LIMIT.plusSeconds(1);
-
     private final Consumer<Throwable> report;
-    private final Runnable close;
+    private final Consumer<Duration> close;
     private final Consumer<String> log;
+    /** Not guarded by the lock, which is held while the server starts and writes to the output, which can block. */
+    private volatile EndLimits limits = EndLimits.DEFAULT;
     private boolean failed;
     private boolean ending;
     /** Does nothing without a server. */
     private ServerStop serverStop = _ -> true;
 
     /**
-     * The first action reports the failure of a start. The second closes the created objects within a limit, after a failure
-     * and at an ordinary end.
+     * The first action reports the failure of a start. The second closes the created objects within the limit that it gets,
+     * after a failure and at an ordinary end.
      */
-    public ApplicationProcess(Consumer<Throwable> report, Runnable close, Consumer<String> log) {
+    public ApplicationProcess(Consumer<Throwable> report, Consumer<Duration> close, Consumer<String> log) {
         this.report = report;
         this.close = close;
         this.log = log;
@@ -61,6 +57,9 @@ public final class ApplicationProcess {
         }
     }
 
+    /** Replaces the default limits. Must be called before any object is created. An end that has begun keeps its limits. */
+    public void limitEnd(EndLimits limits) { this.limits = limits; }
+
     /** Starts a server, unless the process already ends. */
     public synchronized void serve(Runnable serverStart, ServerStop stop) {
         if (ending) return;
@@ -78,7 +77,7 @@ public final class ApplicationProcess {
             try {
                 report(failure);
             } finally {
-                if (!fatal) close.run();
+                if (!fatal) close.accept(limits.closing());
             }
         } finally {
             halt();
@@ -105,14 +104,15 @@ public final class ApplicationProcess {
     }
 
     private void endWithinLimit() {
+        EndLimits taken = limits;
         try {
-            Thread.ofPlatform().daemon().name("jolt-end").start(this::end).join(END_LIMIT);
+            Thread.ofPlatform().daemon().name("jolt-end").start(() -> end(taken)).join(taken.end());
         } catch (InterruptedException e) {
             // Only the limit is shorter then.
         }
     }
 
-    private void end() {
+    private void end(EndLimits limits) {
         ServerStop stop;
         boolean startFailed;
         synchronized (this) {
@@ -121,21 +121,21 @@ public final class ApplicationProcess {
             stop = serverStop;
         }
         if (startFailed) {
-            awaitHalt();
+            awaitHalt(limits.halt());
             return;
         }
         try {
-            if (!stop.stop(REQUEST_LIMIT_SECONDS))
-                log.accept("ERROR requests take longer than " + REQUEST_LIMIT_SECONDS + " seconds");
+            if (!stop.stop(limits.requests()))
+                log.accept("ERROR requests take longer than " + EndLimits.inSeconds(limits.requests()));
         } finally {
-            close.run();
+            close.accept(limits.closing());
         }
     }
 
     /** The thread of the start halts the process, unless the output blocks. */
-    private static void awaitHalt() {
+    private static void awaitHalt(Duration limit) {
         try {
-            Thread.sleep(HALT_LIMIT);
+            Thread.sleep(limit);
         } catch (InterruptedException e) {
             // Only the limit is shorter then.
         } finally {

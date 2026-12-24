@@ -1,16 +1,19 @@
 package jolt.launch;
 
 import jolt.config.ConfigurationException;
+import jolt.config.EndSettings;
 import jolt.config.SettingSources;
 import jolt.config.SettingsReader;
 import jolt.http.HttpHost;
 import jolt.http.ListenerSettings;
 import jolt.lifecycle.ApplicationProcess;
 import jolt.lifecycle.ClosingGroup;
+import jolt.lifecycle.EndLimits;
 import jolt.spi.ApplicationObjects;
 import jolt.web.runtime.Router;
 import jolt.web.spi.RouteSource;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.SequencedMap;
@@ -38,13 +41,16 @@ public final class Launcher {
     private void run(Application application) throws Throwable {
         PackagedLibraries.check();
         SettingSources sources = SettingSources.ofProcess();
+        EndSettings end = EndSettings.in(sources, EndLimits.DEFAULT.requests(), EndLimits.DEFAULT.closing());
+        process.limitEnd(new EndLimits(end.requestLimit(), end.closingLimit()));
         Object[] objects = application.createObjects(new SettingsReader(sources,
                 keys -> sources.unreadKeys(keys).values().forEach(System.err::println)), created);
         serve(new Objects(objects), sources);
     }
 
-    private void closeObjects() {
-        ClosingGroup.closeAtTheEnd(List.of(), ClosingGroup.of(created.end(), Launcher::logClosing), Launcher::logClosing);
+    private void closeObjects(Duration limit) {
+        ClosingGroup.closeAtTheEnd(List.of(), ClosingGroup.of(created.end(), Launcher::logClosing), limit,
+                Launcher::logClosing);
     }
 
     private void serve(ApplicationObjects objects, SettingSources sources) {

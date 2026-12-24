@@ -1,6 +1,7 @@
 package jolt;
 
 import jolt.config.ConfigurationException;
+import jolt.config.EndSettings;
 import jolt.config.SettingSources;
 import jolt.http.HttpHost;
 import jolt.http.ListenerSettings;
@@ -8,6 +9,7 @@ import jolt.library.Libraries;
 import jolt.library.LibraryException;
 import jolt.library.LibraryFile;
 import jolt.lifecycle.ApplicationProcess;
+import jolt.lifecycle.EndLimits;
 import jolt.reload.ReloadEngine;
 import jolt.runtime.Agent;
 import jolt.source.SourceRoot;
@@ -19,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /** Composition root for the compiler, reload engine, router, source watcher, and HTTP host. */
 public final class DevLoop {
@@ -27,7 +30,7 @@ public final class DevLoop {
     /** Missing until the start has read its arguments and settings. */
     private volatile Optional<ReloadEngine<Router>> application = Optional.empty();
     private final ApplicationProcess process = new ApplicationProcess(
-            DevLoop::report, () -> application.ifPresent(ReloadEngine::end), DevLoop::log);
+            DevLoop::report, _ -> application.ifPresent(ReloadEngine::end), DevLoop::log);
 
     private DevLoop() {}
 
@@ -53,7 +56,9 @@ public final class DevLoop {
 
         Libraries libraries = librariesOf(sourceRoot);
         SettingSources settings = SettingSources.ofProcess();
-        ListenerSettings listener = ListenerSettings.in(settings);
+        ProcessSettings start = ProcessSettings.in(settings);
+        EndLimits limits = new EndLimits(start.end().requestLimit(), start.end().closingLimit());
+        process.limitEnd(limits);
         ReloadEngine<Router> reloads = new ReloadEngine<>(
                 sourceRoot,
                 ownDirectory(workRoot.resolve("out")),
@@ -61,8 +66,9 @@ public final class DevLoop {
                 frameworkJar,
                 libraries,
                 settings,
+                limits.closing(),
                 Router::of,
-                new ListenerChanges(listener)::report,
+                new SettingChanges(start)::report,
                 DevLoop::log);
         application = Optional.of(reloads);
 
@@ -79,7 +85,7 @@ public final class DevLoop {
         log("module DAG: " + reloads.graphDescription());
         log("initial build complete — layers (bottom→top): " + reloads.moduleOrder());
 
-        HttpHost http = new HttpHost(listener,
+        HttpHost http = new HttpHost(start.listener(),
                 request -> reloads.use(router -> router.dispatch(request)), DevLoop::log);
         process.serve(http::start, http::stop);
 
@@ -104,18 +110,30 @@ public final class DevLoop {
         return libraries;
     }
 
-    /** Tells that the running server does not use a changed setting. */
-    private static final class ListenerChanges {
-        private final ListenerSettings start;
-        private ListenerSettings previous;
+    /** The settings that are read only when the process starts. */
+    private record ProcessSettings(ListenerSettings listener, EndSettings end) {
+        static ProcessSettings in(SettingSources sources) {
+            return new ProcessSettings(ListenerSettings.in(sources),
+                    EndSettings.in(sources, EndLimits.DEFAULT.requests(), EndLimits.DEFAULT.closing()));
+        }
 
-        private ListenerChanges(ListenerSettings start) {
+        Stream<String> changesSince(ProcessSettings start, ProcessSettings previous) {
+            return Stream.concat(listener.changesSince(start.listener, previous.listener), end.changesSince(start.end, previous.end));
+        }
+    }
+
+    /** Tells that the running process does not use a changed setting. */
+    private static final class SettingChanges {
+        private final ProcessSettings start;
+        private ProcessSettings previous;
+
+        private SettingChanges(ProcessSettings start) {
             this.start = start;
             this.previous = start;
         }
 
         private void report(SettingSources settings) {
-            ListenerSettings current = ListenerSettings.in(settings);
+            ProcessSettings current = ProcessSettings.in(settings);
             current.changesSince(start, previous).forEach(key -> log(key + " changed; restart to apply it"));
             previous = current;
         }

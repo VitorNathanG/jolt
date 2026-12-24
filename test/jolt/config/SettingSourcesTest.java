@@ -120,7 +120,8 @@ class SettingSourcesTest {
 
     @Test
     void unreadKeysOfKnownPrefixesGiveWarnings() throws IOException {
-        Files.writeString(file, "a.x=1\na.y=secret\na.b.c=1\nother.z=1\njolt.http.port=1\njolt.http.prot=1\njolt.config=x\n");
+        Files.writeString(file, "a.x=1\na.y=secret\na.b.c=1\nother.z=1\njolt.http.port=1\njolt.end.requests=1\n"
+                + "jolt.end.closing=1\njolt.http.prot=1\njolt.config=x\n");
 
         Map<String, String> warnings = SettingSources.read(Map.of(), Map.of(), file).unreadKeys(List.of("a.x"));
 
