@@ -180,9 +180,10 @@ public final class BillingService {
 ```
 
 A parameter whose type is a class receives the object of exactly that class, from
-the same module or a lower one. A parameter whose type is an interface other than
-`List` receives the only object that implements it, from any module, also one
-above:
+the same module or a lower one, or a [kept resource](#kept-resources) with that result
+type from any module. A parameter whose type is an interface other than
+`List` receives the only object that implements it, or the kept resource with that
+result type, from any module, also one above:
 
 ```java
 @Service
@@ -199,7 +200,8 @@ With `@Direct Notifier notifier`, `Orders` receives the implementation itself
 instead of a reference to it. Its module and those that depend on it then lose their
 state whenever that object is recreated.
 
-A `List<Notifier>` parameter receives all implementations, ordered by class name.
+A `List<Notifier>` parameter receives all implementations and the kept resources with that
+result type, ordered by class name, where a resource has the name of its method.
 The list can be empty, and it follows reloads that add or remove implementations.
 
 ### Configuration
@@ -214,7 +216,21 @@ public record MailSettings(String host, @Default("25") int port) {}
 
 `mail.host` comes from the property of that name, `MAIL_HOST`, or `application.properties`. All missing
 and invalid values stop the start together. In development, a changed value in the file
-recreates only the modules that use it. [Using Jolt](docs/USAGE.md#configuration) has the details.
+recreates only the modules that use it, directly or through a kept resource. [Using Jolt](docs/USAGE.md#configuration) has the details.
+
+### Kept resources
+
+A public static method with `@Kept` opens an object of the JDK that survives reloads, also when its module is recreated:
+
+```java
+@Kept
+public static HttpClient client(ClientSettings settings) {
+    return HttpClient.newBuilder().connectTimeout(settings.timeout()).build();
+}
+```
+
+Constructors ask for it by its result type. It is opened again when the compiled code of its source file, its records
+or their enums, or one of their settings changes. [Using Jolt](docs/USAGE.md#kept-resources) explains what services that use it must observe.
 
 ### Controllers and routes
 
@@ -256,7 +272,7 @@ bootstrap for `state` declares how to create its service:
 
 ```java
 return context -> {
-    context.declare(VisitorStore.class, dependencies -> new VisitorStore());
+    context.declare("state.VisitorStore", dependencies -> new VisitorStore());
 };
 ```
 
@@ -264,7 +280,7 @@ The `greeting` bootstrap passes the object of the lower module:
 
 ```java
 return context -> {
-    context.declare(GreetingService.class,
+    context.declare("greeting.GreetingService",
             dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 };
 ```
@@ -273,7 +289,7 @@ For the routes of its controller, `web` also has a generated class. The bootstra
 declares it as one more object, which receives the controller and its codecs:
 
 ```java
-context.declare(JoltRoutes0.class,
+context.declare("web.JoltModuleBootstrap$JoltRoutes0",
         dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
                 dependencies.require(DemoJsonCodec.class)));
 
@@ -301,8 +317,8 @@ compile error [web] src/web/Web.java:7: error: no bean implements state.Notifier
 Then Jolt loads the modules and creates the objects. The web component builds its router
 from the objects that contain routes.
 
-In a release, the bootstrap instead has a method with a direct constructor call for
-each object, and a generated main class calls these methods in the right order. A
+In a release, the bootstrap instead has a method with a direct call of the constructor or
+`@Kept` method for each object, and a generated main class calls these methods in the right order. A
 parameter for an interface then receives the implementation itself.
 
 During development, the generated files are placed in that module's compilation output under
@@ -314,13 +330,14 @@ reflective application discovery or invocation.
 
 | Change | Mechanism | Result |
 |---|---|---|
-| Method bodies, or private static constants used only by methods, in one or more modules | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
+| Method bodies, or private static constants used only by methods, in one or more modules, but not in the source file of a kept resource, of its records or of their enums | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
+| Source file of a kept resource, of its records or of their enums, with other compiled code | Tier 2, also for a method body, and for the modules that receive the resource itself, with their dependents | The new resource is opened, then the old one is closed. All other resources stay the same |
 | Module deleted, used by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, a source that cannot be parsed, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
-| Changed value in the configuration file | Tier 2 for the modules whose records read it, their dependents, and those that use their objects through `@Direct` | All other modules survive, and nothing is compiled for it |
+| Changed value in the configuration file | Tier 2 for the modules whose records read it, those that receive a kept resource itself whose records read it, the dependents of both, and those that use their objects through `@Direct` | All other modules survive, nothing is compiled for it, and kept resources whose records read it are opened again |
 | Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
 | Bootstrap or activation error | Close the created objects and discard the candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
@@ -337,9 +354,9 @@ The governing rule is:
 > State lives exactly as long as the classloader layer that owns it.
 
 Jolt does not serialize or migrate state. It preserves state by leaving valid
-lower layers untouched.
+lower layers untouched. Kept resources are objects of the JDK, so they belong to no layer.
 
-Services and controllers that implement `AutoCloseable` are closed when a reload has
+Services, controllers and kept resources that implement `AutoCloseable` are closed when a reload has
 replaced them and no request uses them any more, and at the end of the process.
 
 ## Deterministic demonstration
@@ -437,7 +454,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a
   lambda to a method body recreates the module.
 - Tier 1 does not recompute stored values. After an edit to a method or lambda
-  that a constructor or initializer calls, existing objects and static fields
+  that a constructor, initializer or `@Kept` method calls, existing objects and static fields
   keep the old result.
 - Edits are applied without the modules that do not compile, so the application
   can run half of a change that spans modules until the rest is fixed.

@@ -2,8 +2,10 @@ package jolt.reload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -129,6 +131,15 @@ abstract class EngineTest {
         assertTrue(log.contains("reload aborted — previous code keeps running"), log::toString);
         assertTrue(log.getLast().startsWith("profile: wiring-rejected "), log::toString);
         assertTrue(log.stream().noneMatch(line -> line.startsWith("ERROR during reload: ")), log::toString);
+    }
+
+    static void awaitRelease(WeakReference<ClassLoader> loader) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
+        while (loader.get() != null) {
+            if (System.nanoTime() > deadline) fail("the classloader is still reachable");
+            System.gc();
+            Thread.sleep(10);
+        }
     }
 
     void assertRejectedFor(String reason) {

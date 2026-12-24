@@ -333,13 +333,4 @@ class ConcurrentRequestTest extends EngineTest {
     private WeakReference<ClassLoader> loaderOfAlpha() throws Throwable {
         return application.use(view -> new WeakReference<>(view.get("alpha.Alpha").getClass().getClassLoader()));
     }
-
-    private static void awaitRelease(WeakReference<ClassLoader> loader) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (loader.get() != null) {
-            if (System.nanoTime() > deadline) fail("the classloader is still reachable");
-            System.gc();
-            Thread.sleep(10);
-        }
-    }
 }

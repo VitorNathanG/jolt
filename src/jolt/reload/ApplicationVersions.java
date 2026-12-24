@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -90,7 +91,7 @@ final class ApplicationVersions<V> {
     }
 
     /** Closes objects that were never published, and waits for them within the limit. */
-    void closeRejected(List<?> objects) {
+    void closeRejected(SequencedMap<String, Object> objects) {
         ClosingGroup group = ClosingGroup.of(objects, log);
         synchronized (lock) {
             if (ended) return;
@@ -100,7 +101,7 @@ final class ApplicationVersions<V> {
     }
 
     /** Leaves the objects of a failed start to {@link #end}. */
-    void keepUnpublished(List<?> objects) {
+    void keepUnpublished(SequencedMap<String, Object> objects) {
         synchronized (lock) {
             if (!ended) free.add(ClosingGroup.of(objects, log));
         }

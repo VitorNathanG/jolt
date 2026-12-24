@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +17,13 @@ class ClosingGroupTest {
     private static final String NAME = ClosingGroupTest.class.getName();
 
     private final List<String> log = new CopyOnWriteArrayList<>();
+
+    /** The objects by the names of their classes. */
+    private ClosingGroup groupOf(Object... objects) {
+        SequencedMap<String, Object> named = new LinkedHashMap<>();
+        for (Object object : objects) named.put(object.getClass().getName(), object);
+        return ClosingGroup.of(named, log::add);
+    }
 
     private static long in(long milliseconds) { return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(milliseconds); }
 
@@ -66,8 +75,7 @@ class ClosingGroupTest {
     @Test
     void failuresDoNotAffectTheNextObject() {
         Last last = new Last();
-        ClosingGroup group = ClosingGroup.of(
-                List.of(last, "not closeable", new Interrupted(), new Recursive(), new Indescribable()), log::add);
+        ClosingGroup group = groupOf(last, "not closeable", new Interrupted(), new Recursive(), new Indescribable());
 
         group.start();
 
@@ -82,7 +90,7 @@ class ClosingGroupTest {
     @Test
     void groupContinuesAfterTheLimitOfAnInterruptedWait() {
         Blocked blocked = new Blocked();
-        ClosingGroup group = ClosingGroup.of(List.of(new Last(), blocked), log::add);
+        ClosingGroup group = groupOf(new Last(), blocked);
         group.start();
         long start = System.nanoTime();
 
@@ -101,10 +109,10 @@ class ClosingGroupTest {
     @Test
     void lastGroupStartsAfterTheEarlierOnes() throws InterruptedException {
         Blocked blocked = new Blocked();
-        ClosingGroup earlier = ClosingGroup.of(List.of(blocked), log::add);
+        ClosingGroup earlier = groupOf(blocked);
         earlier.start();
         Thread end = Thread.ofPlatform().daemon().start(() ->
-                ClosingGroup.closeAtTheEnd(List.of(earlier), ClosingGroup.of(List.of(new Last()), log::add), log::add));
+                ClosingGroup.closeAtTheEnd(List.of(earlier), groupOf(new Last()), log::add));
 
         assertFalse(end.join(Duration.ofMillis(100)));
         assertEquals(List.of(), log);

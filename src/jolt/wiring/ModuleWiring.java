@@ -44,7 +44,7 @@ public final class ModuleWiring {
         try {
             ModuleErrors errors = new ModuleErrors(new PositionReader(new DeclarationPlaces(module, Set.of())));
             new DeclarationReader(errors).validate(module.name(), files, dependencies);
-            return errors.isEmpty() ? read(module, new ClassFinder(files, dependencies, platform))
+            return errors.isEmpty() ? read(module, new ClassFinder(module.name(), files, dependencies, platform))
                     : new Result.Rejected(errors.all());
         } catch (ClassFinder.MissingClassException | GeneratedClasses.LimitException e) {
             return rejected(e.getMessage());
@@ -64,21 +64,25 @@ public final class ModuleWiring {
     private Result read(SourceModule module, ClassFinder classes) {
         List<CompiledClass> ownClasses = classes.ownClasses();
         Set<String> sourcesOfObjects = ownClasses.stream()
-                .filter(type -> type.has(Service.class) || type.has(Controller.class) || type.has(Config.class))
+                .filter(type -> type.has(Service.class) || type.has(Controller.class) || type.has(Config.class)
+                        || ResourceReader.hasResources(type))
                 .map(CompiledClass::sourceFile).collect(Collectors.toSet());
         PositionReader positions = new PositionReader(new DeclarationPlaces(module, sourcesOfObjects));
         ModuleErrors errors = new ModuleErrors(positions);
         TypeRules rules = new TypeRules(module.name(), classes);
         rejectReservedNames(module.name(), ownClasses, errors);
-        List<ConfigurationModel> configurations =
-                new ConfigurationReader(classes, rules, positions, errors).read(ownClasses);
+        ConfigurationReader configurationReader = new ConfigurationReader(classes, rules, positions, errors);
+        List<ConfigurationModel> configurations = configurationReader.read(ownClasses);
+        List<ResourceModel> resources =
+                new ResourceReader(classes, rules, configurationReader, positions, errors).read(ownClasses);
         Map<String, BeanModel> beans = new ApplicationModelReader(rules, new ReferenceReader(classes, rules, errors),
-                positions, errors).read(ownClasses);
+                configurationReader, positions, errors).read(ownClasses);
         List<ControllerModel> controllers =
                 new RouteReader(classes, rules, positions, errors).read(ownClasses, beans.values());
         List<BeanModel> orderedBeans = new BeanOrderer(errors).order(beans);
         if (!errors.isEmpty()) return new Result.Rejected(errors.all());
-        BootstrapGenerator generator = new BootstrapGenerator(module.name(), configurations, orderedBeans, controllers);
+        BootstrapGenerator generator =
+                new BootstrapGenerator(module.name(), configurations, resources, orderedBeans, controllers);
         return new Result.Generated(generator.model(), generator.generate(wiring).byName());
     }
 

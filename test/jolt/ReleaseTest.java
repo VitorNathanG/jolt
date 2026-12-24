@@ -27,6 +27,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Builds releases with the command and starts them, each in its own process. */
 class ReleaseTest {
@@ -247,6 +249,83 @@ class ReleaseTest {
                     process::log);
             assertTrue(process.errors().endsWith("\n[jolt] closed: [state.A]\n"), process::log);
             assertEquals("", process.output());
+        }
+    }
+
+    /** The module of the consumer does not know that of the resources. */
+    @Test
+    void resourcesAreInjectedAndClosedLast() throws Exception {
+        Path jar = build(write("source", Map.of(
+                "pool/Resources.java", """
+                        package pool;
+                        import java.util.concurrent.*;
+                        import jolt.api.*;
+                        public class Resources {
+                            @Config("pool") public record Settings(@Default("3") int size) {}
+                            @Kept public static ThreadPoolExecutor workers(Settings settings) {
+                                System.out.println("opened workers " + settings.size());
+                                return new ThreadPoolExecutor(settings.size(), 9, 1, TimeUnit.SECONDS, new SynchronousQueue<>());
+                            }
+                            @Kept public static AutoCloseable stream() {
+                                System.out.println("opened stream");
+                                return java.io.InputStream.nullInputStream();
+                            }
+                        }
+                        """,
+                "app/User.java", """
+                        package app;
+                        import java.util.List;
+                        import java.util.concurrent.ThreadPoolExecutor;
+                        @jolt.api.Service public class User implements AutoCloseable {
+                            public User(ThreadPoolExecutor workers, @jolt.api.Direct Runnable direct, List<Runnable> all,
+                                        Runnable reference) {
+                                System.out.println("created User " + workers.getCorePoolSize() + " " + all.size() + " "
+                                        + direct.getClass().getName() + " " + (reference == direct));
+                            }
+                            public void close() {}
+                        }
+                        """,
+                "app/Task.java", """
+                        package app;
+                        public interface Task {
+                            @jolt.api.Kept static Runnable task() {
+                                System.out.println("opened task");
+                                return new java.util.concurrent.FutureTask<>(() -> null);
+                            }
+                        }
+                        """)), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
+            assertEquals(0, process.status(), process::log);
+            assertEquals("""
+                    opened task
+                    opened workers 3
+                    opened stream
+                    created User 3 1 java.util.concurrent.FutureTask true
+                    """, process.output());
+            assertEquals("[jolt] closed: [app.User, pool.Resources#stream, pool.Resources#workers]\n", process.errors());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "throw new java.io.IOException(\"no pool\"); | java.io.IOException: no pool",
+            "return null; | java.lang.NullPointerException: the resource state.Resources#second is null; a @Kept method must"
+                    + " return an object"})
+    void resourceThatCannotBeOpenedEndsTheStart(String body, String reason) throws Exception {
+        Path jar = build(write("source", Map.of("state/Resources.java", """
+                package state;
+                import java.io.*;
+                public class Resources {
+                    @jolt.api.Kept public static InputStream first() { return InputStream.nullInputStream(); }
+                    @jolt.api.Kept public static Reader second() throws IOException { %s }
+                }
+                """.formatted(body))), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.errors().contains(reason + "\n"), process::log);
+            assertTrue(process.errors().endsWith("\n[jolt] closed: [state.Resources#first]\n"), process::log);
         }
     }
 

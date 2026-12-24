@@ -161,6 +161,13 @@ final class TypeRules {
         return type.isClassOrInterface() && classes.find(type, user).isInterface();
     }
 
+    /** Whether a resource can have the type: a class or interface of the JDK that every module can use, and not a generic one. */
+    boolean canBeResource(ClassDesc type, String user) {
+        if (!type.isClassOrInterface() || !PlatformClasses.isJdkPackage(type.packageName())) return false;
+        CompiledClass declared = classes.find(type, user);
+        return isAccessible(declared) && !declared.isGeneric();
+    }
+
     boolean isSubtype(ClassDesc type, ClassDesc supertype, String user) {
         if (type.equals(supertype) || supertype.equals(ConstantDescs.CD_Object)) return true;
         if (!type.isClassOrInterface()) return false;

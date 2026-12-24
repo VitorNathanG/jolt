@@ -1,0 +1,17 @@
+package jolt.api;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+/**
+ * Marks a public static method that opens a resource, such as an HTTP client or an executor. Its result is a class or
+ * interface of the JDK, by which constructors can ask for the object, and its parameters are records with {@link Config}. In
+ * development, the object survives reloads until the compiled code of the source file with the method, of these records or of
+ * the enums in them changes, or one of their settings. Jolt closes it if it implements {@link AutoCloseable}, so each call must
+ * then open a new one.
+ */
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.CLASS)
+public @interface Kept {}

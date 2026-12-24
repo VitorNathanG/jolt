@@ -45,7 +45,8 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can hide its internals, and resources can survive a reload.
+Done when caches survive a reload like kept resources do, and applications can use
+libraries.
 
 ### Interfaces between modules
 
@@ -55,14 +56,8 @@ preserves the consumer when that is recreated. With `@Direct`, whose name is
 provisional, it receives the implementation itself and is recreated with it. A
 release always passes the implementation itself.
 
-### Lifecycle and kept resources
+### Caches and classloaders
 
-- [ ] Let the application declare a resource that Jolt keeps across reloads, such
-  as a connection pool, for example with `@Kept`. Its classes are loaded below all
-  application modules. When its configuration or the method that creates it
-  changes, open the new one, switch to it, and close the old one after its
-  requests finish. If opening fails, keep the old one. In a release it is an
-  ordinary object that is closed at shutdown.
 - [ ] Keep in-memory caches across reloads. Entries of JDK types survive. Entries
   of application types are dropped only when the module of their class is
   recreated.
@@ -71,8 +66,9 @@ release always passes the implementation itself.
 
 ### Third-party libraries
 
-- [ ] Support libraries pinned by version and checksum, loaded in the same layer
-  as kept resources. Changing one needs a restart. Define how they are obtained.
+- [ ] Support libraries pinned by version and checksum, loaded in a layer below all
+  application modules, and allow their types as kept resources. Changing one needs a
+  restart. Define how they are obtained.
 
 ## Web Framework
 
@@ -102,8 +98,8 @@ nor the recreation of a module.
 - [ ] Build Jolt's own HTTP server. The one of the JDK remains in use until then.
 - [ ] Let the application set the limits for the end of the process, and report
   during it that it accepts no more requests.
-- [ ] Add a connection pool as a kept resource. It rolls back unfinished
-  transactions when a connection is returned.
+- [ ] Add a connection pool, and allow its type as the result of a `@Kept` method. It
+  rolls back unfinished transactions when a connection is returned.
 
 ### Demo
 

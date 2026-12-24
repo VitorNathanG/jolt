@@ -46,6 +46,27 @@ connect and gets no response until the process ends.
 Impact 2, because the connection fails a few seconds late. Frequency 1, because the signal must arrive
 within a moment.
 
+## Kept resources in large packages are compared slowly
+
+For each source file that decides whether a kept resource is reused, a reload reads all classes in the same package
+of the old and the new output. It does so twice if only the resource prevents the replacement of methods in place.
+
+Impact 2, because the reload takes longer. Frequency 2, because it needs a package with many classes. The time was not measured.
+
+## The error about a missing object can suggest the wrong solution
+
+If the type of a constructor parameter is a type variable with a bound such as `Duration`, the error suggests a `@Kept`
+method instead of a record with `@Config`.
+
+Impact 1, because the error itself is right. Frequency 1, because such constructors are exceptional.
+
+## An error about a method of a record can have the position of the record
+
+If a record has a method with the name of one of its components and does not declare the accessor itself, an error
+about that method, such as an invalid `@Kept` method, is reported at the record.
+
+Impact 1, because the error is in the right file. Frequency 1, because it needs an invalid method with such a name.
+
 ## An object can be reported as open although it was closed
 
 If the last object of a group is closed at the moment when its limit is reached, the log contains both the line

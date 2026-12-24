@@ -365,7 +365,8 @@ public final class ReloadEngine<V> {
             if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
             compatible = staged.get(module).fingerprint().equals(current.layers().compiledOf(module).fingerprint());
         }
-        if (compatible && attempt.changedSettings(attempt.models(staged)).isEmpty()) {
+        if (compatible && attempt.changedSettings(attempt.models(staged)).isEmpty()
+                && attempt.changedResources(staged).isEmpty()) {
             unreadKeys.check(attempt.settings(), attempt.models(staged), attempt.held());
             applyTierOne(attempt, changed, staged, profile);
             return Optional.empty();
@@ -444,12 +445,17 @@ public final class ReloadEngine<V> {
         Set<String> selected = new HashSet<>(rebuildOrder);
         selected.addAll(changedSettings.modules());
         selected.addAll(candidate.dependentsOf(changedSettings.modules()));
+        ResourceChanges resources = attempt.changedResources(staged);
+        Set<String> forResources = new TreeSet<>(objects.directConsumersOf(resources.opened()));
+        forResources.addAll(candidate.dependentsOf(forResources));
+        forResources.removeAll(selected);
+        selected.addAll(forResources);
         Set<String> recreated = new TreeSet<>(selected);
         addDirectConsumers(recreated, objects.directDependencies(), candidate);
         boolean committed = false;
         try {
             for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));
-            ModuleLayers candidateLayers = load(recreated, current, candidate, promoted);
+            ModuleLayers candidateLayers = load(recreated, resources.reused(), current, candidate, promoted);
             publish(candidateLayers, objects, attempt, models);
             committed = true;
         } finally {
@@ -466,9 +472,11 @@ public final class ReloadEngine<V> {
                 + (preserved.isEmpty() ? "" : " (their state survives untouched)")
                 + (attempt.changes().removed().isEmpty() ? "" : ", removed=" + attempt.changes().removed()));
         if (!changedSettings.isEmpty()) log.accept("recreated for changed settings: " + changedSettings);
+        if (!forResources.isEmpty()) log.accept("recreated for replaced resources: " + forResources);
         Set<String> added = new TreeSet<>(recreated);
         added.removeAll(selected);
         if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);
+        if (!resources.isEmpty() || !resources.reused().isEmpty()) log.accept(resources.toString());
     }
 
     /** Creates the objects of loaded layers and publishes them, or closes them again. */
@@ -497,11 +505,11 @@ public final class ReloadEngine<V> {
     }
 
     /** Loads the recreated modules above the preserved ones. Those that were not compiled use their running outputs. */
-    private static ModuleLayers load(Set<String> recreated, ActiveState<?> current, ApplicationGraph candidate,
-                                     Map<String, CompiledModule> compiled) throws Exception {
+    private static ModuleLayers load(Set<String> recreated, Set<String> reusedResources, ActiveState<?> current,
+                                     ApplicationGraph candidate, Map<String, CompiledModule> compiled) throws Exception {
         Set<String> preserved = new HashSet<>(candidate.names());
         preserved.removeAll(recreated);
-        ModuleLayers layers = current.layers().retaining(preserved);
+        ModuleLayers layers = current.layers().retaining(preserved, reusedResources);
         for (String module : candidate.order()) {
             if (!recreated.contains(module)) continue;
             layers.record(module, compiled.containsKey(module) ? compiled.get(module)

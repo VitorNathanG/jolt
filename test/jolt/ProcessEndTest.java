@@ -200,6 +200,13 @@ class ProcessEndTest {
     @Test
     void failedStartInDevelopmentClosesWhatWasCreated() throws Exception {
         try (JavaProcess process = start(false, Map.of(
+                "state/Resources.java", """
+                        package state;
+                        import java.util.concurrent.*;
+                        public class Resources {
+                            @jolt.api.Kept public static ExecutorService executor() { return Executors.newCachedThreadPool(); }
+                        }
+                        """,
                 "state/A.java", """
                         package state;
                         @jolt.api.Service public class A implements AutoCloseable {
@@ -215,7 +222,7 @@ class ProcessEndTest {
                         """))) {
             assertEquals(1, process.status(), process::log);
             assertTrue(process.log().contains("java.lang.IllegalStateException: broken start"), process::log);
-            assertTrue(process.output().endsWith("[jolt] closed: [state.A]\n"), process::log);
+            assertTrue(process.output().endsWith("[jolt] closed: [state.A, state.Resources#executor]\n"), process::log);
         }
     }
 }

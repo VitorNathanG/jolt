@@ -34,7 +34,7 @@ import java.util.Map;
  */
 public record ModuleFingerprint(Map<String, String> classDigests) {
     /** Regenerating stack maps would look application classes up in the framework's class loader, so they are dropped. */
-    private static final ClassFile CLASS_FILE = ClassFile.of(
+    static final ClassFile CLASS_FILE = ClassFile.of(
             ClassFile.LineNumbersOption.DROP_LINE_NUMBERS,
             ClassFile.DebugElementsOption.DROP_DEBUG,
             ClassFile.StackMapsOption.DROP_STACK_MAPS,

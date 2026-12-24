@@ -24,6 +24,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -51,12 +52,12 @@ final class BootstrapGenerator {
     /** The generated class for each interface, by the text that selects the implementation. */
     private final Map<String, ClassDesc> references = new LinkedHashMap<>();
 
-    BootstrapGenerator(String module, List<ConfigurationModel> configurations, List<BeanModel> beans,
-                       List<ControllerModel> controllers) {
+    BootstrapGenerator(String module, List<ConfigurationModel> configurations, List<ResourceModel> resources,
+                       List<BeanModel> beans, List<ControllerModel> controllers) {
         this.name = ModuleModel.bootstrapOf(module);
         this.routes = new RouteGenerator(module, controllers, classes);
-        this.objects = Stream.of(configurations.stream(), beans.stream().map(BeanModel::object), routes.objects().stream())
-                .<GeneratedObject>flatMap(part -> part).toList();
+        this.objects = Stream.of(configurations.stream(), resources.stream(), beans.stream().map(BeanModel::object),
+                routes.objects().stream()).<GeneratedObject>flatMap(part -> part).toList();
         this.model = new ModuleModel(module, objects.stream().map(GeneratedObject::model).toList());
     }
 
@@ -88,8 +89,10 @@ final class BootstrapGenerator {
                 .withMethodBody("initialize", INITIALIZE, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, this::declare);
         for (int index = 0; index < objects.size(); index++) {
             switch (objects.get(index)) {
-                case ConstructedObject object -> addFactory(type, ClassFile.ACC_PRIVATE, index, object, CREATE,
-                        (code, _, dependency) -> loadDependency(code, dependency));
+                case ConstructedObject object -> addFactory(type, ClassFile.ACC_PRIVATE, index, CREATE,
+                        code -> construct(code, object, fromContainer(code)));
+                case ResourceModel resource -> addFactory(type, ClassFile.ACC_PRIVATE, index, CREATE,
+                        code -> open(code, resource, fromContainer(code)));
                 case ConfigurationModel configuration ->
                         addFactory(type, ClassFile.ACC_PRIVATE, index, configuration, CREATE, code -> code.aload(0)
                                 .invokeinterface(DEPENDENCIES, "settings", MethodTypeDesc.of(SETTINGS)));
@@ -100,11 +103,11 @@ final class BootstrapGenerator {
     /** Local variable 0 has the context. */
     private void declare(CodeBuilder code) {
         for (int index = 0; index < objects.size(); index++) {
-            code.aload(0).loadConstant(objects.get(index).type());
+            code.aload(0).loadConstant(objects.get(index).model().name());
             Bytecode.lambda(code, ObjectFactory.class, "create", CREATE,
                     ownMethod(ModuleModel.factoryOf(index), CREATE), CREATE);
             code.invokeinterface(CONTEXT, "declare", MethodTypeDesc.of(
-                    ConstantDescs.CD_void, ConstantDescs.CD_Class, Bytecode.typeOf(ObjectFactory.class)));
+                    ConstantDescs.CD_void, ConstantDescs.CD_String, Bytecode.typeOf(ObjectFactory.class)));
         }
         code.return_();
     }
@@ -113,38 +116,65 @@ final class BootstrapGenerator {
     private void addFactories(ClassBuilder type) {
         for (int index = 0; index < objects.size(); index++) {
             switch (objects.get(index)) {
-                case ConstructedObject object -> {
-                    List<ClassDesc> parameters = object.dependencies().stream()
-                            .map(dependency -> dependency instanceof DependencyModel.OnAll
-                                    ? ConstantDescs.CD_List : ConstantDescs.CD_Object).toList();
-                    addFactory(type, ClassFile.ACC_PUBLIC, index, object,
-                            MethodTypeDesc.of(ConstantDescs.CD_Object, parameters), (code, parameter, dependency) ->
-                                    Bytecode.cast(code.aload(parameter), dependency.parameterType()));
-                }
+                case ConstructedObject object -> addFactory(type, ClassFile.ACC_PUBLIC, index,
+                        factoryTypeFor(object.dependencies()), code -> construct(code, object, fromParameters(code)));
+                case ResourceModel resource -> addFactory(type, ClassFile.ACC_PUBLIC, index,
+                        factoryTypeFor(resource.dependencies()), code -> open(code, resource, fromParameters(code)));
                 case ConfigurationModel configuration -> addFactory(type, ClassFile.ACC_PUBLIC, index, configuration,
                         MethodTypeDesc.of(ConstantDescs.CD_Object, SETTINGS), code -> code.aload(0));
             }
         }
     }
 
-    /** Puts the argument for one parameter of a constructor on the stack, with the erased type of that parameter. */
-    private interface ArgumentLoader {
-        void load(CodeBuilder code, int parameter, DependencyModel dependency);
+    private static MethodTypeDesc factoryTypeFor(List<DependencyModel> dependencies) {
+        return MethodTypeDesc.of(ConstantDescs.CD_Object, dependencies.stream().map(dependency ->
+                dependency instanceof DependencyModel.OnAll ? ConstantDescs.CD_List : ConstantDescs.CD_Object).toList());
     }
 
-    /** The index is that in the model. A constructor can declare any exception, also one that others cannot name. */
-    private static void addFactory(ClassBuilder type, int access, int index, ConstructedObject object,
-                                   MethodTypeDesc descriptor, ArgumentLoader loader) {
-        List<DependencyModel> dependencies = object.dependencies();
+    /** Puts the argument for one parameter on the stack, with the erased type of that parameter. */
+    private interface ArgumentLoader {
+        void load(int parameter, DependencyModel dependency);
+    }
+
+    private ArgumentLoader fromContainer(CodeBuilder code) {
+        return (_, dependency) -> loadDependency(code, dependency);
+    }
+
+    private static ArgumentLoader fromParameters(CodeBuilder code) {
+        return (parameter, dependency) -> Bytecode.cast(code.aload(parameter), dependency.parameterType());
+    }
+
+    /** The index is that in the model. The called code can declare any exception, also one that others cannot name. */
+    private static void addFactory(ClassBuilder type, int access, int index, MethodTypeDesc descriptor,
+                                   Consumer<CodeBuilder> createObject) {
         type.withMethod(ModuleModel.factoryOf(index), descriptor, access | ClassFile.ACC_STATIC, method -> method
                 .with(ExceptionsAttribute.ofSymbols(ConstantDescs.CD_Throwable))
                 .withCode(code -> {
-                    code.new_(object.type()).dup();
-                    for (int parameter = 0; parameter < dependencies.size(); parameter++)
-                        loader.load(code, parameter, dependencies.get(parameter));
-                    code.invokespecial(object.type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
-                            dependencies.stream().map(DependencyModel::parameterType).toList())).areturn();
+                    createObject.accept(code);
+                    code.areturn();
                 }));
+    }
+
+    private static void construct(CodeBuilder code, ConstructedObject object, ArgumentLoader loader) {
+        code.new_(object.type()).dup();
+        loadArguments(object.dependencies(), loader);
+        code.invokespecial(object.type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
+                object.dependencies().stream().map(DependencyModel::parameterType).toList()));
+    }
+
+    private static void open(CodeBuilder code, ResourceModel resource, ArgumentLoader loader) {
+        loadArguments(resource.dependencies(), loader);
+        CompiledClass owner = resource.method().owner();
+        code.invokestatic(owner.type(), resource.method().name(), resource.method().file().methodTypeSymbol(),
+                owner.isInterface());
+        code.loadConstant("the resource " + resource.model().name() + " is null; a @Kept method must return an object")
+                .invokestatic(Bytecode.typeOf(Objects.class), "requireNonNull",
+                        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Object, ConstantDescs.CD_String));
+    }
+
+    private static void loadArguments(List<DependencyModel> dependencies, ArgumentLoader loader) {
+        for (int parameter = 0; parameter < dependencies.size(); parameter++)
+            loader.load(parameter, dependencies.get(parameter));
     }
 
     /** Leaves reading, conversion and errors to the settings, which the given code puts on the stack. */
@@ -167,10 +197,10 @@ final class BootstrapGenerator {
                     ConstantDescs.CD_String, SETTING.arrayType(), Bytecode.typeOf(Function.class))).areturn();
         });
         type.withMethodBody(constructor, CONSTRUCT, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, code -> {
-            code.new_(configuration.type()).dup();
+            code.new_(configuration.origin().type()).dup();
             for (int component = 0; component < components.size(); component++)
                 Bytecode.cast(code.aload(0).loadConstant(component).aaload(), components.get(component).erasure());
-            code.invokespecial(configuration.type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
+            code.invokespecial(configuration.origin().type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
                     components.stream().map(ComponentModel::erasure).toList())).areturn();
         });
     }

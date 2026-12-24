@@ -23,11 +23,14 @@ final class ApplicationModelReader {
     private final ModuleErrors errors;
     private final TypeRules rules;
     private final ReferenceReader references;
+    private final ConfigurationReader configurations;
     private final PositionReader positions;
 
-    ApplicationModelReader(TypeRules rules, ReferenceReader references, PositionReader positions, ModuleErrors errors) {
+    ApplicationModelReader(TypeRules rules, ReferenceReader references, ConfigurationReader configurations,
+                           PositionReader positions, ModuleErrors errors) {
         this.rules = rules;
         this.references = references;
+        this.configurations = configurations;
         this.positions = positions;
         this.errors = errors;
     }
@@ -136,7 +139,13 @@ final class ApplicationModelReader {
     }
 
     private Dependency dependency(Dependency.Kind kind, String type, CompiledParameter parameter) {
-        return new Dependency(kind, type, positions.typeOf(parameter));
+        return new Dependency(kind, type, positions.typeOf(parameter), remedyFor(parameter));
+    }
+
+    private Dependency.Remedy remedyFor(CompiledParameter parameter) {
+        String user = parameter.method().owner().binaryName();
+        if (configurations.typeOf(parameter.type(), parameter.erasure(), user).isPresent()) return Dependency.Remedy.SETTING;
+        return rules.canBeResource(parameter.erasure(), user) ? Dependency.Remedy.RESOURCE : Dependency.Remedy.UNKNOWN;
     }
 
     private DependencyModel directDependencyOf(CompiledParameter parameter) {

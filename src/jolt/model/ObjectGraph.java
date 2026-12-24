@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /** Decides which objects satisfy each dependency of a whole application, and the order in which to create objects. */
 public final class ObjectGraph {
@@ -15,6 +16,8 @@ public final class ObjectGraph {
     /** Module of each object. */
     private final Map<String, String> owners = new HashMap<>();
     private final Map<String, List<String>> implementations = new HashMap<>();
+    /** The names of the resources of each class. Those of an interface are among its implementations. */
+    private final Map<String, List<String>> resourcesByClass = new HashMap<>();
     private final List<String> creationOrder;
 
     /**
@@ -24,6 +27,7 @@ public final class ObjectGraph {
     public ObjectGraph(List<ModuleModel> modules) {
         for (ModuleModel module : modules) module.objects().forEach(object -> add(object, module.module()));
         implementations.values().forEach(Collections::sort);
+        resourcesByClass.values().forEach(Collections::sort);
 
         List<WiringException.Error> errors = new ArrayList<>();
         for (ObjectModel object : objects.values())
@@ -33,71 +37,95 @@ public final class ObjectGraph {
 
         CreationOrder order = new CreationOrder(objects.values(), this::targetsOf);
         order.cycle().ifPresent(cycle -> {
-            ObjectModel first = objects.get(cycle.types().getFirst());
+            ObjectModel first = objects.get(cycle.names().getFirst());
             throw new WiringException(List.of(
                     errorAt(first.dependencies().get(cycle.dependency()), first, cycle.toString())));
         });
-        creationOrder = order.types().stream().filter(type -> !objects.get(type).isConfiguration()).toList();
+        creationOrder = Stream.concat(namesOf(ObjectModel.Resource.class).stream(), order.names().stream()
+                .filter(name -> objects.get(name).kind() instanceof ObjectModel.Component)).toList();
     }
 
-    /** The types of all objects in the order of the modules and their declarations. */
-    public List<String> types() { return List.copyOf(objects.keySet()); }
+    /** The names of all objects in the order of the modules and their declarations. */
+    public List<String> names() { return List.copyOf(objects.keySet()); }
 
-    /** The types of the configuration records in the order of {@link #types}. They are created before all other objects. */
+    /** The names of the configuration records in the order of {@link #names}. They are created before all other objects. */
     public List<String> configurations() {
-        return objects.values().stream().filter(ObjectModel::isConfiguration).map(ObjectModel::type).toList();
+        return namesOf(ObjectModel.Configuration.class);
     }
 
-    /** The types of all other objects, each after its dependencies, and otherwise in the order of {@link #types}. */
+    private List<String> namesOf(Class<? extends ObjectModel.Kind> kind) {
+        return objects.values().stream().filter(object -> kind.isInstance(object.kind())).map(ObjectModel::name).toList();
+    }
+
+    /** The names of all other objects: the resources, and then each one after its dependencies. */
     public List<String> creationOrder() { return creationOrder; }
 
-    /** Type of the only object that implements an interface on which some object depends. */
+    /** Name of the only object for a class on which some object depends. */
+    public String objectOf(String type) { return objects.containsKey(type) ? type : resourcesByClass.get(type).getFirst(); }
+
+    /** Name of the only object that implements an interface on which some object depends. */
     public String implementationOf(String type) { return implementations.get(type).getFirst(); }
 
-    /** Types of all objects that implement an interface, in their order. */
+    /** Names of all objects that implement an interface, in their order. */
     public List<String> implementationsOf(String type) { return implementations.getOrDefault(type, List.of()); }
 
-    /** The objects that one constructor parameter receives: exactly one, or a list of any number. */
-    public record Targets(boolean list, List<String> types) {
-        public Targets { types = List.copyOf(types); }
+    /** The objects that one parameter receives: exactly one, or a list of any number. */
+    public record Targets(boolean list, List<String> names) {
+        public Targets { names = List.copyOf(names); }
     }
 
-    /** The objects for each constructor parameter of an object, in order. */
-    public List<Targets> targetsFor(String type) {
-        return objects.get(type).dependencies().stream()
+    /** The objects for each parameter with which an object is created, in order. */
+    public List<Targets> targetsFor(String name) {
+        return objects.get(name).dependencies().stream()
                 .map(dependency -> new Targets(dependency.kind() == Dependency.Kind.ALL, targetsOf(dependency)))
                 .toList();
     }
 
-    /** For each module with direct parameters, the modules whose objects they receive. */
+    /** For each module with direct parameters, the modules whose objects they receive, except resources. */
     public Map<String, Set<String>> directDependencies() {
         Map<String, Set<String>> direct = new HashMap<>();
         for (ObjectModel object : objects.values())
             for (Dependency dependency : object.dependencies())
-                if (dependency.kind() == Dependency.Kind.DIRECT)
-                    direct.computeIfAbsent(owners.get(object.type()), ignored -> new HashSet<>())
+                if (dependency.kind() == Dependency.Kind.DIRECT && !isResource(implementationOf(dependency.type())))
+                    direct.computeIfAbsent(owners.get(object.name()), ignored -> new HashSet<>())
                             .add(owners.get(implementationOf(dependency.type())));
         return direct;
     }
 
+    /** The modules with an object that receives one of the given resources itself. */
+    public Set<String> directConsumersOf(Set<String> names) {
+        Set<String> modules = new HashSet<>();
+        for (ObjectModel object : objects.values())
+            for (Dependency dependency : object.dependencies())
+                if (switch (dependency.kind()) {
+                    case CLASS, DIRECT -> names.contains(targetsOf(dependency).getFirst());
+                    case INTERFACE, ALL -> false;
+                }) modules.add(owners.get(object.name()));
+        return modules;
+    }
+
+    public boolean isResource(String name) { return objects.get(name).kind() instanceof ObjectModel.Resource; }
+
     private void add(ObjectModel object, String module) {
-        if (objects.putIfAbsent(object.type(), object) != null)
-            throw new IllegalStateException("duplicate bean type " + object.type());
-        owners.put(object.type(), module);
+        if (objects.putIfAbsent(object.name(), object) != null)
+            throw new IllegalStateException("duplicate object " + object.name());
+        owners.put(object.name(), module);
         for (String type : object.interfaces())
-            implementations.computeIfAbsent(type, ignored -> new ArrayList<>()).add(object.type());
+            implementations.computeIfAbsent(type, ignored -> new ArrayList<>()).add(object.name());
+        if (object.kind() instanceof ObjectModel.Resource resource && object.interfaces().isEmpty())
+            resourcesByClass.computeIfAbsent(resource.type(), ignored -> new ArrayList<>()).add(object.name());
     }
 
     /** One variable must not have the text of two settings. */
     private void requireDistinctVariables(List<WiringException.Error> errors) {
-        record Use(SettingModel setting, String type) {}
+        record Use(SettingModel setting, String name) {}
         Map<String, Use> uses = new HashMap<>();
         for (ObjectModel object : objects.values())
             for (SettingModel setting : object.settings()) {
-                Use first = uses.putIfAbsent(setting.variable(), new Use(setting, object.type()));
+                Use first = uses.putIfAbsent(setting.variable(), new Use(setting, object.name()));
                 if (first != null && !first.setting().key().equals(setting.key()))
-                    errors.add(new WiringException.Error(owners.get(object.type()), "the settings " + first.setting().key()
-                            + " of " + first.type() + " and " + setting.key() + " of " + object.type()
+                    errors.add(new WiringException.Error(owners.get(object.name()), "the settings " + first.setting().key()
+                            + " of " + first.name() + " and " + setting.key() + " of " + object.name()
                             + " have the same variable " + setting.variable(), setting.position()));
             }
     }
@@ -106,15 +134,21 @@ public final class ObjectGraph {
         String type = dependency.type();
         switch (dependency.kind()) {
             case CLASS -> {
-                if (!objects.containsKey(type))
-                    errors.add(errorAt(dependency, consumer,
-                            "no bean of type " + type + " required by " + consumer.origin()));
+                if (objects.containsKey(type)) return;
+                List<String> found = resourcesByClass.getOrDefault(type, List.of());
+                if (found.isEmpty())
+                    errors.add(errorAt(dependency, consumer, "no bean of type " + type + " required by " + consumer.origin()
+                            + dependency.remedyText()));
+                if (found.size() > 1)
+                    errors.add(errorAt(dependency, consumer, "several resources have the type " + type + " required by "
+                            + consumer.origin() + ": " + String.join(", ", found)
+                            + "; give them different result types or keep only one"));
             }
             case INTERFACE, DIRECT -> {
                 List<String> found = implementationsOf(type);
                 if (found.isEmpty())
                     errors.add(errorAt(dependency, consumer,
-                            "no bean implements " + type + " required by " + consumer.origin()));
+                            "no bean implements " + type + " required by " + consumer.origin() + dependency.remedyText()));
                 if (found.size() > 1)
                     errors.add(errorAt(dependency, consumer, "several beans implement " + type + " required by "
                             + consumer.origin() + ": " + String.join(", ", found)));
@@ -124,12 +158,12 @@ public final class ObjectGraph {
     }
 
     private WiringException.Error errorAt(Dependency dependency, ObjectModel consumer, String message) {
-        return new WiringException.Error(owners.get(consumer.type()), message, dependency.position());
+        return new WiringException.Error(owners.get(consumer.name()), message, dependency.position());
     }
 
     private List<String> targetsOf(Dependency dependency) {
         return switch (dependency.kind()) {
-            case CLASS -> List.of(dependency.type());
+            case CLASS -> List.of(objectOf(dependency.type()));
             case INTERFACE, DIRECT -> List.of(implementationOf(dependency.type()));
             case ALL -> implementationsOf(dependency.type());
         };

@@ -1,6 +1,7 @@
 package jolt.release;
 
 import jolt.launch.Application;
+import jolt.launch.CreatedObjects;
 import jolt.launch.Launcher;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
@@ -31,10 +32,10 @@ final class ApplicationClass {
     private static final ClassDesc MAIN = ClassDesc.of(NAME);
     private static final ClassDesc OBJECTS = ConstantDescs.CD_Object.arrayType();
     private static final ClassDesc SETTINGS = descriptorOf(Settings.class);
-    private static final ClassDesc CONSUMER = descriptorOf(Consumer.class);
-    /** Creates a part of the objects, writes them to the array and passes them to the consumer. */
+    private static final ClassDesc CREATED = descriptorOf(CreatedObjects.class);
+    /** Creates a part of the objects, writes them to the array and passes them to the receiver. */
     private static final MethodTypeDesc CREATE =
-            MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, SETTINGS, CONSUMER);
+            MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, SETTINGS, CREATED);
     /** A method can have at most 64 KB, and each value that it passes takes up to 10 bytes. */
     private static final int VALUES_PER_METHOD = 2_000;
 
@@ -55,7 +56,7 @@ final class ApplicationClass {
         this.type = type;
         for (ModuleModel module : modules)
             for (int index = 0; index < module.objects().size(); index++)
-                factories.put(module.objects().get(index).type(), new Factory(
+                factories.put(module.objects().get(index).name(), new Factory(
                         ClassDesc.of(ModuleModel.bootstrapOf(module.module())), ModuleModel.factoryOf(index),
                         factories.size()));
     }
@@ -93,7 +94,7 @@ final class ApplicationClass {
             withStaticMethod("fill" + chunk, MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, OBJECTS),
                     code -> fill(content, code));
         }
-        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS, SETTINGS, CONSUMER), ClassFile.ACC_PUBLIC, method -> method
+        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS, SETTINGS, CREATED), ClassFile.ACC_PUBLIC, method -> method
                 .with(ExceptionsAttribute.ofSymbols(ConstantDescs.CD_Throwable))
                 .withCode(code -> {
                     code.loadConstant(factories.size()).anewarray(ConstantDescs.CD_Object).astore(3);
@@ -104,7 +105,7 @@ final class ApplicationClass {
                 }));
     }
 
-    /** Local variable 1 has the settings, 2 the consumer, and 3 the array of all objects. */
+    /** Local variable 1 has the settings, 2 the receiver, and 3 the array of all objects. */
     private static void callPart(int part, CodeBuilder code) {
         code.aload(3).aload(1).aload(2).invokestatic(MAIN, "create" + part, CREATE);
     }
@@ -121,14 +122,14 @@ final class ApplicationClass {
             parts.getLast().add(object);
             values += 2;
             for (ObjectGraph.Targets targets : graph.targetsFor(object))
-                values += targets.list() ? 3 + Math.ceilDiv(targets.types().size(), VALUES_PER_METHOD) : 1;
+                values += targets.list() ? 3 + Math.ceilDiv(targets.names().size(), VALUES_PER_METHOD) : 1;
         }
         return parts;
     }
 
     /**
      * Local variable 0 has the array of all objects, 1 the settings, which only a configuration record needs, and 2 the
-     * consumer, which gets all other objects.
+     * receiver, which gets all other objects.
      */
     private void create(String object, boolean configuration, CodeBuilder code) {
         Factory factory = factories.get(object);
@@ -140,16 +141,19 @@ final class ApplicationClass {
         }
         for (ObjectGraph.Targets targets : graph.targetsFor(object)) {
             parameters.add(targets.list() ? ConstantDescs.CD_List : ConstantDescs.CD_Object);
-            if (targets.list()) loadList(targets.types(), code);
-            else code.aload(0).loadConstant(indexOf(targets.types().getFirst())).aaload();
+            if (targets.list()) loadList(targets.names(), code);
+            else code.aload(0).loadConstant(indexOf(targets.names().getFirst())).aaload();
         }
         code.invokestatic(factory.bootstrap(), factory.method(),
                 MethodTypeDesc.of(ConstantDescs.CD_Object, parameters));
         if (!configuration) code.dup_x2();
         code.aastore();
-        if (!configuration)
-            code.aload(2).swap().invokeinterface(CONSUMER, "accept",
-                    MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object));
+        if (configuration) return;
+        code.aload(2).swap();
+        if (graph.isResource(object))
+            code.loadConstant(object).swap().invokeinterface(CREATED, "add",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, ConstantDescs.CD_Object));
+        else code.invokeinterface(CREATED, "add", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object));
     }
 
     /** Unlike {@link List#of}, the list answers questions about null. */

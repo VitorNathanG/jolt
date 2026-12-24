@@ -3,6 +3,8 @@ package jolt.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -12,9 +14,9 @@ class ObjectVersionTest {
     void versionHasThePreviousValuesBeforeTheFirstChange() {
         ObjectVersion version = new ObjectVersion();
         ImplementationReference reference = new ImplementationReference("Port", "old");
-        ImplementationList<String> list = new ImplementationList<>("Port", Supplier::get, List.of("old"));
+        ImplementationList<String> list = new ImplementationList<>("Port", Supplier::get, new TreeMap<>(Map.of("Old", "old")));
         SwitchedValue.Change ofReference = reference.changeTo("new");
-        SwitchedValue.Change ofList = list.changeTo(List.of()).getLast();
+        SwitchedValue.Change ofList = list.changeTo(new TreeMap<>()).getLast();
 
         version.retire(List.of(
                 new SwitchedValue.Change(ofReference.value(), () -> {

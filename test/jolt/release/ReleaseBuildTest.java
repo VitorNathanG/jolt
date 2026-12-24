@@ -38,7 +38,8 @@ class ReleaseBuildTest {
         write("web/Page.java", "package web;\n@jolt.api.Service public class Page { public Page(Runnable task) {} }\n");
 
         assertEquals(List.of("compile error [web] " + root.resolve("web/Page.java") + ":2: error: "
-                        + "no bean implements java.lang.Runnable required by web.Page\n"
+                        + "no bean implements java.lang.Runnable required by web.Page; declare a @Kept method with exactly this result"
+                        + " type\n"
                         + "@jolt.api.Service public class Page { public Page(Runnable task) {} }\n"
                         + " ".repeat(50) + "^"),
                 errorsOf(target.toString()));
@@ -52,8 +53,9 @@ class ReleaseBuildTest {
         List<String> errors = errorsOf(target.toString());
 
         assertEquals(2, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains("no bean of type int required by web.Pool"), errors::toString);
-        assertTrue(errors.getLast().contains("no bean of type [Ljava.lang.String; required by web.Pool"), errors::toString);
+        assertTrue(errors.getFirst().contains("no bean of type int required by web.Pool; a setting belongs in a record with"
+                + " @Config\n"), errors::toString);
+        assertTrue(errors.getLast().contains("no bean of type [Ljava.lang.String; required by web.Pool\n"), errors::toString);
     }
 
     @Test

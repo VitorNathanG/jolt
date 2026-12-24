@@ -3,12 +3,12 @@ package jolt.model;
 import java.util.Objects;
 
 /**
- * What one constructor parameter asks for. The type of a class is its {@link Class#getName}. An interface is written
- * with its type arguments and without annotations, as in the objects that implement it.
+ * What one parameter asks for. The type of a class is its {@link Class#getName}. An interface is written with its type
+ * arguments and without annotations, as in the objects that implement it. The remedy is that for a missing object.
  */
-public record Dependency(Kind kind, String type, Position position) {
+public record Dependency(Kind kind, String type, Position position, Remedy remedy) {
     public enum Kind {
-        /** The object of exactly this class. */
+        /** The object of exactly this class, or the only resource with this declared type. */
         CLASS,
         /** A reference to the only object that implements an interface. */
         INTERFACE,
@@ -18,9 +18,26 @@ public record Dependency(Kind kind, String type, Position position) {
         ALL
     }
 
+    /** How the application can provide the type, if the type itself tells. */
+    public enum Remedy {
+        UNKNOWN(""),
+        SETTING("; a setting belongs in a record with @Config"),
+        RESOURCE("; declare a @Kept method with exactly this result type");
+
+        private final String text;
+
+        Remedy(String text) { this.text = text; }
+    }
+
     public Dependency {
         Objects.requireNonNull(kind);
         Objects.requireNonNull(type);
         Objects.requireNonNull(position);
+        Objects.requireNonNull(remedy);
     }
+
+    public Dependency(Kind kind, String type, Position position) { this(kind, type, position, Remedy.UNKNOWN); }
+
+    /** The end of the message that no object provides the type. */
+    String remedyText() { return remedy.text; }
 }

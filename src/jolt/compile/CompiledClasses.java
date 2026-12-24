@@ -27,9 +27,11 @@ public final class CompiledClasses {
     /** The files of the classes and of the module declaration. */
     static List<Path> withDeclaration(Path outputDirectory) throws IOException {
         try (Stream<Path> files = Files.walk(outputDirectory)) {
-            return files.filter(path -> path.toString().endsWith(SUFFIX)).sorted().toList();
+            return files.filter(CompiledClasses::isClassFile).sorted().toList();
         }
     }
+
+    static boolean isClassFile(Path file) { return file.toString().endsWith(SUFFIX); }
 
     /** The files of the classes and of the module declaration, by the binary names of their classes. */
     static Map<String, Path> byName(Path outputDirectory) throws IOException {

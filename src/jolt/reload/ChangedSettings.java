@@ -32,7 +32,7 @@ record ChangedSettings(SortedSet<String> modules, SortedSet<String> keys) {
         return keys;
     }
 
-    private static Optional<String> textOf(String key, SettingSources sources) {
+    static Optional<String> textOf(String key, SettingSources sources) {
         return sources.find(key).map(SettingText::value);
     }
 

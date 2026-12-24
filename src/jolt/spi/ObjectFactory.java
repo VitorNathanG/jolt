@@ -1,7 +1,7 @@
 package jolt.spi;
 
-/** Constructor call of one object, which may declare any exception. */
+/** Creation of one object, which may declare any exception. */
 @FunctionalInterface
-public interface ObjectFactory<T> {
-    T create(Dependencies dependencies) throws Throwable;
+public interface ObjectFactory {
+    Object create(Dependencies dependencies) throws Throwable;
 }

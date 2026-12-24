@@ -132,11 +132,16 @@ final class ConfigurationReader {
         return Optional.empty();
     }
 
-    private Optional<ComponentType> typeOf(CompiledComponent component) {
-        Basic primitive = PRIMITIVES.get(component.erasure());
+    /** Nothing if a component cannot have its type. */
+    Optional<ComponentType> typeOf(CompiledComponent component) {
+        return typeOf(component.type(), component.erasure(), component.owner().binaryName());
+    }
+
+    /** Nothing if a component cannot have the type, which the user names. */
+    Optional<ComponentType> typeOf(Signature type, ClassDesc erasure, String user) {
+        Basic primitive = PRIMITIVES.get(erasure);
         if (primitive != null) return Optional.of(new ComponentType(primitive, Optional.empty(), Shape.ONE));
-        if (!(component.type() instanceof ClassTypeSig declared)) return Optional.empty();
-        String user = component.owner().binaryName();
+        if (!(type instanceof ClassTypeSig declared)) return Optional.empty();
         if (declared.typeArgs().isEmpty()) return typeOf(declared.classDesc(), Shape.ONE, user);
         Optional<Shape> shape = declared.classDesc().equals(ConstantDescs.CD_List) ? Optional.of(Shape.LIST)
                 : declared.classDesc().equals(OPTIONAL) ? Optional.of(Shape.OPTIONAL) : Optional.empty();

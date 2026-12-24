@@ -21,7 +21,7 @@ public interface Dependencies {
     <T> T implementation(String type);
 
     /**
-     * Returns an unmodifiable list with a reference to each implementation of an interface, ordered by class name. Its
+     * Returns an unmodifiable list with a reference to each implementation of an interface, ordered by name. Its
      * content can change after a reload. The factory makes a reference that calls the given supplier, and is also used
      * for implementations that later reloads add. The caller must use the type that the text names.
      */

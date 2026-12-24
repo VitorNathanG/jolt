@@ -11,13 +11,14 @@ import jolt.spi.ApplicationObjects;
 import jolt.web.runtime.Router;
 import jolt.web.spi.RouteSource;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.stream.Stream;
 
 /** Starts a released application. */
 public final class Launcher {
-    private final CreatedObjects created = new CreatedObjects();
+    private final OpenObjects created = new OpenObjects();
     private final ApplicationProcess process =
             new ApplicationProcess(Launcher::report, this::closeObjects, Launcher::logClosing);
 
@@ -36,7 +37,7 @@ public final class Launcher {
     private void run(Application application) throws Throwable {
         SettingSources sources = SettingSources.ofProcess();
         Object[] objects = application.createObjects(new SettingsReader(sources,
-                keys -> sources.unreadKeys(keys).values().forEach(System.err::println)), created::add);
+                keys -> sources.unreadKeys(keys).values().forEach(System.err::println)), created);
         serve(new Objects(objects), sources);
     }
 
@@ -66,19 +67,23 @@ public final class Launcher {
      * Collects objects in the order of their creation until the process ends. This also keeps those reachable that no thread
      * and no other object uses.
      */
-    private static final class CreatedObjects {
-        private final List<Object> objects = new ArrayList<>();
+    private static final class OpenObjects implements CreatedObjects {
+        private final SequencedMap<String, Object> objects = new LinkedHashMap<>();
         private boolean ended;
 
+        @Override
+        public void add(Object object) { add(object.getClass().getName(), object); }
+
         /** Fails after the end, which ends a start that still creates objects. */
-        private synchronized void add(Object object) {
+        @Override
+        public synchronized void add(String name, Object object) {
             if (ended) throw new IllegalStateException("the process ends");
-            objects.add(object);
+            objects.put(name, object);
         }
 
-        private synchronized List<Object> end() {
+        private synchronized SequencedMap<String, Object> end() {
             ended = true;
-            return List.copyOf(objects);
+            return new LinkedHashMap<>(objects);
         }
     }
 

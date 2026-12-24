@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
+import java.util.SequencedMap;
 import java.util.Spliterator;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -20,35 +21,38 @@ final class ImplementationList<E> extends AbstractList<E> {
     private final Function<Supplier<E>, E> factory;
     private final SwitchedValue<Elements<E>> elements;
 
-    ImplementationList(String type, Function<Supplier<E>, E> factory, List<Object> implementations) {
+    ImplementationList(String type, Function<Supplier<E>, E> factory,
+                       SequencedMap<String, Object> implementations) {
         this.type = type;
         this.factory = factory;
-        elements = new SwitchedValue<>(new Elements<>(implementations.stream().map(this::newElement).toList()));
+        List<Element<E>> initial = new ArrayList<>();
+        implementations.forEach((name, implementation) -> initial.add(newElement(name, implementation)));
+        elements = new SwitchedValue<>(new Elements<>(initial));
     }
 
     /** Name of the interface. */
     String type() { return type; }
 
     /**
-     * Prepares the change to other implementations. A class that was already in the list, by its name, keeps its element.
+     * Prepares the change to other implementations by their names. A name that was already in the list keeps its element.
      */
-    List<SwitchedValue.Change> changeTo(List<Object> implementations) {
+    List<SwitchedValue.Change> changeTo(SequencedMap<String, Object> implementations) {
         List<SwitchedValue.Change> changes = new ArrayList<>();
         List<Element<E>> next = new ArrayList<>();
-        for (Object implementation : implementations) {
-            Element<E> element = elements.newest().elementFor(implementation.getClass().getName());
-            if (element == null) element = newElement(implementation);
+        implementations.forEach((name, implementation) -> {
+            Element<E> element = elements.newest().elementFor(name);
+            if (element == null) element = newElement(name, implementation);
             else changes.add(element.reference().changeTo(implementation));
             next.add(element);
-        }
+        });
         changes.add(elements.changeTo(new Elements<>(next)));
         return changes;
     }
 
     @SuppressWarnings("unchecked")
-    private Element<E> newElement(Object implementation) {
+    private Element<E> newElement(String name, Object implementation) {
         ImplementationReference reference = new ImplementationReference(type, implementation);
-        return new Element<>(implementation.getClass().getName(), reference, factory.apply((Supplier<E>) reference));
+        return new Element<>(name, reference, factory.apply((Supplier<E>) reference));
     }
 
     private List<E> values() { return elements.get().values(); }
@@ -69,14 +73,14 @@ final class ImplementationList<E> extends AbstractList<E> {
     @Override public List<E> subList(int from, int to) { return values().subList(from, to); }
     @Override public List<E> reversed() { return values().reversed(); }
 
-    private record Element<E>(String implementationName, ImplementationReference reference, E value) {}
+    private record Element<E>(String name, ImplementationReference reference, E value) {}
 
     private record Elements<E>(List<Element<E>> elements, List<E> values) {
         Elements(List<Element<E>> elements) { this(elements, elements.stream().map(Element::value).toList()); }
 
-        Element<E> elementFor(String implementationName) {
+        Element<E> elementFor(String name) {
             for (Element<E> element : elements)
-                if (element.implementationName().equals(implementationName)) return element;
+                if (element.name().equals(name)) return element;
             return null;
         }
     }

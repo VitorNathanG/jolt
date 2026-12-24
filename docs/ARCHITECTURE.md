@@ -67,7 +67,7 @@ Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
 happens in reverse. An upper object can reference a lower object directly. A lower
 object can use an upper one only through an interface. It receives a reference that
 survives the replacement of the upper module, or the object itself, and is then
-replaced together with it.
+replaced together with it. A kept resource is an object of the JDK, so every module can also receive it by its class.
 
 ## 3. Application programming model
 
@@ -81,10 +81,11 @@ and body formats are described by annotations:
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 - `@Direct` asks for the implementation of an interface instead of a reference.
 - `@Config` marks a record that receives settings, and `@Default` gives one of them a default.
+- `@Kept` marks a static method that opens a resource, which survives the replacement of its module.
 
 Dependencies are public constructor parameters. `ModuleWiring`
 orders same-module construction, generates typed access to dependencies from
-lower modules and to one or all implementations of interfaces from any module, and
+lower modules, to kept resources, and to one or all implementations of interfaces from any module, and
 generates a class with direct calls for the routes of each controller.
 
 ### 3.1 `VisitorStore`
@@ -226,7 +227,8 @@ in the modules below it, in the JDK, or in the framework. No class is loaded. Re
 
 [`DeclarationReader`](../src/jolt/wiring/DeclarationReader.java),
 [`ApplicationModelReader`](../src/jolt/wiring/ApplicationModelReader.java),
-[`ConfigurationReader`](../src/jolt/wiring/ConfigurationReader.java) and
+[`ConfigurationReader`](../src/jolt/wiring/ConfigurationReader.java),
+[`ResourceReader`](../src/jolt/wiring/ResourceReader.java) and
 [`RouteReader`](../src/jolt/wiring/RouteReader.java) verify at compile time that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
@@ -245,6 +247,8 @@ in the modules below it, in the JDK, or in the framework. No class is loaded. Re
   implementation can be selected;
 - no service, controller or configuration record implements `RouteSource`, which only generated classes do;
 - configuration records have a valid prefix, supported types, and defaults that can be converted;
+- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK without type
+  parameters as their result, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -266,7 +270,7 @@ modules of the application, the compiler checks each name in a source.
 Class files have no positions of declarations. When one is needed, for a dependency or an error,
 [`DeclarationPlaces`](../src/jolt/source/DeclarationPlaces.java) parses the source and finds the
 declaration by its names, and an overloaded method by its place among those with its name. The
-sources of all services, controllers and configuration records of a module are parsed in one task, because the start of
+sources of all services, controllers, configuration records and classes with `@Kept` methods of a module are parsed in one task, because the start of
 the parser takes longer than a small source. A method that the compiler added, such as an accessor
 of a record, has the position of its class, and so do all methods with its name. An annotation of
 another package with the simple name of `@Consumes` or `@Produces` can take the position of that one.
@@ -276,14 +280,15 @@ another package with the simple name of `@Consumes` or `@Produces` can take the 
 For each module,
 [`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service, controller or configuration record. It and its companions are written with the class-file API of the JDK.
+service, controller, configuration record or kept resource. It and its companions are written with the class-file API of the JDK.
 Class files name every type completely, so types of the application cannot hide others, and
 neither conflicting overloads nor the types in methods limit the interfaces that can be
 forwarded. The examples in this
-section are equivalent Java. The bootstrap declares each object with a direct constructor call:
+section are equivalent Java. The bootstrap declares each object by its name with a direct
+constructor call:
 
 ```java
-context.declare(GreetingService.class,
+context.declare("greeting.GreetingService",
         dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 ```
 
@@ -292,7 +297,7 @@ For each distinct interface, with its type arguments, to which the constructors 
 need references, there is a class that forwards its methods:
 
 ```java
-context.declare(Orders.class,
+context.declare("state.Orders",
         dependencies -> new Orders(new JoltReference0(dependencies.reference("state.Notifier"))));
 
 final class JoltModuleBootstrap$JoltReference0 implements state.Notifier {
@@ -314,7 +319,7 @@ object of it after all others. The object depends on the controller and on the c
 its routes, so a missing codec is an ordinary wiring error, which names the controller:
 
 ```java
-context.declare(JoltRoutes0.class,
+context.declare("web.JoltModuleBootstrap$JoltRoutes0",
         dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
                 dependencies.require(DemoJsonCodec.class)));
 
@@ -337,8 +342,15 @@ A configuration record is declared with its settings. `Settings` reads them, and
 constructor only if all are valid, so generated code needs no branches:
 
 ```java
-context.declare(MailSettings.class, dependencies -> dependencies.settings().create("mail", "mail.MailSettings",
+context.declare("mail.MailSettings", dependencies -> dependencies.settings().create("mail", "mail.MailSettings",
         new Setting[] {Setting.of("host", ...), Setting.of("port", ...)}, JoltModuleBootstrap::construct0));
+```
+
+A resource is declared with a call of its method, whose result must not be null:
+
+```java
+context.declare("app.Resources#client",
+        dependencies -> Objects.requireNonNull(Resources.client(dependencies.require(ClientSettings.class)), "..."));
 ```
 
 The generated classes are not nestmates, so what they use of each other is package-private.
@@ -363,7 +375,8 @@ a changed wiring elsewhere. It does, because everything from which the wiring is
 in a class of the module or of one below it: annotations, signatures, descriptors, access, and
 supertypes. A changed route path or constructor therefore forces Tier 2, and so does an edit of
 an annotation that leaves the wiring equal, such as another order. Changes only inside an
-application method remain eligible for Tier 1. Two compilations with equal fingerprints have
+application method remain eligible for Tier 1, unless its source file decides whether a kept resource is
+reused (section 11.3). Two compilations with equal fingerprints have
 models that differ at most in positions.
 
 Whatever a generator uses in addition must also count in the fingerprint.
@@ -374,12 +387,14 @@ With the bootstrap, `ModuleWiring` creates a
 [`ModuleModel`](../src/jolt/model/ModuleModel.java) from the same data. It lists the
 objects in the order of their declarations. Each has:
 
-- its class, and the class that errors name, which differs for generated routes;
+- its name, which is that of its class, or for a resource that of the class with the method, `#`, and the name of the method;
+- the class that errors name, which differs for generated routes;
 - all interfaces that a service, controller or configuration record implements, as source text with their type
-  arguments. Generated routes list none;
-- its dependencies in the order of the constructor parameters. Each has a kind, a type,
-  and a position in the source;
-- the settings of a configuration record, each with its key, the name of its variable, and a position.
+  arguments. A resource lists only its declared type, if that is an interface, and generated routes none;
+- its dependencies in the order of the parameters. Each has a kind, a type, a position in the source, and the hint
+  that an error gives if the application could provide the type;
+- the settings of a configuration record, each with its key, the name of its variable, and a position;
+- the declared type of a resource, and the classes whose source files decide whether it is kept.
 
 Classes have the names that `Class.getName` returns, such as `state.Stores$Memory`, so
 that they match the loaded ones. A position contains the text of its line, because the
@@ -429,7 +444,7 @@ about HTTP.
 
 Loading a module only collects its declarations, which must be the objects of its model.
 Once all modules are loaded, the container creates the objects in the order of the
-resolved graph. Constructors can change preserved objects, so the graph is resolved
+resolved graph: configuration records, resources, and then all others. Constructors can change preserved objects, so the graph is resolved
 before any of them runs. A component finds its errors, such as a duplicate route in two
 modules, only afterwards.
 
@@ -443,7 +458,7 @@ has no such reference, because its object is recreated with the implementation.
 Each list parameter has an
 [`ImplementationList`](../src/jolt/runtime/ImplementationList.java), which holds an
 immutable set of elements with one reference for each implementation. A reload prepares the
-next set, which keeps the elements of classes that still implement the
+next set, which keeps the elements of objects, by their names, that still implement the
 interface, and replaces the whole set at publication. The list keeps the
 function that makes an element, because later reloads can add implementations.
 
@@ -466,14 +481,14 @@ The current version, its container and its loaders refer to nothing that only an
 classloaders of that one can therefore be collected when its last request ends, unless the application
 still refers to its objects or they wait to be closed.
 
-Beans are keyed internally by fully qualified type name. The generated code
+Objects are keyed internally by their names in the model. The generated code
 still calls a generic, typed API:
 
 ```java
 dependencies.require(VisitorStore.class)
 ```
 
-There is no user-authored string key or cast. A name key is necessary because
+The graph finds the object for the class, which can be a resource. There is no user-authored string key or cast. A name key is necessary because
 the stable runtime cannot statically depend on reloadable application classes,
 and class identities change when a layer is rebuilt.
 
@@ -481,10 +496,15 @@ The container also records which module declared each bean. A candidate containe
 copies the beans of preserved modules, then adds rebuilt modules without mutating the
 active container. Bootstrap contexts detach from the container after initialization.
 
+It takes over a reused resource also from a module that is recreated, and then does not call the method that is
+declared for it. A new resource is rejected if its class belongs to an application module. One that implements `AutoCloseable` is
+also rejected if it is the object of another resource of the candidate or of the running version, because it would be closed
+while that one is in use.
+
 ### 5.2 Closing
 
-Services and controllers that implement `AutoCloseable` are closed when no version uses them. Nothing is generated for that: the
-runtime checks the objects. A [`ClosingGroup`](../src/jolt/lifecycle/ClosingGroup.java) selects the closeable objects of a list
+Services, controllers and resources that implement `AutoCloseable` are closed when no version uses them. Nothing is generated for that: the
+runtime checks the objects. Log lines have the names of the model. A [`ClosingGroup`](../src/jolt/lifecycle/ClosingGroup.java) selects the closeable objects of a list
 in creation order, closes them in the reverse, and refers to no other object.
 
 [`ApplicationVersions`](../src/jolt/reload/ApplicationVersions.java) owns the published snapshot. Each version of the objects
@@ -595,8 +615,8 @@ this reports a cycle that does not exist.
 
 `dependenciesOf` computes the transitive module path and loader closure for one
 module. `dependentsOf` computes the upward affected set for Tier 2, to which
-`ReloadEngine` adds the modules that use a recreated object directly, and their
-dependents.
+`ReloadEngine` adds the modules that use a recreated object or a newly opened resource
+directly, and their dependents.
 
 `changesTo` compares two graphs by module name, imports, and the path and text of
 every source file. Added modules count as changed. An importer of a removed module
@@ -737,7 +757,8 @@ the changed modules to staging, dependencies first. After each one it computes t
 module declaration, taken after removing the
 parts that can change while existing objects and compiled importers stay valid.
 
-- If the fingerprints of all changed modules are equal, they use Tier 1 together.
+- If the fingerprints of all changed modules are equal, they use Tier 1 together, unless a kept resource must be
+  opened again (section 11.3).
 - The first different fingerprint selects Tier 2 for all changed modules and their
   dependents. The remaining ones are compiled against the staged outputs.
 
@@ -760,7 +781,7 @@ from which it was generated (section 4.4).
 
 Known limits:
 
-- A constructor or initializer may call a method or lambda of any module, also of
+- A constructor, initializer or `@Kept` method may call a method or lambda of any module, also of
   an upper one through an interface. If a Tier 1 reload changes that method,
   lambda, or a private constant it uses, existing objects and static fields keep
   the old result.
@@ -822,14 +843,15 @@ For any other change:
 3. If a compilation fails, hold the module back or abort without mutation.
 4. Resolve all dependencies from the models of the staged and the preserved modules. An
    error rejects the reload.
-5. Add the modules with changed settings and their transitive dependents. Then add every module
-   with a direct parameter whose implementation belongs to a recreated
+5. Add the modules with changed settings and their transitive dependents. Decide which resources are
+   reused, and add the modules that receive one of the others by its class or directly, with their transitive
+   dependents. Then add every module with a direct parameter whose implementation, except a resource, belongs to a recreated
    module, and its transitive dependents, until none is missing.
 6. Move staged outputs to unique versioned output directories.
-7. Copy preserved loaders, instances, fingerprints, models, and outputs into a
+7. Copy preserved loaders, instances, reused resources, fingerprints, models, and outputs into a
    candidate snapshot, then create candidate loaders and collect the generated
    declarations, bottom-up.
-8. Create the objects, configuration records first, and let the component build its view from them.
+8. Create the objects, configuration records first and then resources, and let the component build its view from them.
 9. Seal the candidate container. Keep the present targets of references and lists in the previous version for its requests,
    switch those of preserved objects to the new implementations, and atomically publish the complete snapshot.
 10. Close the replaced objects once no request can use them. The reload does not wait for that.
@@ -837,7 +859,7 @@ For any other change:
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
-The modules added for settings and direct parameters are not compiled. The candidate contains
+The modules added for settings, resources and direct parameters are not compiled. The candidate contains
 their running sources and those of their dependencies, so new loaders read their
 running outputs. The graph of the candidate decides which modules are added, because an
 edit can move an implementation to another module. All are known before the first loader
@@ -848,7 +870,26 @@ Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
 version of a module only once in one reload, unless holding another module back
 changes its imports or those of its dependencies.
 
-### 11.3 Rejected reloads
+### 11.3 Kept resources
+
+[`ResourceChanges`](../src/jolt/reload/ResourceChanges.java) compares the resources of the running version and the candidate
+before staged outputs are moved. A resource is reused if the candidate has one with the same name, and all of these are equal:
+
+- the modules and classes whose source files count for it: that of the method, its records, and the enums in them;
+- the content of these files. [`SourceContent`](../src/jolt/compile/SourceContent.java) reads it from the class files with the
+  same package and `SourceFile` attribute, including the code of all methods, and without that attribute and debug data;
+- the texts of the settings of its records.
+
+The fingerprint cannot decide this, because it ignores method code, and because it covers the whole module. A module that was not
+compiled has the same output in both versions, so nothing is read for it. The output of the running version always has the
+content with which its resources were opened, because every other content replaces them. For the same reason, a resource that
+is not reused excludes Tier 1.
+
+A changed file belongs to a module that is compiled again. The module of the resource is that one or depends on it, so it is
+always among the recreated ones. Modules that receive the resource itself can be anywhere in the graph, so they are added
+separately.
+
+### 11.4 Rejected reloads
 
 An error in the format of the configuration file ends a reload before the sources are read. An invalid value
 is found when the records of the candidate are created. In both cases the running version keeps its
@@ -968,7 +1009,7 @@ again.
 
 [`Launcher`](../src/jolt/launch/Launcher.java) reads the configuration, lets the main class create all
 objects, and starts the router and the HTTP host if an object is a `RouteSource`. The main class passes each object to the launcher
-right after its creation. The launcher keeps them reachable and can close those of a start that fails or is interrupted.
+right after its creation, a resource with its name. The launcher keeps them reachable and can close those of a start that fails or is interrupted.
 
 [`ApplicationProcess`](../src/jolt/lifecycle/ApplicationProcess.java) is the same for a release and the development loop:
 
@@ -979,7 +1020,7 @@ right after its creation. The launcher keeps them reachable and can close those 
   hook only waits for that. After an end, no server starts any more, and a failure is not reported.
 - After a fatal error of the JVM, the process halts with status 1 without closing anything.
 
-An interrupted release refuses further objects, so its start stops after at most one more constructor of a service or controller. In
+An interrupted release refuses further objects, so its start stops after at most one more constructor of a service or controller, or `@Kept` method. In
 development, the objects belong to the engine only once they are published or the start has failed.
 
 The JVM loads each class at its first use. An error in the wiring still cannot appear then,
@@ -1019,7 +1060,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 - `ModuleDeclarations` requires the module `jolt`, and `DeclarationReader` checks that a module reads it. The manifest of the framework JAR defines
   that name, and `ReleaseBuild` that of the reduced one.
 - `ReleaseJar` lists the framework packages of a release.
-- `ApplicationClass` names the methods of `Launcher` and `Application`.
+- `ApplicationClass` names the methods of `Launcher`, `Application` and `CreatedObjects`.
 
 | Source | Responsibility |
 |---|---|
@@ -1028,7 +1069,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ClosingGroup` / `Failures` | Closing of objects within a limit, and the description of exceptions |
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
-| `Launcher` / `Application` | Start of a released application, and the contract with its main class |
+| `Launcher` / `Application` / `CreatedObjects` | Start of a released application, and the contracts with its main class |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ApplicationVersions` | Publication, requests of each version, and when to close replaced objects |
@@ -1037,6 +1078,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
+| `ResourceChanges` / `SourceContent` | Which resources a reload keeps, and the comparison of what was compiled from one source file |
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
 | `HttpHost` / `ListenerSettings` | Stable HTTP transport and value adaptation, and its address and port |
 | `SettingSources` / `SettingsFile` / `VariableName` | Snapshot of properties, variables and the configuration file, and the names of variables |
@@ -1063,7 +1105,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
-| `ConfigurationReader` | Validation of configuration records |
+| `ConfigurationReader` / `ResourceReader` | Validation of configuration records, and of methods that open resources |
 | `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types generated code can use, their names in sources and class files, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
@@ -1093,14 +1135,15 @@ The development loop depends on these invariants:
    one below it, so equal fingerprints mean equal models except for positions.
 6. Tier 1 never changes a class schema.
 7. Tier 2 replaces every module that can use a replaced class or received a replaced
-   object through a direct parameter, and switches every reference and list that
+   object or resource through a direct parameter or by its class, and switches every reference and list that
    Jolt gave to a preserved object. Only elements that left a list keep their last
    implementation.
 8. Failed staging never mutates active code.
 9. Each request uses the router, objects, references and lists of one version. The previous version
    keeps the values of all references and lists of preserved objects before any of them changes, and
    the snapshot is published after all changes. Tier 1 keeps the version.
-10. The current version, its container and its loaders refer to nothing that only an earlier version uses.
+10. The current version, its container and its loaders refer to nothing that only an earlier version uses, unless the
+    application gave it to a kept resource or a preserved object.
 11. An object is closed at most once, after all requests on the versions that contain it, and no request starts on a version
     whose objects may be closed. The end of the process breaks the first part only when its limit is reached.
 12. The HTTP socket is owned outside the reloadable graph.
@@ -1152,7 +1195,7 @@ Change detection and reloads have these limits:
   earlier version can also store such an object there after the publication, where it stays.
 - Constructors of a candidate run at the same time as requests and can wait for a lock that a request holds, or the reverse.
 - A rejected reload can have run constructors of modules that nobody edited, because
-  they are dependents of an edited one or were added for changed settings or direct parameters. Changes
+  they are dependents of an edited one or were added for changed settings, resources or direct parameters. Changes
   that these constructors made to preserved objects remain.
 - Objects that a preserved consumer obtained from a replaced implementation, or
   results that it stored, are not updated.
@@ -1165,7 +1208,7 @@ Change detection and reloads have these limits:
   rejected.
 - An incompatible edit in one module, or a changed setting, also recreates every other module changed in
   the same reload, the dependents of all of them, and the modules that use one of
-  their objects directly, with their own dependents.
+  their objects, or a resource that is opened again, directly, with their own dependents.
 - Objects that a removed module registered inside a preserved module stay
   reachable through it, also after they are closed.
 - Only requests delay the closing of replaced objects, not other threads that use them. A request that never ends

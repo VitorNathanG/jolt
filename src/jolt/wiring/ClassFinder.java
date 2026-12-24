@@ -20,6 +20,7 @@ final class ClassFinder {
         }
     }
 
+    private final String module;
     private final Map<String, Path> own;
     private final List<Path> dependencies;
     private final PlatformClasses platform;
@@ -28,7 +29,8 @@ final class ClassFinder {
     private final Map<String, Path> packages = new HashMap<>();
 
     /** Gets the class files of the module by the binary names of their classes, and the directories of other modules. */
-    ClassFinder(Map<String, Path> own, List<Path> dependencies, PlatformClasses platform) {
+    ClassFinder(String module, Map<String, Path> own, List<Path> dependencies, PlatformClasses platform) {
+        this.module = module;
         this.own = own;
         this.dependencies = dependencies;
         this.platform = platform;
@@ -45,6 +47,18 @@ final class ClassFinder {
     }
 
     boolean isOwn(CompiledClass type) { return own.containsKey(type.binaryName()); }
+
+    /** The name of the module of a class that was found, or nothing for one of the JDK or the framework. */
+    Optional<String> moduleOf(CompiledClass type) {
+        if (isOwn(type)) return Optional.of(module);
+        return Optional.ofNullable(packages.get(type.packageName())).map(directory -> {
+            try {
+                return DeclarationReader.nameIn(directory);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
 
     /** The user is the name of the class that needs the type. */
     CompiledClass find(ClassDesc type, String user) {

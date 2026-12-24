@@ -15,6 +15,7 @@ import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import jolt.launch.Application;
+import jolt.launch.CreatedObjects;
 import jolt.model.Dependency;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
@@ -61,7 +62,10 @@ public class ApplicationClassTest {
         CREATED.clear();
         List<Object> passedOn = new ArrayList<>();
 
-        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects(NO_SETTINGS, passedOn::add);
+        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects(NO_SETTINGS, new CreatedObjects() {
+            @Override public void add(Object object) { passedOn.add(object); }
+            @Override public void add(String name, Object resource) { throw new AssertionError("no object is a resource"); }
+        });
 
         assertEquals(graph.creationOrder(), CREATED.stream().map(ApplicationClassTest::name).toList());
         assertEquals(CREATED, passedOn.stream().map(object -> ((Created) object).index()).toList());
@@ -86,7 +90,7 @@ public class ApplicationClassTest {
         List<Dependency> dependencies = index == LIST_OWNER ? List.of(new Dependency(Dependency.Kind.ALL, TASK, position))
                 : index % 2 == 1 ? List.of(new Dependency(Dependency.Kind.CLASS, name(index + 1), position)) : List.of();
         return new ObjectModel(name(index), name(index),
-                index == LIST_OWNER ? List.of() : List.of(TASK), dependencies, List.of());
+                index == LIST_OWNER ? List.of() : List.of(TASK), new ObjectModel.Component(dependencies));
     }
 
     /** Sorted by name as by index. */

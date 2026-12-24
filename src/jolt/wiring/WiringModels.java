@@ -39,8 +39,6 @@ record BeanModel(CompiledClass origin, List<String> interfaces, List<DependencyM
 /** An object that generated code creates. */
 sealed interface GeneratedObject {
     ObjectModel model();
-
-    default ClassDesc type() { return ClassDesc.of(model().type()); }
 }
 
 /** A record that is created from the configuration. */
@@ -53,8 +51,8 @@ record ConfigurationModel(CompiledClass origin, String prefix, List<String> inte
 
     @Override
     public ObjectModel model() {
-        return new ObjectModel(origin.binaryName(), origin.binaryName(), interfaces, List.of(),
-                components.stream().map(ComponentModel::setting).toList());
+        return new ObjectModel(origin.binaryName(), origin.binaryName(), interfaces,
+                new ObjectModel.Configuration(components.stream().map(ComponentModel::setting).toList()));
     }
 }
 
@@ -72,12 +70,19 @@ record ConstructedObject(ObjectModel model, List<DependencyModel> dependencies) 
     ConstructedObject { dependencies = List.copyOf(dependencies); }
 
     static ConstructedObject of(String type, String origin, List<String> interfaces, List<DependencyModel> dependencies) {
-        return new ConstructedObject(new ObjectModel(type, origin, interfaces,
-                dependencies.stream().map(DependencyModel::dependency).toList(), List.of()), dependencies);
+        return new ConstructedObject(new ObjectModel(type, origin, interfaces, new ObjectModel.Component(
+                dependencies.stream().map(DependencyModel::dependency).toList())), dependencies);
     }
+
+    ClassDesc type() { return ClassDesc.of(model.name()); }
 }
 
-/** What one constructor parameter asks for, with what the generated code for it needs. */
+/** The result of a static method, with one dependency for each of its parameters. */
+record ResourceModel(ObjectModel model, CompiledMethod method, List<DependencyModel> dependencies) implements GeneratedObject {
+    ResourceModel { dependencies = List.copyOf(dependencies); }
+}
+
+/** What one parameter asks for, with what the generated code for it needs. */
 sealed interface DependencyModel {
     Dependency dependency();
 

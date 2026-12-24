@@ -62,7 +62,7 @@ class WiringErrorTest extends EngineTest {
 
         assertEquals(List.of(
                 "compile error [alpha] " + source("alpha/Needs.java") + ":5: error: no bean implements java.lang.Runnable"
-                        + " required by alpha.Needs\n\t\tfinal Runnable task,\n\t\t      ^",
+                        + " required by alpha.Needs; declare a @Kept method with exactly this result type\n\t\tfinal Runnable task,\n\t\t      ^",
                 "compile error [alpha] " + source("alpha/Needs.java") + ":6: error: no bean implements"
                         + " java.util.Comparator<java.lang.String> required by alpha.Needs\n"
                         + "\t\t/* \uD83D\uDE42 */ java.util.Comparator<String> order) {}\n\t\t         ^",

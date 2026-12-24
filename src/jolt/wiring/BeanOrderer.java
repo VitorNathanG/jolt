@@ -35,7 +35,7 @@ final class BeanOrderer {
         CreationOrder.Cycle cycle = new CreationOrder(objects, dependency ->
                 dependency.kind() == Dependency.Kind.CLASS && beans.containsKey(dependency.type())
                         ? List.of(dependency.type()) : List.of()).cycle().orElseThrow();
-        BeanModel first = beans.get(cycle.types().getFirst());
+        BeanModel first = beans.get(cycle.names().getFirst());
         errors.add(first.origin().constructor().parameters().get(cycle.dependency()), cycle.toString());
     }
 

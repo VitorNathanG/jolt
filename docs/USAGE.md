@@ -177,7 +177,7 @@ public final class GreetingService {
 
 Constructor parameters are required dependencies. Jolt creates every object after
 its dependencies. A parameter whose type is a class receives the object of exactly
-that class.
+that class, or the [kept resource](#kept-resources) with exactly that result type.
 
 A constructor may declare checked exceptions. If it throws, the application does
 not start, or the reload is rejected.
@@ -185,7 +185,8 @@ not start, or the reload is rejected.
 ### Interfaces
 
 A parameter whose type is an interface other than `java.util.List` receives the
-only service, controller or [configuration record](#configuration) that implements it. The
+only service, controller or [configuration record](#configuration) that implements it, or
+[kept resource](#kept-resources) with that result type. The
 implementation can be in any module, also in one that imports the module of the consumer:
 
 ```java
@@ -270,7 +271,7 @@ public final class Orders {
 ### Lists of implementations
 
 A parameter of type `java.util.List` receives all services, controllers and configuration
-records that implement its element type, from any module:
+records that implement its element type, and the kept resources with that result type, from any module:
 
 ```java
 @Service
@@ -282,7 +283,8 @@ public final class Broadcast {
 - The elements are references like those of a single parameter, and the element
   type must be an interface with the same restrictions. `List<String>` is a
   compilation error.
-- The order is that of the qualified class names.
+- The order is that of the qualified class names. A kept resource has the name of its method,
+  such as `app.Resources#client`.
 - The list is empty if nothing implements the interface. Check the annotations and
   type arguments if an implementation is missing: a class that implements a
   generic interface without type arguments, or with its own type variable, does
@@ -297,7 +299,8 @@ public final class Broadcast {
   hash code can change after a reload.
 - Reloads that add, remove, or recreate implementations change the list and
   preserve the consumer. An element stays the same object while its class remains
-  a service, controller or configuration record that implements the interface.
+  a service, controller or configuration record that implements the interface, or its method
+  remains a kept resource with that result type.
 - Keep the received list and read it when needed. A copy, or a map built from it in
   the constructor, does not receive implementations that are added later, and an
   element that left the list still calls the old object, which can be [closed](#release-resources).
@@ -309,7 +312,7 @@ public final class Broadcast {
 
 Jolt closes every service and controller that implements `java.lang.AutoCloseable`, directly or by a
 supertype, when a reload has replaced or removed it and no request can use it any more, or when the
-process ends:
+process ends. The same rules apply to [kept resources](#kept-resources) that are replaced or removed. For example:
 
 ```java
 @Service
@@ -332,7 +335,8 @@ public final class Cleanup implements AutoCloseable {
   after it created the object, when the start fails, or at the [end of the process](#end-of-the-process).
 - An object is closed before the ones that it needs, one after the other. The log lists them as
   `closed: [web.Web, state.Store]`. An exception is logged, and the next object is closed.
-- Close only what the object opened itself. Jolt closes the services that it received, which can survive it.
+- Close only what the object opened itself. Jolt closes the services and resources that it received, which can
+  survive it.
 - Limit every wait in `close`. All objects that are closed together have 4 seconds. Then Jolt logs which one is still
   closing and continues without them. A service that extends an `ExecutorService` waits in the inherited `close`
   until its tasks have ended.
@@ -357,6 +361,116 @@ These rules apply to reloads:
   then, the registrations of the old and the new object exist together.
 - A surviving object can have stored something that it got from a closed one, such as a connection, which
   then no longer works. Ask the reference each time, or use [`@Direct`](#direct-parameters).
+
+## Kept Resources
+
+A public static method with `@Kept` opens an object of the JDK that survives reloads, such as an HTTP client or an
+executor:
+
+```java
+public final class ClientResource {
+    @Kept
+    public static HttpClient client(ClientSettings settings) {
+        return HttpClient.newBuilder().connectTimeout(settings.timeout()).build();
+    }
+}
+
+@Service
+public final class Weather {
+    public Weather(HttpClient client) { ... }
+}
+```
+
+- The result type is a public class or interface of the JDK without type parameters. An object of an application
+  class would keep the old classes in memory, so it is rejected.
+- The parameters are [configuration records](#configuration) of the own module or one below it.
+- The method can declare any exception. If it throws or returns null, the application does not start, or the reload
+  is rejected and the running resource stays in use.
+- The class can be a class, record, enum or interface. It and those around it must be public or, in the package with
+  the name of the module, at least not private. It cannot have two `@Kept` methods with the same name.
+- Resources are created after all configuration records and before all other objects, also those that nobody asks for.
+
+A constructor receives the resource by exactly its result type, not by a supertype. If that is an interface, the rules for
+[interfaces](#interfaces) apply, including `@Direct` and lists. The module of the consumer does not have to depend on that of the
+resource. In the whole application, only one resource of a type can be injected directly. A second one needs another
+result type, such as `ThreadPoolExecutor` instead of `ExecutorService`, or a service that owns it, which does not survive
+reloads. Several resources of an interface can be injected as a list.
+
+### When a resource is opened again
+
+A reload keeps the resource until one of these changes:
+
+- the compiled code of the source file with the method, of its records, or of the enums in these records;
+- the text of a setting of these records, also if a new key has the text of the default;
+- the module that contains it.
+
+Comments and formatting change nothing. Every edit that changes the compiled code of one of these files opens the resource
+again, so give each one a class of its own. An edit in another file, such as that of a method that the `@Kept` method or the
+constructor of a record calls, usually does not, so such code belongs in the same file. A restart of Jolt opens everything again.
+
+The new resource is opened while the old one is still open. Both must not need the same port or file lock. Modules whose
+objects received the old one by its class or with `@Direct` are recreated, with the modules that depend on them. Others keep their state, and their
+references lead to the new one. The old one is [closed](#release-resources) after the last request that can use it. After
+every reload that recreates a module, the log shows what happened:
+
+```text
+kept resources: reused=[app.ClientResource#client], opened=[], removed=[]
+```
+
+### Tasks and listeners
+
+A kept resource outlives the services that use it. A service that gives it a task, a listener or a callback must
+remove that in `close`. Otherwise old code continues beside the new one:
+
+```java
+public final class SchedulerResource {
+    @Kept
+    public static ScheduledExecutorService scheduler() {
+        return Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
+    }
+}
+
+@Service
+public final class Cleanup implements AutoCloseable {
+    private final ScheduledFuture<?> task;
+
+    public Cleanup(@Direct ScheduledExecutorService scheduler, Sessions sessions) {
+        task = scheduler.scheduleWithFixedDelay(sessions::removeExpired, 1, 1, TimeUnit.MINUTES);
+    }
+
+    @Override
+    public void close() { task.cancel(false); }
+}
+```
+
+- Such a service needs the resource itself, by its class or with `@Direct`. It is then recreated with the resource and
+  gives its task to the new one. With a reference or a list it would survive, and its periodic tasks would end with the old
+  scheduler.
+- Give the task at the end of the constructor. If the constructor throws afterwards, it must cancel the task itself.
+- Never close a resource that a service received, also not with `try (executor)` or `shutdown`. Jolt would continue to use
+  the closed object until it is replaced or Jolt is restarted. The service ends only its own work.
+- The new service exists before the old one is closed, so `close` must remove only what this object registered. If a
+  resource identifies registrations by a key, such as a `WatchService` by the directory, the old service would remove that of
+  the new one. A service should own such a resource.
+- Tasks must remove their thread locals, because the threads outlive the module.
+
+### What the method must observe
+
+- Do not put lambdas or objects of the application into the resource, such as a `ThreadFactory`. They would keep the
+  old classes in memory and run old code. The factories of the JDK are possible, such as
+  `Thread.ofPlatform().name("worker-", 0).factory()`. Jolt checks only the class of the resource itself.
+- A resource that implements `AutoCloseable` must be a new object at each call, because Jolt closes each result. Jolt
+  rejects one that another resource already uses, but does not recognize one that it closed earlier.
+- Jolt closes only the returned object. An executor that the method gives to an `HttpClient` stays open. If the method
+  throws after it opened something, it must close that itself.
+- Jolt calls only `close`. That of an executor or an HTTP client waits for running work, which the services that started it
+  should end in their own `close`. After 4 seconds Jolt continues without the resource, but others that are closed together with it wait.
+- An object without `AutoCloseable` is replaced without closing. Do not keep one that owns a thread or a connection, such as
+  a `Timer`.
+- In a release without routes, idle threads of an executor keep the process alive, unless they are daemon threads.
+
+At the end of the process, resources are closed after all services. A release opens a resource once and passes it to its
+consumers directly.
 
 ## Configuration
 
@@ -410,7 +524,7 @@ no record reads gives a warning.
 ### Things to know
 
 - All missing and invalid values are reported together, and the process ends with status 1 before any
-  other object is created. Errors name the key and the source, never the value of a record.
+  other object is created or resource opened. Errors name the key and the source, never the value of a record.
 - If the constructor of a record throws, Jolt reports the class of the exception and its line, but not its
   message, which can contain a value. The `toString` of a record contains all of them.
 - Every variable of the process counts, also those that a platform adds. Kubernetes sets
@@ -425,7 +539,8 @@ no record reads gives a warning.
 
 Jolt watches the file. A changed value recreates the modules whose records read it, the modules that
 depend on them, and those that use one of their objects through `@Direct`, without compiling them.
-Other changes of the file recreate nothing. An invalid value is reported, and the
+It also opens the [kept resources](#kept-resources) again whose records read it, and recreates the modules that receive
+one of them by its class or with `@Direct`, with those that depend on them. Other changes of the file recreate nothing. An invalid value is reported, and the
 application continues with the previous ones. Variables and properties need a restart.
 
 If sources were edited in the same reload as a changed value, the edited modules and those that depend on
@@ -595,7 +710,10 @@ Jolt chooses the smallest safe reload for each source change.
   case to a `switch` over an enum.
 - A change to an annotation of Jolt also rebuilds the module if the application stays
   the same, for example another order of two routes.
-- State in unaffected lower modules remains alive.
+- An edit of a source file with a [kept resource](#kept-resources) always rebuilds the module if it changes the
+  compiled code of the file. The same applies to its records and their enums.
+- State in unaffected lower modules remains alive. Kept resources stay the same objects also when their module is
+  rebuilt.
 - Deleting a module that no other module uses removes it, and its
   routes return `404 Not Found`. Deleting one that is still used, or that has the only
   implementation for a parameter that asks for a single one, rejects the reload.
@@ -607,7 +725,7 @@ Jolt chooses the smallest safe reload for each source change.
   one. A list lacks the implementations of an edit that is pending.
   A source without a package, with a reserved one, or that the compiler cannot
   parse at all counts as such an error.
-- Jolt checks services, controllers, configuration records and routes only after the compiler accepts the
+- Jolt checks services, controllers, configuration records, kept resources and routes only after the compiler accepts the
   module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
@@ -635,13 +753,13 @@ status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
 link, or after such a link is pointed to another directory.
 
 The practical rule is that in-memory state survives only while the module
-classloader that owns it survives. Jolt does not serialize or migrate state.
+classloader that owns it survives. A kept resource is an object of the JDK and does not depend on one. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
-constructor or initializer calls a method or lambda of any module, and an edit
+constructor, initializer or `@Kept` method calls a method or lambda of any module, and an edit
 changes that method, lambda, or a private constant it uses, surviving objects and
-static fields keep the old result. Restart Jolt, or also edit the constructor or
-initializer, to compute it again.
+static fields keep the old result. Restart Jolt, or also edit the constructor, initializer or
+`@Kept` method, to compute it again.
 
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.
@@ -729,7 +847,7 @@ A release differs from development:
 - The lines about closing go to the error output, because an application without routes can write its results to the
   standard output.
 - An end while objects are being created closes those that exist. In development it closes nothing. The object whose
-  constructor runs at that moment can stay open.
+  constructor or `@Kept` method runs at that moment can stay open.
 
 These limits apply to a release:
 

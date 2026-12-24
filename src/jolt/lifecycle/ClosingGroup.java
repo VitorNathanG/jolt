@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -15,21 +16,28 @@ public final class ClosingGroup {
     /** How long the last group waits for earlier ones, which can use its objects. */
     private static final Duration LIMIT_BEFORE_THE_LAST = Duration.ofSeconds(2);
 
-    private final List<AutoCloseable> objects;
+    private record Named(String name, AutoCloseable object) {}
+
+    private final List<Named> objects;
     private final Consumer<String> log;
     private final CountDownLatch ended = new CountDownLatch(1);
     /** The index of the object that is being closed. */
     private volatile int current;
 
-    private ClosingGroup(List<AutoCloseable> objects, Consumer<String> log) {
+    private ClosingGroup(List<Named> objects, Consumer<String> log) {
         this.objects = objects;
         this.log = log;
     }
 
-    /** The objects are in the order of their creation, each after those that it needs, and are closed in the reverse. */
-    public static ClosingGroup of(List<?> objects, Consumer<String> log) {
-        List<AutoCloseable> closeable = new ArrayList<>();
-        for (Object object : objects.reversed()) if (object instanceof AutoCloseable found) closeable.add(found);
+    /**
+     * The objects by their names are in the order of their creation, each after those that it needs, and are closed in the
+     * reverse.
+     */
+    public static ClosingGroup of(SequencedMap<String, ?> objects, Consumer<String> log) {
+        List<Named> closeable = new ArrayList<>();
+        objects.reversed().forEach((name, object) -> {
+            if (object instanceof AutoCloseable found) closeable.add(new Named(name, found));
+        });
         return new ClosingGroup(closeable, log);
     }
 
@@ -66,7 +74,7 @@ public final class ClosingGroup {
     /** Tells which objects are not closed yet, if the group has started and not ended. */
     public String remaining() {
         int index = current;
-        return nameOf(objects.get(index)) + " is still closing, not closed yet: " + namesOf(objects.subList(index + 1, objects.size()));
+        return objects.get(index).name() + " is still closing, not closed yet: " + namesOf(objects.subList(index + 1, objects.size()));
     }
 
     /**
@@ -97,9 +105,9 @@ public final class ClosingGroup {
         }
     }
 
-    private void close(AutoCloseable object) {
+    private void close(Named object) {
         try {
-            object.close();
+            object.object().close();
         } catch (Throwable failure) {
             if (Failures.isFatal(failure)) halt(object, failure);
             report(object, failure);
@@ -109,24 +117,22 @@ public final class ClosingGroup {
         }
     }
 
-    private void report(AutoCloseable object, Throwable failure) {
+    private void report(Named object, Throwable failure) {
         try {
-            log.accept("ERROR closing " + nameOf(object) + ": " + Failures.describe(failure));
+            log.accept("ERROR closing " + object.name() + ": " + Failures.describe(failure));
         } catch (Throwable broken) {
             // The other objects are closed also if the application replaced the output with one that fails.
             if (Failures.isFatal(broken)) halt(object, broken);
         }
     }
 
-    private void halt(AutoCloseable object, Throwable fatal) {
+    private void halt(Named object, Throwable fatal) {
         try {
-            log.accept("FATAL closing " + nameOf(object) + ": " + fatal.getClass().getName());
+            log.accept("FATAL closing " + object.name() + ": " + fatal.getClass().getName());
         } finally {
             ApplicationProcess.halt();
         }
     }
 
-    private static String nameOf(AutoCloseable object) { return object.getClass().getName(); }
-
-    private static String namesOf(List<AutoCloseable> objects) { return objects.stream().map(ClosingGroup::nameOf).toList().toString(); }
+    private static String namesOf(List<Named> objects) { return objects.stream().map(Named::name).toList().toString(); }
 }

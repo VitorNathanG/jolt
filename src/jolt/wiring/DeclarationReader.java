@@ -45,6 +45,9 @@ final class DeclarationReader {
                 .ifPresent(missing -> errors.addAtModule("the running process does not have the module " + missing));
     }
 
+    /** The name of the module whose class files are in a directory. */
+    static String nameIn(Path directory) throws IOException { return nameOf(read(directory.resolve(FILE + ".class"))); }
+
     private static boolean readsFramework(ModuleAttribute module, List<Path> dependencies) throws IOException {
         if (module.requires().stream().anyMatch(required -> nameOf(required).equals(FRAMEWORK))) return true;
         Map<String, ModuleAttribute> modules = new HashMap<>();

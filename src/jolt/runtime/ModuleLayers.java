@@ -13,8 +13,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 
 /** Builds and owns one candidate or sealed set of module layers. */
@@ -38,10 +38,10 @@ public final class ModuleLayers {
 
     /** The objects of all modules, once they are created. */
     public ApplicationObjects objects() { return application; }
-    /** The objects that exist, without configuration records, each after those that it needs. */
-    public List<Object> objectsInCreationOrder() { return application.objectsInCreationOrder(); }
+    /** The objects that exist by their names, without configuration records, each after those that it needs. */
+    public SequencedMap<String, Object> objectsInCreationOrder() { return application.objectsInCreationOrder(); }
     /** The same without the objects that the other layers have too. */
-    public List<Object> objectsWithout(ModuleLayers other) { return application.objectsWithout(other.application); }
+    public SequencedMap<String, Object> objectsWithout(ModuleLayers other) { return application.objectsWithout(other.application); }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public CompiledModule compiledOf(String module) { return compiled.get(module); }
     public Path outputOf(String module) { return compiled.get(module).output(); }
@@ -52,9 +52,10 @@ public final class ModuleLayers {
         compiled.put(module, result);
     }
 
-    public ModuleLayers retaining(Set<String> modules) {
+    /** Layers with the given modules and their objects, and with the given resources, also those of other modules. */
+    public ModuleLayers retaining(Set<String> modules, Set<String> resources) {
         if (!sealed) throw new IllegalStateException("cannot copy module layers before they are sealed");
-        ModuleLayers retained = new ModuleLayers(outputRoot, application.retaining(modules));
+        ModuleLayers retained = new ModuleLayers(outputRoot, application.retaining(modules, resources));
         modules.forEach(module -> {
             if (loaders.containsKey(module)) retained.loaders.put(module, loaders.get(module));
             if (compiled.containsKey(module)) retained.compiled.put(module, compiled.get(module));
