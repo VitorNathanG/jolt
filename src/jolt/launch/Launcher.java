@@ -25,9 +25,10 @@ public final class Launcher {
     private Launcher() {}
 
     /**
-     * Creates the objects and then serves the routes, if there are any. After a failure, the created objects are closed
-     * within a limit, and the process ends with status 1. It does not wait for threads and shutdown hooks of the application,
-     * which may never finish. If the process ends otherwise, running requests get some time before the objects are closed.
+     * Checks the libraries, creates the objects and then serves the routes, if there are any. After a failure, the created
+     * objects are closed within a limit, and the process ends with status 1. It does not wait for threads and shutdown hooks
+     * of the application, which may never finish. If the process ends otherwise, running requests get some time before the
+     * objects are closed.
      */
     public static void start(Application application) {
         Launcher launcher = new Launcher();
@@ -35,6 +36,7 @@ public final class Launcher {
     }
 
     private void run(Application application) throws Throwable {
+        PackagedLibraries.check();
         SettingSources sources = SettingSources.ofProcess();
         Object[] objects = application.createObjects(new SettingsReader(sources,
                 keys -> sources.unreadKeys(keys).values().forEach(System.err::println)), created);
@@ -54,8 +56,11 @@ public final class Launcher {
     }
 
     private static void report(Throwable failure) {
-        if (failure instanceof ConfigurationException invalid) invalid.lines().forEach(System.err::println);
-        else failure.printStackTrace();
+        switch (failure) {
+            case ConfigurationException invalid -> invalid.lines().forEach(System.err::println);
+            case PackagedLibraries.UnusableException unusable -> unusable.lines().forEach(System.err::println);
+            default -> failure.printStackTrace();
+        }
     }
 
     private static void log(String message) { System.out.println("[jolt] " + message); }

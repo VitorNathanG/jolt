@@ -54,7 +54,8 @@ class LibrariesTest {
 
         Libraries libraries = read();
 
-        assertEquals(List.of(first.jar(), second.jar()), libraries.jars());
+        assertEquals(List.of(new Libraries.Library(first.jar(), first.checksum()),
+                new Libraries.Library(second.jar(), second.checksum())), libraries.all());
         assertEquals(Set.of("beta", "alpha.inner"), libraries.packages());
         assertEquals(text, libraries.text());
     }

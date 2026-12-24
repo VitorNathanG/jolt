@@ -542,9 +542,9 @@ To add a library:
 - Start Jolt again. It prints the complete line with the checksum of that JAR. Compare it with the one that the publisher of
   the library shows, and copy the line into the file.
 
-Jolt compares the checksums at every start. It does not read which other libraries one needs, so list these too. A missing one
-appears as a compilation error or, because classes of libraries are loaded at their first use, as a `NoClassDefFoundError`
-while the application runs.
+Jolt compares the checksums at every start during development and in every release build. It does not read which other
+libraries one needs, so list these too. A missing one appears as a compilation error or, because classes of
+libraries are loaded at their first use, as a `NoClassDefFoundError` while the application runs.
 
 These rules apply:
 
@@ -566,9 +566,10 @@ example its HTTP server.
 A change of `libraries.txt` needs a restart, which Jolt logs. Until then, the application continues with the
 libraries of the start, and their static state survives every reload. A library that keeps an object or class of a module
 also keeps the [replaced module in memory](#replaced-modules-in-memory). During development, a library cannot find
-the class of a module by its name. Pass it an object or a class instead.
+the class of a module by its name, which it can in a release. Pass it an object or a class instead.
 
-Libraries need the agent, which `make run` starts. A [release](#release-an-application) cannot contain them yet.
+Libraries need the agent during development, which `make run` starts. A [release](#release-an-application) needs no agent and
+has its own copies of the libraries.
 
 ## Configuration
 
@@ -961,11 +962,22 @@ java -jar /path/to/app.jar
 
 `java -cp work/jolt.jar jolt.Release <source root> <file.jar>` does the same without
 Make. The JAR needs JDK 25, but not Jolt. An error ends the build with status 1 and
-keeps a JAR that already exists. An application with [libraries](#libraries) cannot be released yet. The build first reports sources that the
-compiler cannot parse at all and those with a missing or reserved package. Without any,
-it compiles all modules and reports their errors, except for modules that depend on one
-with errors. Two builds of the same sources with the same JDK and Jolt give identical
-files. The name of the JAR must not end with `.java`.
+keeps a JAR that already exists. The build first reports errors of the libraries. Without any, it
+reports sources that the compiler cannot parse at all and those with a package that is missing,
+reserved or in a library. Without these, it compiles all modules and reports their errors, except for
+modules that depend on one with errors. Two builds of the same sources with the same JDK and Jolt
+give identical files. With libraries, the content also depends on the name of the JAR, because it
+contains the name of their directory. The name of the JAR must not end with `.java`.
+
+If the application uses [libraries](#libraries), the build also writes copies of them to a directory beside the JAR, for
+`app.jar` to `app-libraries`:
+
+- Move or copy the JAR and this directory together. The JAR can get another name, but the directory must keep its own.
+- The application checks at its start that it can open every library. Otherwise it names the missing and damaged files and ends
+  with status 1. It does not compare checksums, and it never downloads anything.
+- The names of the copies contain the version and a part of the checksum. A further build adds those that it needs and
+  replaces damaged ones, but deletes none, because an earlier JAR can still use them. To remove old ones, delete the directory
+  when no application uses it, and build again.
 
 At its start, the application reads its [configuration](#configuration) and creates all objects. It
 then serves its routes on the configured address and port. If a value is invalid, an object
@@ -999,7 +1011,7 @@ These limits apply to a release:
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it accepts
   connections only from its own machine.
 - An application can have roughly 20,000 objects, and a module 10,000.
-- Only classes are packaged. Other files in the source root are ignored.
+- The JAR contains only classes. Other files in the source root, except `libraries.txt`, are ignored.
 
 ## Validate The Repository
 
@@ -1039,7 +1051,7 @@ Jolt starts, when a release is built, or while the integration suite runs.
 ## Current Boundaries
 
 - Jolt is a local-development proof of concept, not a production server.
-- [Libraries](#libraries) can be used only in development, and their JARs must be placed by hand.
+- The JARs of [libraries](#libraries) must be placed by hand.
 - Dependency injection supports singleton beans.
 - Routing uses exact paths and has no path-parameter binding.
 - The web component has an interface for codecs but no bundled general-purpose

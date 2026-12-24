@@ -24,19 +24,27 @@ import jolt.library.LibraryFile.Entry;
 import jolt.source.ReservedPackages;
 
 /**
- * The libraries of an application: the JARs in the order of the class path, the packages with their classes, and the text of
- * the file that lists them.
+ * The libraries of an application in the order of the class path, the packages with their classes, and the text of the file
+ * that lists them.
  */
-public record Libraries(Path file, String text, List<Path> jars, Set<String> packages) {
+public record Libraries(Path file, String text, List<Library> all, Set<String> packages) {
     private static final String CLASS = ".class";
 
     public Libraries {
-        jars = List.copyOf(jars);
+        all = List.copyOf(all);
         packages = Set.copyOf(packages);
     }
 
+    /** The JAR of a library with its SHA-256 checksum. */
+    public record Library(Path jar, String checksum) {
+        /** Whether a file has the content of the library. */
+        public boolean isIn(Path file) throws IOException { return checksumOf(file).equals(checksum); }
+    }
+
+    public List<Path> jars() { return all.stream().map(Library::jar).toList(); }
+
     /** A library with the binary names of its classes. */
-    private record Content(Entry entry, Path jar, Set<String> classes) {
+    private record Content(Entry entry, Library library, Set<String> classes) {
         Set<String> packages() {
             return classes.stream().filter(name -> name.indexOf('.') > 0)
                     .map(name -> name.substring(0, name.lastIndexOf('.'))).collect(Collectors.toCollection(TreeSet::new));
@@ -55,7 +63,8 @@ public record Libraries(Path file, String text, List<Path> jars, Set<String> pac
         return Path.of(home, ".jolt", "libraries").toAbsolutePath();
     }
 
-    static Libraries of(LibraryFile file, Path directory) throws LibraryException {
+    /** Finds the JARs of all listed libraries in a directory, and checks them. */
+    public static Libraries of(LibraryFile file, Path directory) throws LibraryException {
         List<Content> contents = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         for (Entry entry : file.entries()) {
@@ -67,7 +76,7 @@ public record Libraries(Path file, String text, List<Path> jars, Set<String> pac
                             + ", found sha256:" + found));
                     continue;
                 }
-                contents.add(new Content(entry, jar, classesIn(jar)));
+                contents.add(new Content(entry, new Library(jar, found), classesIn(jar)));
                 if (entry.checksum().isEmpty())
                     errors.add(entry.error(entry.name() + " has no checksum; compare that of " + jar
                             + " with the one of its publisher and use the line: " + entry.lineWith(found)));
@@ -79,7 +88,7 @@ public record Libraries(Path file, String text, List<Path> jars, Set<String> pac
         }
         errors.addAll(conflictsBetween(contents));
         if (!errors.isEmpty()) throw new LibraryException(errors);
-        return new Libraries(file.path(), file.text(), contents.stream().map(Content::jar).toList(),
+        return new Libraries(file.path(), file.text(), contents.stream().map(Content::library).toList(),
                 contents.stream().flatMap(content -> content.packages().stream()).collect(Collectors.toSet()));
     }
 

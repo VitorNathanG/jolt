@@ -106,3 +106,12 @@ the line appears again, something refers to the versions.
 
 Impact 3, because the message starts a search for a cause that does not exist. Frequency 1, because it needs several reloads
 within seconds while the application runs requests. It was observed only in a test with 200 reloads in a row.
+
+## Two releases whose names differ only in case can share a directory of libraries
+
+On a file system that ignores case, a build of `App.jar` after one of `app.jar` uses the existing directory
+`app-libraries`, but the JAR refers to `App-libraries`. On a file system that distinguishes case, the application then
+reports its libraries as missing at the start. Rename the directory as in the message.
+
+Impact 4, because the application does not start until the directory is renamed. Frequency 1, because it needs two such names,
+and a build and a start on different file systems.

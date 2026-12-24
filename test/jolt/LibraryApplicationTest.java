@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
@@ -104,6 +107,9 @@ class LibraryApplicationTest {
                     }
                     """);
 
+    /** What a request for the page returns. */
+    private static final String PAGE = "source first second ZFirst,AFirst plugins=1 timeout=7 driver.AcmeDriver";
+
     @TempDir
     private Path directory;
 
@@ -115,12 +121,54 @@ class LibraryApplicationTest {
              HttpClient client = HttpClient.newHttpClient()) {
             process.await("sources match the running application");
 
-            assertEquals("source first second ZFirst,AFirst plugins=1 timeout=7 driver.AcmeDriver",
-                    process.get(client, "/"), process::log);
+            assertEquals(PAGE, process.get(client, "/"), process::log);
 
             Files.writeString(directory.resolve("source/libraries.txt"), "# none");
             process.await("libraries.txt changed; restart to apply it");
             assertFalse(process.log().contains("the plugin runs"), process::log);
+        }
+    }
+
+    /** The names need escapes in an address. The JAR and the directory are moved, and only the JAR gets another name. */
+    @Test
+    void releaseUsesItsOwnCopiesOfTheLibraries() throws Exception {
+        List<Library> libraries = writeLibraries();
+        Files.setPosixFilePermissions(libraries.getFirst().jar(), PosixFilePermissions.fromString("rw-------"));
+        // Java cannot use other letters in the names of files if the locale has only ASCII.
+        String name = System.getProperty("sun.jnu.encoding").equals("UTF-8") ? "my café #1%" : "my app #1%";
+        Path target = directory.resolve("target").resolve(name + ".jar");
+        try (JavaProcess build = JavaProcess.start(directory, Map.of(), List.of("-Duser.home=" + directory.resolve("home"), "-cp",
+                JavaProcess.framework().toString(), "jolt.Release", JavaProcess.writeSources(directory, SOURCES).toString(),
+                target.toString()))) {
+            assertEquals(0, build.status(), build::log);
+        }
+        Files.move(directory.resolve("home"), directory.resolve("unused"));
+        Path moved = Files.createDirectories(directory.resolve("moved to"));
+        Path jar = Files.move(target, moved.resolve("renamed.jar"));
+        Path copies = Files.move(target.resolveSibling(name + "-libraries"), moved.resolve(name + "-libraries"));
+        List<Path> files = libraries.stream().map(library -> copies.resolve(library.name().split(":")[1] + "-1.0-"
+                + library.checksum().substring(0, 12) + ".jar")).toList();
+        assertEquals(Files.getPosixFilePermissions(Files.createFile(directory.resolve("ordinary"))),
+                Files.getPosixFilePermissions(files.getFirst()));
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
+             HttpClient client = HttpClient.newHttpClient()) {
+            process.await("HTTP ready at ");
+            assertEquals(PAGE, process.get(client, "/"), process::log);
+        }
+
+        Files.delete(files.getFirst());
+        byte[] content = Files.readAllBytes(files.getLast());
+        Files.write(files.getLast(), Arrays.copyOf(content, content.length / 2));
+        try (JavaProcess process = JavaProcess.start(directory, Map.of("JOLT_CONFIG", "missing"),
+                List.of("-jar", jar.toString()))) {
+            assertEquals(1, process.status(), process::log);
+            assertEquals("", process.output());
+            List<String> errors = process.errors().lines().toList();
+            assertEquals(2, errors.size(), process::log);
+            assertEquals("missing library: " + moved.toRealPath().resolve(moved.relativize(files.getFirst())),
+                    errors.getFirst(), process::log);
+            assertTrue(errors.get(1).startsWith("cannot read the library " + files.getLast().toRealPath() + ": "), process::log);
         }
     }
 
@@ -144,7 +192,7 @@ class LibraryApplicationTest {
     }
 
     /** The names of the providers and of the libraries have opposite orders. */
-    private void writeLibraries() throws Exception {
+    private List<Library> writeLibraries() throws Exception {
         Path stored = directory.resolve("home/.jolt/libraries");
         Library base = new LibraryBuilder(directory, "zbase")
                 .source("base/Named.java", "package base; public interface Named {}")
@@ -164,5 +212,6 @@ class LibraryApplicationTest {
                 .resource("META-INF/services/com.sun.source.util.Plugin", "driver.Noisy").install(stored);
         Files.createDirectories(directory.resolve("source"));
         Files.writeString(directory.resolve("source/libraries.txt"), base.line() + "\n" + driver.line() + "\n");
+        return List.of(base, driver);
     }
 }

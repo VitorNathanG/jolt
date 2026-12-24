@@ -1,5 +1,6 @@
 package jolt.release;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,8 +10,12 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
+import jolt.library.Libraries;
+import jolt.library.LibraryBuilder;
+import jolt.library.LibraryBuilder.Library;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,15 +64,58 @@ class ReleaseBuildTest {
     }
 
     @Test
-    void librariesAreAnError() throws Exception {
-        write("state/Store.java", STORE);
-        write("libraries.txt", "# none");
-        build(directory.resolve("other.jar").toString());
-
-        write("libraries.txt", "com.acme:base:1.0");
-
-        assertEquals(List.of("a release cannot contain the libraries in libraries.txt yet"), errorsOf(target.toString()));
+    void failedBuildWithLibrariesWritesNothing() throws Exception {
+        Library library = library("package state.inner; public class A {}", "state/inner/A.java");
+        write("libraries.txt", library.line());
+        write("state/Store.java", "package state; class Store extends state.inner.Missing {}");
+        assertTrue(errorsOf(target.toString()).getFirst().contains("cannot find symbol"));
         assertTargetIsUnchanged();
+
+        write("state/Store.java", STORE);
+        Path obstacle = Files.createFile(target.resolveSibling("app-libraries"));
+        assertThrows(IOException.class, () -> build(target.toString()));
+        Files.delete(obstacle);
+        assertTargetIsUnchanged();
+
+        write("state/inner/B.java", "package state.inner; class B {}");
+
+        assertEquals(List.of("compile error [state] " + root.resolve("state/inner/B.java")
+                + ": package state.inner is in a library"), errorsOf(target.toString()));
+        assertTargetIsUnchanged();
+    }
+
+    /** Both versions have the same name, so only the checksum distinguishes their copies. */
+    @Test
+    void copiesOfLibrariesStayUnlessTheyAreDamaged() throws Exception {
+        write("state/Store.java", STORE);
+        Library first = library("package base; public class A {}", "base/A.java");
+        write("libraries.txt", first.line());
+        build(target.toString());
+        byte[] release = Files.readAllBytes(target);
+        Path copies = target.resolveSibling("app-libraries");
+        Path firstCopy = copies.resolve("base-1.0-" + first.checksum().substring(0, 12) + ".jar");
+        FileTime time = FileTime.fromMillis(1_000_000_000_000L);
+        Files.setLastModifiedTime(firstCopy, time);
+
+        build(target.toString());
+        assertEquals(time, Files.getLastModifiedTime(firstCopy));
+
+        byte[] content = Files.readAllBytes(firstCopy);
+        Files.writeString(firstCopy, "damaged");
+        build(target.toString());
+        assertArrayEquals(content, Files.readAllBytes(firstCopy));
+        assertArrayEquals(release, Files.readAllBytes(target));
+
+        Library second = library("package base; public class A { int added; }", "base/A.java");
+        write("libraries.txt", second.line());
+        build(target.toString());
+        assertEquals(List.of(first, second).stream().map(library -> "base-1.0-" + library.checksum().substring(0, 12) + ".jar")
+                .sorted().toList(), filesIn(copies));
+        assertEquals(List.of("app-libraries", "app.jar"), filesIn(target.getParent()));
+    }
+
+    private Library library(String text, String file) throws IOException {
+        return new LibraryBuilder(directory, "base").source(file, text).install(directory.resolve("libraries"));
     }
 
     @Test
@@ -190,7 +238,8 @@ class ReleaseBuildTest {
     }
 
     private void build(String targetFile) throws Exception {
-        new ReleaseBuild(framework(), notes::add).build(directory.resolve("source").toString(), targetFile);
+        new ReleaseBuild(framework(), file -> Libraries.of(file, directory.resolve("libraries")), notes::add)
+                .build(directory.resolve("source").toString(), targetFile);
     }
 
     private List<String> errorsOf(String targetFile) {

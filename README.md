@@ -122,7 +122,8 @@ java -jar /path/to/app.jar
 The first command compiles all modules, connects their objects, and writes one
 executable JAR. By default it builds the demo into `work/release/app.jar`. The JAR
 has no compiler, watcher, agent, or reload code. It starts the HTTP server only if
-the application has routes. [Using Jolt](docs/USAGE.md#release-an-application)
+the application has routes. Copies of the libraries that the application uses are in
+a directory beside it. [Using Jolt](docs/USAGE.md#release-an-application)
 explains the differences from development.
 
 ## HTTP API
@@ -430,7 +431,7 @@ src/jolt/
   library/                       third-party libraries and their checksums
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
-  release/                       release build: main class and JAR
+  release/                       release build: main class, JAR and copies of libraries
   launch/                        start of a released application
   lifecycle/                     start and end of a process, closing of objects
   wiring/                        objects and routes from class files, and generated classes
@@ -455,7 +456,7 @@ Jolt is available under the [MIT License](LICENSE).
 - Dependency discovery reads names from the compiler's parser without resolving them,
   so a variable that is named like a package can add an unneeded dependency.
 - Exports are checked when a module is compiled, not at run time.
-- Libraries can be used only in development, and their JARs must be placed by hand.
+- The JARs of libraries must be placed by hand.
 - Only singleton services are supported.
 - Routing supports exact paths only; path parameters are not implemented.
 - The web component has an interface for codecs but no general JSON or XML

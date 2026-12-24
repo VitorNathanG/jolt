@@ -62,12 +62,7 @@ final class JavaProcess implements AutoCloseable {
     /** Writes the sources to a directory and starts them as a release or in development. */
     static JavaProcess startApplication(Path directory, boolean release, Map<String, String> sources,
                                         Map<String, String> variables, String... options) throws Exception {
-        Path root = directory.resolve("source");
-        for (var source : sources.entrySet()) {
-            Path path = root.resolve(source.getKey());
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, source.getValue());
-        }
+        Path root = writeSources(directory, sources);
         List<String> arguments = new ArrayList<>(List.of(options));
         if (release) {
             Path jar = directory.resolve("app.jar");
@@ -77,6 +72,17 @@ final class JavaProcess implements AutoCloseable {
             Stream.of("-cp", framework().toString(), "jolt.DevLoop", root.toString()).forEach(arguments::add);
         }
         return start(directory, variables, arguments);
+    }
+
+    /** Returns the source root. */
+    static Path writeSources(Path directory, Map<String, String> sources) throws IOException {
+        Path root = directory.resolve("source");
+        for (var source : sources.entrySet()) {
+            Path path = root.resolve(source.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, source.getValue());
+        }
+        return root;
     }
 
     static Path framework() throws URISyntaxException {

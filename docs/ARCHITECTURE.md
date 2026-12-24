@@ -1058,9 +1058,20 @@ It contains no Java files, so it is not a module if the target is in the source 
 development loop that scans the root while the directory is deleted logs an error and scans
 again.
 
+[`LibraryCopies`](../src/jolt/release/LibraryCopies.java) copies the libraries to the working directory and compares their
+checksums there. After everything else succeeded, it moves each that is missing or damaged in the directory beside the target
+to its place there, and then the JAR replaces the earlier one. The names contain a part of the checksum, so
+the copies of an earlier JAR stay valid if the build ends in between.
+`Class-Path` in the manifest names them. One JAR with the content of all would break signatures and need rules for equal
+files, and the JVM has no classloader for JARs in a JAR.
+
 ### 14.3 Start
 
-[`Launcher`](../src/jolt/launch/Launcher.java) reads the configuration, lets the main class create all
+The JVM ignores a missing library, whose classes would then fail at their first use.
+[`PackagedLibraries`](../src/jolt/launch/PackagedLibraries.java) therefore opens each one first. This is early enough, because
+the generated main class names no types of libraries.
+
+[`Launcher`](../src/jolt/launch/Launcher.java) then reads the configuration, lets the main class create all
 objects, and starts the router and the HTTP host if an object is a `RouteSource`. The main class passes each object to the launcher
 right after its creation, a resource with its name. The launcher keeps them reachable and can close those of a start that fails or is interrupted.
 
@@ -1123,6 +1134,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ClosingGroup` / `Failures` | Closing of objects within a limit, and the description of exceptions |
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
+| `LibraryCopies` / `PackagedLibraries` | Copies of the libraries beside a released JAR, and their check at its start |
 | `Launcher` / `Application` / `CreatedObjects` | Start of a released application, and the contracts with its main class |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |

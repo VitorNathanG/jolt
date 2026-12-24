@@ -3,6 +3,7 @@ package jolt.release;
 import jolt.compile.CompileErrors;
 import jolt.compile.Directories;
 import jolt.compile.ModuleCompiler;
+import jolt.library.Libraries;
 import jolt.library.LibraryException;
 import jolt.library.LibraryFile;
 import jolt.model.ModuleModel;
@@ -21,37 +22,51 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.Attributes;
 
-/** Builds one executable JAR from the sources of an application. */
+/** Builds one executable JAR from the sources of an application, and a directory with copies of its libraries. */
 public final class ReleaseBuild {
     private static final Attributes.Name MODULE_NAME = new Attributes.Name("Automatic-Module-Name");
 
+    /** Finds the libraries that a file lists. */
+    @FunctionalInterface
+    interface LibraryReader {
+        Libraries read(LibraryFile file) throws LibraryException;
+    }
+
     private final Path frameworkJar;
+    private final LibraryReader reader;
     private final Consumer<String> notes;
 
     /** The notes are about circumstances that do not stop a build. */
-    public ReleaseBuild(Path frameworkJar, Consumer<String> notes) {
+    public ReleaseBuild(Path frameworkJar, Consumer<String> notes) { this(frameworkJar, Libraries::of, notes); }
+
+    ReleaseBuild(Path frameworkJar, LibraryReader reader, Consumer<String> notes) {
         this.frameworkJar = frameworkJar;
+        this.reader = reader;
         this.notes = notes;
     }
 
-    /** Replaces the target only after everything else succeeded. */
+    /** Replaces the target only after everything else succeeded, so its libraries are in their places before. */
     public void build(String sourceRoot, String targetFile) throws BuildException, IOException {
         Path root = existingRoot(sourceRoot);
         Path target = targetFile(Path.of(targetFile).toAbsolutePath());
         SourceRoot.noteAboutLinks(root).ifPresent(notes);
-        requireNoLibraries(root);
-        ApplicationGraph application = read(root);
+        Libraries libraries = librariesOf(root);
+        ApplicationGraph application = read(root, libraries.packages());
 
         Path working = Files.createTempDirectory(Files.createDirectories(target.getParent()), ".jolt-release-");
         try {
             Path jar = working.resolve("application.jar");
-            build(application, working, jar);
+            LibraryCopies copies = LibraryCopies.prepare(libraries, working, target);
+            build(application, copies, working, jar);
+            copies.publish();
             Files.move(jar, target, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             delete(working);
@@ -66,10 +81,9 @@ public final class ReleaseBuild {
         }
     }
 
-    private static void requireNoLibraries(Path root) throws BuildException {
+    private Libraries librariesOf(Path root) throws BuildException {
         try {
-            if (LibraryFile.in(root).listsLibraries())
-                throw new BuildException(List.of("a release cannot contain the libraries in libraries.txt yet"));
+            return reader.read(LibraryFile.in(root));
         } catch (LibraryException e) {
             throw new BuildException(e.errors());
         }
@@ -93,12 +107,12 @@ public final class ReleaseBuild {
         return Files.exists(resolved) ? resolved.toRealPath() : resolved;
     }
 
-    private static ApplicationGraph read(Path root) throws BuildException, IOException {
+    private static ApplicationGraph read(Path root, Set<String> libraryPackages) throws BuildException, IOException {
         try {
             ApplicationSources sources = ApplicationSources.read(root);
             sources.requireOnlyModules();
             if (sources.modules().isEmpty()) throw new BuildException(List.of(SourceRoot.withoutModules(root)));
-            List<String> errors = sources.sourceErrors(Set.of()).values().stream().flatMap(List::stream).toList();
+            List<String> errors = sources.sourceErrors(libraryPackages).values().stream().flatMap(List::stream).toList();
             if (!errors.isEmpty()) throw new BuildException(errors);
             return sources.graph();
         } catch (SourceEncodingException | SourceGraph.RootException | SourceGraph.ConflictException
@@ -107,18 +121,26 @@ public final class ReleaseBuild {
         }
     }
 
-    /** Compiles against a JAR with the packages of a release, so that the use of any other is an error in the source. */
-    private void build(ApplicationGraph application, Path working, Path jar) throws BuildException, IOException {
+    /**
+     * Compiles against a JAR with the packages of a release, so that the use of any other is an error in the source, and
+     * against the copies of the libraries that the release gets.
+     */
+    private void build(ApplicationGraph application, LibraryCopies copies, Path working, Path jar)
+            throws BuildException, IOException {
         ReleaseJar content = new ReleaseJar();
         content.addFramework(frameworkJar);
         Path framework = working.resolve("framework.jar");
-        content.write(framework, MODULE_NAME, "jolt");
+        content.write(framework, new LinkedHashMap<>(Map.of(MODULE_NAME, "jolt")));
 
         Map<String, Path> outputs = new HashMap<>();
-        List<ModuleModel> models = compile(application, ModuleCompiler.forRelease(framework, List.of()), working, outputs);
+        List<ModuleModel> models =
+                compile(application, ModuleCompiler.forRelease(framework, copies.files()), working, outputs);
         for (Path output : outputs.values()) content.addModule(output);
         content.addClass(ApplicationClass.NAME, ApplicationClass.generate(models, resolve(models)));
-        content.write(jar, Attributes.Name.MAIN_CLASS, ApplicationClass.NAME);
+        SequencedMap<Attributes.Name, String> attributes = new LinkedHashMap<>();
+        attributes.put(Attributes.Name.MAIN_CLASS, ApplicationClass.NAME);
+        copies.classPath().ifPresent(classPath -> attributes.put(Attributes.Name.CLASS_PATH, classPath));
+        content.write(jar, attributes);
     }
 
     /**

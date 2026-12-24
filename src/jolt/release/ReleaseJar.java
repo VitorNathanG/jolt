@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -50,11 +51,11 @@ final class ReleaseJar {
         if (classes.putIfAbsent(name, content) != null) throw new IllegalStateException("duplicate class " + name);
     }
 
-    /** The attribute is added to the manifest. */
-    void write(Path jar, Attributes.Name attribute, String value) throws IOException {
+    /** The attributes are added to the manifest in their order. */
+    void write(Path jar, SequencedMap<Attributes.Name, String> attributes) throws IOException {
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        manifest.getMainAttributes().put(attribute, value);
+        attributes.forEach(manifest.getMainAttributes()::put);
         ByteArrayOutputStream text = new ByteArrayOutputStream();
         manifest.write(text);
         try (ZipOutputStream content = new ZipOutputStream(Files.newOutputStream(jar))) {

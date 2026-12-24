@@ -64,7 +64,6 @@ release always passes the implementation itself.
 
 ### Third-party libraries
 
-- [ ] Package libraries with a release.
 - [ ] Download listed libraries that are missing.
 - [ ] Allow types of libraries as results of `@Kept` methods.
 
