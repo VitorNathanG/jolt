@@ -9,6 +9,7 @@ import jolt.config.ConfigurationException;
 import jolt.config.SettingSources;
 import jolt.config.SettingsReader;
 import jolt.config.UnreadableFileException;
+import jolt.library.Libraries;
 import jolt.lifecycle.Failures;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
@@ -58,6 +59,7 @@ public final class ReloadEngine<V> {
     private final Path sourceRoot;
     private final Path outputRoot;
     private final Path stagingRoot;
+    private final Libraries libraries;
     private final Object lock = new Object();
     private final ModuleCompiler compiler;
     private final ClassRedefiner redefiner;
@@ -65,6 +67,8 @@ public final class ReloadEngine<V> {
     private final Consumer<SettingSources> published;
     private final Consumer<String> log;
     private final UnreadKeys unreadKeys;
+    /** The text of the file with the libraries at the previous reload. */
+    private String librariesText;
     /** Also contains edits that were not applied. */
     private ApplicationSources lastRead = ApplicationSources.none();
     private final ApplicationVersions<V> versions;
@@ -74,12 +78,15 @@ public final class ReloadEngine<V> {
      * application: their references still lead to the previous version, and a replacement in place keeps the view. The
      * other consumer gets the settings that a reload publishes.
      */
-    public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar, SettingSources settings,
+    public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar, Libraries libraries,
+                        SettingSources settings,
                         Function<ApplicationObjects, V> component, Consumer<SettingSources> published, Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
-        this.compiler = ModuleCompiler.forDevelopment(frameworkJar);
+        this.compiler = ModuleCompiler.forDevelopment(frameworkJar, libraries.jars());
+        this.libraries = libraries;
+        this.librariesText = libraries.text();
         this.redefiner = new ClassRedefiner();
         this.component = component;
         this.published = published;
@@ -99,7 +106,7 @@ public final class ReloadEngine<V> {
     public void initialize() throws Throwable {
         lastRead = lastRead.readAgain(sourceRoot);
         lastRead.requireOnlyModules();
-        requireNone(lastRead.sourceErrors().values().stream().flatMap(List::stream).toList());
+        requireNone(lastRead.sourceErrors(libraries.packages()).values().stream().flatMap(List::stream).toList());
         ApplicationGraph discovered = lastRead.graph();
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
@@ -146,14 +153,15 @@ public final class ReloadEngine<V> {
 
     /**
      * Applies the differences between the sources and the configuration file on disk and the running application, except
-     * edits to modules that do not compile, cannot be parsed, or whose packages are missing or reserved, or changes nothing.
-     * Fails when a file cannot be read, in which case the caller can try again. Does nothing after the {@link #end} of the
-     * application.
+     * edits to modules that do not compile, cannot be parsed, or whose packages are missing, reserved or in a library, or
+     * changes nothing. Fails when a file cannot be read, in which case the caller can try again. Does nothing after the
+     * {@link #end} of the application.
      */
     public void reload() throws IOException {
         if (versions.ended()) return;
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
+            reportChangedLibraries();
             Optional<SettingSources> settings = readSettings(profile);
             Optional<ApplicationSources> sources = settings.isPresent() ? readSources(profile) : Optional.empty();
             try {
@@ -219,6 +227,14 @@ public final class ReloadEngine<V> {
         log.accept("ERROR during reload: " + Failures.describe(failure) + REJECTED);
     }
 
+    /** The running libraries stay in use. A file that cannot be read counts as unchanged. */
+    private void reportChangedLibraries() {
+        String text = libraries.presentText().orElse(librariesText);
+        if (!text.equals(librariesText) && !text.equals(libraries.text()))
+            log.accept(libraries.file().getFileName() + " changed; restart to apply it");
+        librariesText = text;
+    }
+
     /** Returns nothing when the configuration file cannot be used. */
     private Optional<SettingSources> readSettings(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
@@ -253,7 +269,7 @@ public final class ReloadEngine<V> {
         sources.requireOnlyModules();
         ActiveState<V> current = versions.current();
         boolean settingsChanged = settings.fileDiffersFrom(current.settings());
-        Map<String, List<String>> sourceErrors = timedScan(sources::sourceErrors, profile);
+        Map<String, List<String>> sourceErrors = timedScan(() -> sources.sourceErrors(libraries.packages()), profile);
         Set<String> pending = new TreeSet<>(sourceErrors.keySet());
         if (!pending.isEmpty()) {
             logChanges(sources.filesChangedFrom(current.graph()), settings, settingsChanged);

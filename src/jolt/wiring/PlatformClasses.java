@@ -5,20 +5,25 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.jar.JarFile;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
-/** The classes of the framework and of the JDK. They do not change, so each is read only once. */
+/** The classes of the framework, of libraries and of the JDK. They do not change, so each is read only once. */
 final class PlatformClasses {
     /** The modules of the running JDK by their packages. */
     private static final Map<String, Module> JDK = jdkPackages();
 
-    private final Path frameworkJar;
+    private final List<Path> jars;
     private final Map<String, CompiledClass> read = new HashMap<>();
 
-    PlatformClasses(Path frameworkJar) { this.frameworkJar = frameworkJar; }
+    PlatformClasses(Path frameworkJar, List<Path> libraries) {
+        this.jars = Stream.concat(Stream.of(frameworkJar), libraries.stream()).toList();
+    }
 
     private static Map<String, Module> jdkPackages() {
         Map<String, Module> packages = new HashMap<>();
@@ -33,7 +38,8 @@ final class PlatformClasses {
         CompiledClass known = read.get(name);
         if (known != null) return Optional.of(known);
         Optional<CompiledClass> found = contentOf(name).map(content -> CompiledClass.read(content,
-                enclosing -> find(TypeRules.binaryNameOf(enclosing)).orElseThrow()));
+                enclosing -> find(TypeRules.binaryNameOf(enclosing)).orElseThrow(() ->
+                        new ClassFinder.MissingClassException(TypeRules.binaryNameOf(enclosing), name))));
         found.ifPresent(type -> read.put(name, type));
         return found;
     }
@@ -53,13 +59,16 @@ final class PlatformClasses {
                     return content == null ? Optional.empty() : Optional.of(content.readAllBytes());
                 }
             }
-            try (JarFile framework = new JarFile(frameworkJar.toFile())) {
-                ZipEntry entry = framework.getEntry(file);
-                if (entry == null) return Optional.empty();
-                try (InputStream content = framework.getInputStream(entry)) {
-                    return Optional.of(content.readAllBytes());
+            for (Path path : jars) {
+                try (JarFile jar = new JarFile(path.toFile(), false, ZipFile.OPEN_READ, Runtime.version())) {
+                    ZipEntry entry = jar.getEntry(file);
+                    if (entry == null) continue;
+                    try (InputStream content = jar.getInputStream(entry)) {
+                        return Optional.of(content.readAllBytes());
+                    }
                 }
             }
+            return Optional.empty();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

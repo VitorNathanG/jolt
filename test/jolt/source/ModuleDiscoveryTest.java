@@ -203,7 +203,7 @@ class ModuleDiscoveryTest {
     void characterThatHidesThePackageIsReported() throws IOException {
         write("web/Page.java", "\uFEFFpackage web;");
 
-        List<String> errors = ApplicationSources.read(root).sourceErrors().get("web");
+        List<String> errors = ApplicationSources.read(root).sourceErrors(Set.of()).get("web");
 
         assertEquals(1, errors.size());
         assertTrue(errors.getFirst().contains("illegal character"), errors::toString);
@@ -215,9 +215,9 @@ class ModuleDiscoveryTest {
                 + ")".repeat(20_000) + "; }");
         ApplicationSources failed = callWithStack(512 * 1024, () -> ApplicationSources.read(root));
         assertEquals(Map.of("web", List.of("compile error [web] " + deep + ": javac cannot parse the source")),
-                failed.sourceErrors());
+                failed.sourceErrors(Set.of()));
 
-        assertEquals(Map.of(), callWithStack(512 * 1024 * 1024, () -> failed.readAgain(root)).sourceErrors());
+        assertEquals(Map.of(), callWithStack(512 * 1024 * 1024, () -> failed.readAgain(root)).sourceErrors(Set.of()));
     }
 
     private static <T> T callWithStack(long bytes, Callable<T> action) throws Exception {

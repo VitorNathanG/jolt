@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
+import jolt.library.LibraryBuilder;
+import jolt.library.LibraryBuilder.Library;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -177,14 +179,47 @@ class ModuleCompilerTest {
                 .toList());
     }
 
+    @Test
+    void missingClassOfALibraryIsNamedWithItsUser() throws Exception {
+        Library library = new LibraryBuilder(directory, "base")
+                .source("base/Outer.java", "package base; public class Outer { public interface Inner {} }")
+                .source("base/Api.java", "package base; public interface Api extends Outer.Inner {}")
+                .without("base/Outer.class").install(directory.resolve("libraries"));
+
+        List<String> errors = compile(directory.resolve("out"), List.of(library.jar()), new SourceFile(source(),
+                "package state; @jolt.api.Service public class Store { public Store(base.Api api) {} }"));
+
+        assertEquals(List.of("compile error [state] error: cannot find the class base.Outer, which base.Outer$Inner needs"), errors);
+    }
+
+    @Test
+    void typeOfALibraryCanUseAModuleOfTheJdkThatTheModuleDoesNotRequire() throws Exception {
+        Library library = new LibraryBuilder(directory, "base").source("base/Wrapper.java", """
+                package base;
+                public class Wrapper implements java.sql.Wrapper {
+                    public <T> T unwrap(Class<T> type) { return null; }
+                    public boolean isWrapperFor(Class<?> type) { return false; }
+                    public String name() { return ""; }
+                }
+                """).install(directory.resolve("libraries"));
+
+        assertEquals(List.of(), compile(directory.resolve("out"), List.of(library.jar()),
+                new SourceFile(directory.resolve("state/module-info.java"), "module state { requires jolt; }"),
+                new SourceFile(source(), "package state; public class Store { String name = new base.Wrapper().name(); }")));
+    }
+
     private List<String> compile(String text, Path output) throws URISyntaxException {
         return compile(output, new SourceFile(source(), text));
     }
 
     private static List<String> compile(Path output, SourceFile... sources) throws URISyntaxException {
+        return compile(output, List.of(), sources);
+    }
+
+    private static List<String> compile(Path output, List<Path> libraries, SourceFile... sources) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         SourceModule module = new SourceModule("state", List.of(sources), Set.of());
-        return ModuleCompiler.forDevelopment(framework).compile(module, output, List.of()).errors();
+        return ModuleCompiler.forDevelopment(framework, libraries).compile(module, output, List.of()).errors();
     }
 
     private Path source() { return directory.resolve("state/Store.java"); }

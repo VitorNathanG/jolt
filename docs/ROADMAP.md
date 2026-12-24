@@ -21,11 +21,13 @@ in this file are provisional.
   dependencies between objects. Jolt adds no other restriction to Java, except that
   a `module-info.java` must have the name of its directory and read `jolt`, that
   every source is in the directory of a module and declares a package if it has code,
-  that a package belongs to one module and is not reserved for the JDK or Jolt, and
-  that no class has a name reserved for generated classes.
+  that a package belongs to one module and is not reserved for the JDK, Jolt or a
+  library, that no class has a name reserved for generated classes, that no class is in
+  two libraries, that no library has a package of the JDK or Jolt, and that `requires`
+  and `import module` cannot name a library.
 - Creation is eager. Every object is created before the application, or a reloaded
-  version of it, is published. In development, every class is loaded before that too;
-  a release resolves the wiring during its build and lets the JVM load classes at
+  version of it, is published. In development, every class of a module is loaded before
+  that too, and those of libraries at their first use; a release resolves the wiring during its build and lets the JVM load classes at
   their first use. An error in the wiring therefore stops the build or the start, or
   rejects the reload, and never appears on first use.
 - Constructor dependencies are mandatory.
@@ -62,9 +64,9 @@ release always passes the implementation itself.
 
 ### Third-party libraries
 
-- [ ] Support libraries pinned by version and checksum, loaded in a layer below all
-  application modules, and allow their types as kept resources. Changing one needs a
-  restart. Define how they are obtained.
+- [ ] Package libraries with a release.
+- [ ] Download listed libraries that are missing.
+- [ ] Allow types of libraries as results of `@Kept` methods.
 
 ## Web Framework
 

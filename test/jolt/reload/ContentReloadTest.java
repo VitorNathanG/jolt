@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import jolt.config.SettingSources;
+import jolt.library.LibraryBuilder;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
@@ -731,7 +732,8 @@ class ContentReloadTest {
     private ReloadEngine<Router> newEngine() throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, SettingSources.read(Map.of(), Map.of(), directory.resolve("application.properties")),
+                framework, LibraryBuilder.noLibraries(directory.resolve("source")),
+                SettingSources.read(Map.of(), Map.of(), directory.resolve("application.properties")),
                 Router::of, _ -> {}, log::add);
     }
 

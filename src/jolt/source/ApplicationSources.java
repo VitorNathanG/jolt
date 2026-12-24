@@ -56,19 +56,20 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
     }
 
     /**
-     * Sources without a package or that cannot be parsed, and reserved packages, for each module that has any. They are
-     * errors of one module, unlike a package with several owners.
+     * Sources without a package or that cannot be parsed, and packages that are reserved or in a library, for each module
+     * that has any. They are errors of one module, unlike a package with several owners.
      */
-    public Map<String, List<String>> sourceErrors() {
+    public Map<String, List<String>> sourceErrors(Set<String> libraryPackages) {
         Map<String, List<String>> errors = new TreeMap<>();
         modules.forEach((module, sources) -> {
-            List<String> found = sourceErrorsOf(module, sources);
+            List<String> found = sourceErrorsOf(module, sources, libraryPackages);
             if (!found.isEmpty()) errors.put(module, found);
         });
         return errors;
     }
 
-    private static List<String> sourceErrorsOf(String module, List<SourceFile> sources) {
+    private static List<String> sourceErrorsOf(String module, List<SourceFile> sources,
+                                               Set<String> libraryPackages) {
         List<String> errors = new ArrayList<>();
         Map<String, SourceFile> declaring = new TreeMap<>();
         for (SourceFile source : sources.stream().sorted(Comparator.comparing(SourceFile::path)).toList()) {
@@ -78,6 +79,13 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
         declaring.forEach((name, source) -> ReservedPackages.reservationOf(name).ifPresent(owner ->
                 errors.add("compile error [" + module + "] " + source.path() + ": package " + name + " is reserved for "
                         + owner)));
+        declaring.forEach((name, source) -> {
+            if (libraryPackages.contains(name))
+                errors.add("compile error [" + module + "] " + source.path() + ": package " + name + " is in a library");
+        });
+        if (libraryPackages.contains(module) && !declaring.containsKey(module))
+            errors.add("compile error [" + module + "] package " + module
+                    + " is in a library, but Jolt generates a class of the module there");
         return errors;
     }
 

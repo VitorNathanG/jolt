@@ -3,6 +3,8 @@ package jolt.release;
 import jolt.compile.CompileErrors;
 import jolt.compile.Directories;
 import jolt.compile.ModuleCompiler;
+import jolt.library.LibraryException;
+import jolt.library.LibraryFile;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.model.WiringException;
@@ -43,6 +45,7 @@ public final class ReleaseBuild {
         Path root = existingRoot(sourceRoot);
         Path target = targetFile(Path.of(targetFile).toAbsolutePath());
         SourceRoot.noteAboutLinks(root).ifPresent(notes);
+        requireNoLibraries(root);
         ApplicationGraph application = read(root);
 
         Path working = Files.createTempDirectory(Files.createDirectories(target.getParent()), ".jolt-release-");
@@ -60,6 +63,15 @@ public final class ReleaseBuild {
             return SourceRoot.of(sourceRoot);
         } catch (IllegalArgumentException e) {
             throw new BuildException(List.of(e.getMessage()));
+        }
+    }
+
+    private static void requireNoLibraries(Path root) throws BuildException {
+        try {
+            if (LibraryFile.in(root).listsLibraries())
+                throw new BuildException(List.of("a release cannot contain the libraries in libraries.txt yet"));
+        } catch (LibraryException e) {
+            throw new BuildException(e.errors());
         }
     }
 
@@ -86,7 +98,7 @@ public final class ReleaseBuild {
             ApplicationSources sources = ApplicationSources.read(root);
             sources.requireOnlyModules();
             if (sources.modules().isEmpty()) throw new BuildException(List.of(SourceRoot.withoutModules(root)));
-            List<String> errors = sources.sourceErrors().values().stream().flatMap(List::stream).toList();
+            List<String> errors = sources.sourceErrors(Set.of()).values().stream().flatMap(List::stream).toList();
             if (!errors.isEmpty()) throw new BuildException(errors);
             return sources.graph();
         } catch (SourceEncodingException | SourceGraph.RootException | SourceGraph.ConflictException
@@ -103,7 +115,7 @@ public final class ReleaseBuild {
         content.write(framework, MODULE_NAME, "jolt");
 
         Map<String, Path> outputs = new HashMap<>();
-        List<ModuleModel> models = compile(application, ModuleCompiler.forRelease(framework), working, outputs);
+        List<ModuleModel> models = compile(application, ModuleCompiler.forRelease(framework, List.of()), working, outputs);
         for (Path output : outputs.values()) content.addModule(output);
         content.addClass(ApplicationClass.NAME, ApplicationClass.generate(models, resolve(models)));
         content.write(jar, Attributes.Name.MAIN_CLASS, ApplicationClass.NAME);

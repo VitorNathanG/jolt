@@ -126,7 +126,7 @@ final class ResourceReader {
                 .flatMap(type -> sourceClass(type).stream());
     }
 
-    /** Nothing for a class of the JDK or the framework. */
+    /** Nothing for a class of the JDK, a library or the framework. */
     private Optional<SourceClass> sourceClass(CompiledClass type) {
         return classes.moduleOf(type).map(module -> new SourceClass(module, type.binaryName()));
     }

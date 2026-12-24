@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -16,7 +17,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Low-latency metadata watcher for Java source files and one other file, which can be absent. Some programs save by
+ * Low-latency metadata watcher for Java source files and some other files, which can be absent. Some programs save by
  * removing or emptying a file before writing it again, so a missing or empty file holds every signal until it returns or
  * has stayed so for a while.
  */
@@ -24,7 +25,7 @@ public final class SourceWatcher {
     private static final long SETTLE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
 
     private final Path sourceRoot;
-    private final Path otherFile;
+    private final List<Path> otherFiles;
     private final long intervalMillis;
     private final Listener listener;
     private final Consumer<String> log;
@@ -34,9 +35,10 @@ public final class SourceWatcher {
     /** Null until the first signal returns, which is different from having accepted an empty tree. */
     private Map<Path, FileStamp> accepted;
 
-    public SourceWatcher(Path sourceRoot, Path otherFile, long intervalMillis, Listener listener, Consumer<String> log) {
+    public SourceWatcher(Path sourceRoot, List<Path> otherFiles, long intervalMillis, Listener listener,
+                         Consumer<String> log) {
         this.sourceRoot = sourceRoot;
-        this.otherFile = otherFile;
+        this.otherFiles = List.copyOf(otherFiles);
         this.intervalMillis = intervalMillis;
         this.listener = listener;
         this.log = log;
@@ -101,17 +103,17 @@ public final class SourceWatcher {
         try (Stream<Path> files = Files.walk(sourceRoot)) {
             Map<Path, FileStamp> stamps = files.filter(SourceFile::isSource)
                     .collect(Collectors.toMap(path -> path, FileStamp::of));
-            stampOfOtherFile().ifPresent(stamp -> stamps.put(otherFile, stamp));
+            for (Path file : otherFiles) stampOf(file).ifPresent(stamp -> stamps.put(file, stamp));
             return stamps;
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
     }
 
-    /** A file without readable attributes counts as absent, because the listener reports why it cannot be read. */
-    private Optional<FileStamp> stampOfOtherFile() {
+    /** A file without readable attributes counts as absent. The listener decides what that means. */
+    private static Optional<FileStamp> stampOf(Path file) {
         try {
-            return Optional.of(FileStamp.of(otherFile));
+            return Optional.of(FileStamp.of(file));
         } catch (UncheckedIOException e) {
             return Optional.empty();
         }

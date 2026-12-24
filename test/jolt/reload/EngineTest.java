@@ -22,6 +22,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import jolt.config.SettingSources;
+import jolt.library.Libraries;
+import jolt.library.LibraryBuilder;
 import jolt.spi.ApplicationObjects;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
@@ -50,9 +52,14 @@ abstract class EngineTest {
 
     <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings)
             throws URISyntaxException {
+        return newEngine(component, settings, LibraryBuilder.noLibraries(directory.resolve("source")));
+    }
+
+    <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings, Libraries libraries)
+            throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, settings, component, published::add, log::add);
+                framework, libraries, settings, component, published::add, log::add);
     }
 
     Path settingsFile() { return directory.resolve("application.properties"); }

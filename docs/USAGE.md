@@ -96,7 +96,7 @@ them.
   any other package. In that package, the name `JoltModuleBootstrap` and those that
   start with `JoltModuleBootstrap$` are reserved.
 - Packages of the JDK, and `java`, `jolt` and everything below these two, are
-  reserved.
+  reserved. A module cannot have a package of a [library](#libraries) either.
 - On a file system that ignores case, the packages of a module, including the one
   with its name, must not differ only in case, and neither must its classes. Jolt
   reports this as a compilation error. A class whose name differs from
@@ -137,7 +137,7 @@ implement an interface of `state` and be injected into other modules.
   required module with `requires transitive jolt`.
 - The module can use only the modules that it requires, and `java.base`. This
   applies to other modules of the application and to those of the JDK, such as
-  `java.sql`. `requires` makes it depend on a module without an import.
+  `java.sql`. `requires` makes it depend on a module without an import. [Libraries](#libraries) need no directive.
 - `requires transitive` and `exports ... to` work as in Java.
 - A JDK module that exports packages and that the running process does not have,
   such as an incubator module, is an error.
@@ -366,7 +366,7 @@ These rules apply to reloads:
 
 ## Kept Resources
 
-A public static method with `@Kept` opens an object of the JDK that survives reloads, such as an HTTP client or an
+A public static method with `@Kept` opens an object of the JDK or a library that survives reloads, such as an HTTP client or an
 executor:
 
 ```java
@@ -383,7 +383,8 @@ public final class Weather {
 }
 ```
 
-- The result type is a public class or interface of the JDK, except `List`. An object of an application
+- The result type is a public class or interface of the JDK, except `List`. The object can have a class of a
+  [library](#libraries), such as a `DataSource` of a database driver. An object of an application
   class would keep the old classes in memory, so it is rejected. A generic type needs type
   arguments that are not wildcards, and the package of the module must have access to them.
 - The parameters are [configuration records](#configuration) of the own module or one below it.
@@ -524,6 +525,51 @@ public final class Cleanup implements AutoCloseable {
 At the end of the process, resources are closed after all services. A release opens a resource once and passes it to its
 consumers directly.
 
+## Libraries
+
+Every module can use the classes of libraries, such as a database driver. The file `libraries.txt` directly in
+the source root lists them, one in a line, with the names that Maven uses:
+
+```text
+# Database
+org.postgresql:postgresql:42.7.4 sha256:<64 hexadecimal digits>
+```
+
+To add a library:
+
+- Write its line without the checksum, and start Jolt. The start fails and names the place for the JAR, which is
+  `~/.jolt/libraries/<group>/<artifact>/<version>/<artifact>-<version>.jar`. Put the JAR there.
+- Start Jolt again. It prints the complete line with the checksum of that JAR. Compare it with the one that the publisher of
+  the library shows, and copy the line into the file.
+
+Jolt compares the checksums at every start. It does not read which other libraries one needs, so list these too. A missing one
+appears as a compilation error or, because classes of libraries are loaded at their first use, as a `NoClassDefFoundError`
+while the application runs.
+
+These rules apply:
+
+- Empty lines, and lines that begin with `#`, have no effect. A group and artifact can occur only once.
+- The order of the lines is the order of the class path. It decides about files with the same name in several libraries, and
+  about the order in which `ServiceLoader` finds providers.
+- A class can be in only one library. A module cannot have a package of a library, also not the package with the name of the
+  module. A library cannot have a package of the JDK or Jolt, which excludes some old ones. Otherwise, the same class name could
+  mean different classes in development and in a release.
+- `requires` and `import module` cannot name a library, and do not have to. A module with its own `module-info.java` still
+  requires the modules of the JDK whose types it uses through the library, such as `java.sql`.
+- Annotations of Jolt in a library have no effect. Its annotation processors and compiler plugins do not run.
+- Place no other files in the directory of a JAR. Java also uses a JAR that the manifest of a library names in `Class-Path`,
+  without a check, if it exists there.
+
+`ServiceLoader` and `DriverManager` find the providers in libraries. Such a provider can also replace a service of the JDK, for
+example its HTTP server.
+
+A change of `libraries.txt` needs a restart, which Jolt logs. Until then, the application continues with the
+libraries of the start, and their static state survives every reload. A library that keeps an object or class of a module
+also keeps the [replaced module in memory](#replaced-modules-in-memory). During development, a library cannot find
+the class of a module by its name. Pass it an object or a class instead.
+
+Libraries need the agent, which `make run` starts. A [release](#release-an-application) cannot contain them yet.
+
 ## Configuration
 
 A record with `@Config` receives settings. Jolt creates it before all other objects, and any
@@ -577,7 +623,8 @@ no record reads gives a warning.
 
 - All missing and invalid values are reported together, and the process ends with status 1 before any
   other object is created or resource opened. Errors name the key and the source, never the value of a record.
-- If the constructor of a record throws, Jolt reports the class of the exception and its line, but not its
+- If the constructor of a record throws, Jolt reports the class of the exception and its line, which can be one in a
+  [library](#libraries), but not its
   message, which can contain a value. The `toString` of a record contains all of them.
 - Every variable of the process counts, also those that a platform adds. Kubernetes sets
   `MAIL_PORT` for a service named `mail`.
@@ -776,8 +823,8 @@ Jolt chooses the smallest safe reload for each source change.
   counts as an implementation of its interfaces, so moving an implementation out
   of it can reject the reload, and a list can contain both the old and the new
   one. A list lacks the implementations of an edit that is pending.
-  A source without a package, with a reserved one, or that the compiler cannot
-  parse at all counts as such an error.
+  A source without a package, with one that is reserved or in a library, or that
+  the compiler cannot parse at all counts as such an error.
 - Jolt checks services, controllers, configuration records, kept resources and routes only after the compiler accepts the
   module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
@@ -806,7 +853,7 @@ status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
 link, or after such a link is pointed to another directory.
 
 The practical rule is that in-memory state survives only while the module
-classloader that owns it survives. A kept resource is an object of the JDK and does not depend on one, except that a
+classloader that owns it survives. A kept resource is an object of the JDK or a library and does not depend on one, except that a
 [cache](#caches) is replaced when a module is recreated of which its type names a class. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
@@ -914,7 +961,7 @@ java -jar /path/to/app.jar
 
 `java -cp work/jolt.jar jolt.Release <source root> <file.jar>` does the same without
 Make. The JAR needs JDK 25, but not Jolt. An error ends the build with status 1 and
-keeps a JAR that already exists. The build first reports sources that the
+keeps a JAR that already exists. An application with [libraries](#libraries) cannot be released yet. The build first reports sources that the
 compiler cannot parse at all and those with a missing or reserved package. Without any,
 it compiles all modules and reports their errors, except for modules that depend on one
 with errors. Two builds of the same sources with the same JDK and Jolt give identical
@@ -992,8 +1039,7 @@ Jolt starts, when a release is built, or while the integration suite runs.
 ## Current Boundaries
 
 - Jolt is a local-development proof of concept, not a production server.
-- External classpath dependencies are not yet configurable; applications can
-  use the JDK, Jolt, and other discovered source modules.
+- [Libraries](#libraries) can be used only in development, and their JARs must be placed by hand.
 - Dependency injection supports singleton beans.
 - Routing uses exact paths and has no path-parameter binding.
 - The web component has an interface for codecs but no bundled general-purpose

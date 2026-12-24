@@ -1,6 +1,7 @@
 package jolt.compile;
 
 import jolt.model.ModuleModel;
+import jolt.source.CompilerFiles;
 import jolt.source.SourceModule;
 import jolt.wiring.ModuleWiring;
 import jolt.wiring.Wiring;
@@ -8,7 +9,6 @@ import jolt.wiring.Wiring;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.FileObject;
-import javax.tools.ForwardingJavaFileManager;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
@@ -34,23 +34,25 @@ import java.util.stream.Stream;
 public final class ModuleCompiler {
     private final JavaCompiler compiler;
     private final Path frameworkJar;
+    private final List<Path> libraries;
     private final ModuleWiring wiring;
 
     /** Compiles modules whose objects a container creates and connects, so that a reload can replace them. */
-    public static ModuleCompiler forDevelopment(Path frameworkJar) {
-        return new ModuleCompiler(frameworkJar, Wiring.DEVELOPMENT);
+    public static ModuleCompiler forDevelopment(Path frameworkJar, List<Path> libraries) {
+        return new ModuleCompiler(frameworkJar, libraries, Wiring.DEVELOPMENT);
     }
 
     /** Compiles modules with one method for each object, for a generated class that calls them. */
-    public static ModuleCompiler forRelease(Path frameworkJar) {
-        return new ModuleCompiler(frameworkJar, Wiring.RELEASE);
+    public static ModuleCompiler forRelease(Path frameworkJar, List<Path> libraries) {
+        return new ModuleCompiler(frameworkJar, libraries, Wiring.RELEASE);
     }
 
-    private ModuleCompiler(Path frameworkJar, Wiring wiring) {
+    private ModuleCompiler(Path frameworkJar, List<Path> libraries, Wiring wiring) {
         this.compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("Jolt requires a JDK with an in-process compiler");
         this.frameworkJar = frameworkJar;
-        this.wiring = new ModuleWiring(frameworkJar, wiring);
+        this.libraries = List.copyOf(libraries);
+        this.wiring = new ModuleWiring(frameworkJar, libraries, wiring);
     }
 
     /** The output directory must be absent or empty. */
@@ -66,7 +68,7 @@ public final class ModuleCompiler {
             files.setLocationFromPaths(StandardLocation.MODULE_PATH,
                     Stream.concat(Stream.of(frameworkJar), dependencyOutputs.stream()).toList());
             // Without a location, javac uses the class path of this process, which contains the framework too.
-            files.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
+            files.setLocationFromPaths(StandardLocation.CLASS_PATH, libraries);
             List<JavaFileObject> units = new ArrayList<>();
             boolean declared = module.declaration().isPresent();
             if (!declared)
@@ -74,7 +76,7 @@ public final class ModuleCompiler {
             module.sources().forEach(source -> units.add(source.toFileObject()));
             ClassRecorder recorder = new ClassRecorder(files);
             JavaCompiler.CompilationTask task =
-                    compiler.getTask(null, recorder, diagnostics, List.of("-nowarn", "-proc:none"), null, units);
+                    compiler.getTask(null, recorder, diagnostics, optionsFor(module.name(), dependencyOutputs), null, units);
             if (task.call()) {
                 CompilationResult result = wire(module, recorder.written, outputDirectory, dependencyOutputs);
                 if (!declared && result.errors().isEmpty()) ModuleDeclarations.exportAllPackages(outputDirectory);
@@ -91,6 +93,20 @@ public final class ModuleCompiler {
         } catch (IOException e) {
             return CompilationResult.failure(List.of(CompileErrors.in(module.name(), e.toString())));
         }
+    }
+
+    /**
+     * Libraries are no modules, so every module gets the permission to read them, also one that is already compiled, because
+     * its classes can name their types. A library can name types of the JDK that no module requires.
+     */
+    private List<String> optionsFor(String module, Collection<Path> dependencyOutputs) throws IOException {
+        List<String> options = new ArrayList<>(List.of("-nowarn", "-proc:none"));
+        if (libraries.isEmpty()) return options;
+        options.addAll(List.of("--add-modules", String.join(",", ModuleDeclarations.JDK_MODULES)));
+        options.addAll(List.of("--add-reads", module + "=ALL-UNNAMED"));
+        for (Path output : dependencyOutputs)
+            options.addAll(List.of("--add-reads", ModuleDeclarations.nameIn(output) + "=ALL-UNNAMED"));
+        return options;
     }
 
     /** Reads no class before all have the file with their name, because another one could be there. */
@@ -157,7 +173,7 @@ public final class ModuleCompiler {
     }
 
     /** Remembers the names of the classes that javac writes, also of those that it overwrites later. */
-    private static final class ClassRecorder extends ForwardingJavaFileManager<JavaFileManager> {
+    private static final class ClassRecorder extends CompilerFiles {
         private final Set<String> written = new TreeSet<>();
 
         ClassRecorder(JavaFileManager files) { super(files); }

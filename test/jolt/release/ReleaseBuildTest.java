@@ -59,6 +59,18 @@ class ReleaseBuildTest {
     }
 
     @Test
+    void librariesAreAnError() throws Exception {
+        write("state/Store.java", STORE);
+        write("libraries.txt", "# none");
+        build(directory.resolve("other.jar").toString());
+
+        write("libraries.txt", "com.acme:base:1.0");
+
+        assertEquals(List.of("a release cannot contain the libraries in libraries.txt yet"), errorsOf(target.toString()));
+        assertTargetIsUnchanged();
+    }
+
+    @Test
     void rootWithoutModulesIsAnError() throws Exception {
         Files.createDirectory(root.resolve("empty"));
 

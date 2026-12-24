@@ -101,7 +101,7 @@ final class RuntimeApplication implements ApplicationObjects {
         beans.put(name, bean);
         if (instance.getClass().getClassLoader() instanceof ModuleLoader)
             throw new IllegalStateException("the resource " + name + " has the application class "
-                    + instance.getClass().getName() + "; return an object of a class of the JDK");
+                    + instance.getClass().getName() + "; return an object of a class of the JDK or a library");
     }
 
     private static void requireDistinct(String name, Object existing, String added, Object instance) {

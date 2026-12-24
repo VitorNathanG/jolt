@@ -13,9 +13,9 @@ import java.util.Optional;
 
 /** Finds the classes that one compiled module can use, by their exact names. Reads each file once. */
 final class ClassFinder {
-    /** The compiler found a class that is neither in the application nor in the framework or the JDK. */
+    /** The compiler found a class that is neither in the application nor in a library, the framework or the JDK. */
     static final class MissingClassException extends RuntimeException {
-        private MissingClassException(String type, String user) {
+        MissingClassException(String type, String user) {
             super("cannot find the class " + type + ", which " + user + " needs");
         }
     }
@@ -48,7 +48,7 @@ final class ClassFinder {
 
     boolean isOwn(CompiledClass type) { return own.containsKey(type.binaryName()); }
 
-    /** The name of the module of a class that was found, or nothing for one of the JDK or the framework. */
+    /** The name of the module of a class that was found, or nothing for any other. */
     Optional<String> moduleOf(CompiledClass type) {
         if (isOwn(type)) return Optional.of(module);
         return Optional.ofNullable(packages.get(type.packageName())).map(directory -> {

@@ -4,8 +4,12 @@ import jolt.config.ConfigurationException;
 import jolt.config.SettingSources;
 import jolt.http.HttpHost;
 import jolt.http.ListenerSettings;
+import jolt.library.Libraries;
+import jolt.library.LibraryException;
+import jolt.library.LibraryFile;
 import jolt.lifecycle.ApplicationProcess;
 import jolt.reload.ReloadEngine;
+import jolt.runtime.Agent;
 import jolt.source.SourceRoot;
 import jolt.source.SourceWatcher;
 import jolt.web.runtime.Router;
@@ -13,6 +17,7 @@ import jolt.web.runtime.Router;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /** Composition root for the compiler, reload engine, router, source watcher, and HTTP host. */
@@ -32,8 +37,11 @@ public final class DevLoop {
     }
 
     private static void report(Throwable failure) {
-        if (failure instanceof ConfigurationException invalid) invalid.lines().forEach(DevLoop::log);
-        else failure.printStackTrace();
+        switch (failure) {
+            case ConfigurationException invalid -> invalid.lines().forEach(DevLoop::log);
+            case LibraryException unusable -> unusable.errors().forEach(DevLoop::log);
+            default -> failure.printStackTrace();
+        }
     }
 
     private void run(String[] arguments) throws Throwable {
@@ -43,6 +51,7 @@ public final class DevLoop {
         Path workRoot = Path.of("work").toAbsolutePath();
         Path frameworkJar = Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
+        Libraries libraries = librariesOf(sourceRoot);
         SettingSources settings = SettingSources.ofProcess();
         ListenerSettings listener = ListenerSettings.in(settings);
         ReloadEngine<Router> reloads = new ReloadEngine<>(
@@ -50,6 +59,7 @@ public final class DevLoop {
                 ownDirectory(workRoot.resolve("out")),
                 ownDirectory(workRoot.resolve("tmp")),
                 frameworkJar,
+                libraries,
                 settings,
                 Router::of,
                 new ListenerChanges(listener)::report,
@@ -74,13 +84,24 @@ public final class DevLoop {
         process.serve(http::start, http::stop);
 
         try {
-            new SourceWatcher(sourceRoot, settings.file(), WATCH_INTERVAL_MILLIS, reloads::reload, DevLoop::log).watch();
+            new SourceWatcher(sourceRoot, List.of(settings.file(), libraries.file()), WATCH_INTERVAL_MILLIS,
+                    reloads::reload, DevLoop::log).watch();
         } catch (Throwable fatal) {
             log("FATAL " + fatal + " — stopping");
         } finally {
             // An ordinary exit waits for the application's shutdown hooks, which may never finish after a fatal error.
             Runtime.getRuntime().halt(1);
         }
+    }
+
+    /** Adds the libraries to the class path, before anything can ask for a class or provider in them. */
+    private static Libraries librariesOf(Path sourceRoot) throws LibraryException, IOException {
+        LibraryFile file = LibraryFile.in(sourceRoot);
+        if (file.listsLibraries() && !Agent.isActive())
+            throw new IllegalStateException("libraries need the agent: start java with -javaagent:jolt.jar");
+        Libraries libraries = Libraries.of(file);
+        for (Path jar : libraries.jars()) Agent.addToClassPath(jar);
+        return libraries;
     }
 
     /** Tells that the running server does not use a changed setting. */

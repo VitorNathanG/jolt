@@ -78,7 +78,7 @@ class ClassRedefinerTest {
                 + " { public static int get() { " + body + " } }");
         Path output = Files.createDirectory(version.resolve("output"));
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        var result = ModuleCompiler.forDevelopment(framework).compile(
+        var result = ModuleCompiler.forDevelopment(framework, List.of()).compile(
                 ApplicationGraph.scan(version.resolve("source")).module(module), output,
                 dependenciesOf(module).stream().map(active::outputOf).toList());
         assertEquals(List.of(), result.errors());

@@ -181,6 +181,6 @@ class InvalidObjectsAndRoutesTest {
         String source = "package web;\nimport jolt.api.*;\nimport jolt.web.*;\n" + declaration;
         SourceModule module = new SourceModule("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
-        return ModuleCompiler.forDevelopment(framework).compile(module, directory.resolve("out"), List.of());
+        return ModuleCompiler.forDevelopment(framework, List.of()).compile(module, directory.resolve("out"), List.of());
     }
 }

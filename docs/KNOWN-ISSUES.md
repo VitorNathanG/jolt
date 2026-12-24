@@ -67,6 +67,36 @@ If the last object of a group is closed at the moment when its limit is reached,
 
 Impact 1, because only the log is wrong. Frequency 1, because it needs that exact moment.
 
+## A wrong name in a module declaration is reported as errors about libraries
+
+If the name in a `module-info.java` differs from that of its directory and the module uses a library, the compiler reports
+the types of the library as not accessible, instead of the wrong name. Correct the name.
+
+Impact 2, because the message leads to a wrong place. Frequency 1, because it needs a wrong name in a module that uses
+a library.
+
+## A byte order mark in the list of libraries gives an unclear error
+
+If an editor writes a byte order mark at the start of `libraries.txt`, the first line is reported as wrong although it
+looks right. Save the file without the mark.
+
+Impact 1, because the start fails with a message that hides the cause. Frequency 1, because few editors write the mark.
+
+## A library that is removed or replaced while Jolt runs is not noticed
+
+Jolt checks the JARs of libraries only at the start. If one disappears later, the compiler reports its packages as missing.
+Restart Jolt, which then names the file.
+
+Impact 3, because the messages hide the cause. Frequency 1, because the files are in a directory that applications do not
+change.
+
+## A broken link as the list of libraries counts as no list
+
+If `libraries.txt` is a link whose target does not exist, the application starts without libraries, and the compiler reports
+their packages as missing. Correct the link.
+
+Impact 2, because the messages hide the cause. Frequency 1, because it needs a broken link with this name.
+
 ## Many quick reloads can be reported as versions that stay in memory
 
 The JVM can hold classes for a few seconds after nothing in the application refers to them, probably for its JIT compiler.

@@ -35,6 +35,7 @@ system classloader (stable for process lifetime)
   jolt.web.runtime.Router
   jolt.api.* / jolt.spi.* / jolt.web.*
   HttpServer and listening socket
+  libraries of the application
          │
          ├── state ModuleLoader
          │     VisitorStore instance
@@ -67,7 +68,7 @@ Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
 happens in reverse. An upper object can reference a lower object directly. A lower
 object can use an upper one only through an interface. It receives a reference that
 survives the replacement of the upper module, or the object itself, and is then
-replaced together with it. A kept resource is an object of the JDK, so every module can also receive it by its class.
+replaced together with it. A kept resource is an object of the JDK or a library, so every module can also receive it by its class.
 
 ## 3. Application programming model
 
@@ -215,7 +216,7 @@ place and reports success. A generated class never replaces an existing file.
 
 The annotations of Jolt are in the class files, but are not visible to reflection.
 [`ClassFinder`](../src/jolt/wiring/ClassFinder.java) finds a class by its exact name in the module,
-in the modules below it, in the JDK, or in the framework. No class is loaded. Reading a
+in the modules below it, in the JDK, in the framework, or in a library. No class is loaded. Reading a
 [`CompiledClass`](../src/jolt/wiring/CompiledClass.java) follows some rules of class files:
 
 - The access of a nested class, and whether it is static, are in the entry about itself in its
@@ -608,7 +609,8 @@ The graph is built in these steps:
   belongs to no module.
 - [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) finds the errors of
   single modules: a source that the parser cannot read, a source with code but without
-  a package, and a package reserved for the JDK or Jolt. The JDK packages are those of the boot layer, exported or not.
+  a package, a package reserved for the JDK or Jolt, and a package of a library. The JDK packages
+  are those of the boot layer, exported or not.
 - [`PackageOwners`](../src/jolt/source/PackageOwners.java) assigns each package to its
   module, and fails if it has several.
 - `SourceGraph` finds the imports of each module: imported and qualified names in
@@ -659,19 +661,28 @@ reload cannot mix two versions of a file. Modules compile in topological order
 and see only:
 
 - `work/jolt.jar`, containing the stable API and SPI;
-- compilation outputs of its transitive dependencies.
+- compilation outputs of its transitive dependencies;
+- the libraries of the application.
 
 It cannot accidentally compile against an upper or unrelated module. This
 matches the runtime classloader restrictions.
 
 Every module is compiled as a Java module, with the framework and the lower
-outputs on the module path and no class path. The framework is an automatic module
+outputs on the module path. The class path has only the libraries. The framework is an automatic module
 named `jolt`. If the sources contain no `module-info.java`,
 [`ModuleDeclarations`](../src/jolt/compile/ModuleDeclarations.java) supplies one that
 requires the framework, the lower modules, and every JDK module that code on a
 class path can use. After the compilation, it adds an export to the compiled
 declaration for each package with a class. Such a module therefore behaves as on a
 class path, and a module with a declaration can require it.
+
+Libraries are not modules for the compiler, also if they have a declaration, so their names and packages cannot
+conflict as those of modules do. Options let the compiled module and every lower one read the class path: the compiler
+looks up a type in a class file from the module of that class. Another option adds the JDK modules, because a
+library can use one that no module requires.
+
+The compiler starts plugins that it finds in its class path or in that of the process. [`CompilerFiles`](../src/jolt/source/CompilerFiles.java)
+therefore gives it a class loader with only the classes of the JDK, also for tasks that only parse.
 
 The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
 class-file API reads the compiled classes for the wiring and for classification.
@@ -688,7 +699,7 @@ source module. Its resolution policy is:
 1. Classes in the packages of its own output come only from there.
 2. Classes in the packages of its transitive dependencies delegate to the
    corresponding module loader.
-3. Framework and JDK classes delegate to the parent system loader.
+3. Classes of the framework, the JDK and libraries delegate to the parent system loader.
 
 Each loader defines its classes in its unnamed module. The compiled declaration is
 never loaded, so exports are enforced only by the compiler.
@@ -698,7 +709,13 @@ if their module loaders differ, even though the binary name is identical.
 Dropping the final strong references to a loader makes its class definitions
 and instances eligible for garbage collection.
 
-All class files are eagerly defined when a layer is built. Tier 1 can therefore
+The agent adds the JARs of [`Libraries`](../src/jolt/library/Libraries.java) to the system loader before the first
+module is compiled and the HTTP server is created. `DriverManager` and `ServiceLoader` then behave as with an ordinary
+class path, except that a library cannot find classes of modules by name. The JARs cannot be removed again, so a change
+needs a restart. A module cannot have a package of a library, because its own loader would hide the
+classes of the library there.
+
+All class files of modules are eagerly defined when a layer is built. Tier 1 can therefore
 find the existing `Class<?>` for every new definition without reflective
 search.
 
@@ -745,13 +762,14 @@ complete, so a client that stalls does not delay the stop.
 ## 10. Change detection
 
 [`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
-every 5 ms, and that of the configuration file, which can be absent. A stamp contains the size, the modification time, and the change
+every 5 ms, and that of the configuration file and of `libraries.txt`, which can be absent. A stamp contains the size, the modification time, and the change
 time, which programs cannot set. When the current map differs from the last
 accepted snapshot, it signals a reload.
 
 The signal carries no paths. `ReloadEngine` scans the sources and compares their
 text with the running application, so a rejected edit stays pending until it is
-fixed or reverted, and saving the same content changes nothing. The first
+fixed or reverted, and saving the same content changes nothing. Before that, it compares `libraries.txt` with its text at the
+start and at the previous reload, and logs a change. The first
 settled poll signals even when nothing changed, which applies edits made during
 initialization.
 
@@ -825,7 +843,7 @@ Known limits:
 
 An edited module that does not compile is held back: the candidate takes its
 running sources, or leaves a new module out. Modules with a source that cannot be
-parsed, or with a missing or reserved package, are held back together before the graph
+parsed, or with a package that is missing, reserved or in a library, are held back together before the graph
 is built, because their errors can hide imports of them. Imports and order are computed again after each compilation error,
 and the choice is repeated without compiling the staged modules again. They
 precede the held module in dependency order, so their outputs stay valid. The
@@ -1069,15 +1087,16 @@ directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `config`, `http`, `lifecycle`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
-| `jolt.release` | `compile`, `launch`, `model`, `source`, `spi` |
+| `jolt` | `config`, `http`, `library`, `lifecycle`, `release`, `reload`, `runtime`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt.release` | `compile`, `launch`, `library`, `model`, `source`, `spi` |
 | `jolt.launch` | `config`, `http`, `lifecycle`, `spi`, `web`, `web.runtime`, `web.spi` |
-| `jolt.reload` | `compile`, `config`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
+| `jolt.reload` | `compile`, `config`, `library`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
 | `jolt.wiring` | `api`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
+| `jolt.library` | `source` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
 | `jolt.api`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
@@ -1120,12 +1139,13 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `SettingSources` / `SettingsFile` / `VariableName` | Snapshot of properties, variables and the configuration file, and the names of variables |
 | `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records, and their errors |
 | `Candidate` / `ChangedSettings` / `UnreadKeys` | Version that a reload tries to apply, the modules whose settings it changes, and warnings about keys |
-| `SourceWatcher` | Low-latency signal that the metadata of sources or the configuration file changed |
+| `Libraries` / `LibraryFile` / `LibraryException` | JARs and packages of the libraries, the file that lists them, and their errors |
+| `SourceWatcher` | Low-latency signal that the metadata of sources, the configuration file or the list of libraries changed |
 | `SourceRoot` | Validation of the source root, and links in it that are not modules |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
-| `SourceNames` / `SourceParser` | Names in one source, and the tasks of the compiler's parser |
+| `SourceNames` / `SourceParser` / `CompilerFiles` | Names in one source, the tasks of the compiler's parser, and files for the compiler without its extensions |
 | `DeclarationPlaces` | Positions of compiled declarations in the sources of a module |
 | `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
@@ -1137,7 +1157,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ImplementationList` | References to all implementations of an interface for one parameter |
 | `ObjectVersion` / `SwitchedValue` | Version to which a request belongs, and the values that a reload replaces |
 | `ModuleWiring` / `Wiring` | Steps from class files to the model and generated classes, and the form of the generated code |
-| `ClassFinder` / `PlatformClasses` / `CompiledClass` | Class files of the module, of others, and of the JDK and the framework, and what they say |
+| `ClassFinder` / `PlatformClasses` / `CompiledClass` | Class files of the module, of others, and of the JDK, the framework and libraries, and what they say |
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
@@ -1146,7 +1166,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
-| `Agent` | Expose JVM instrumentation for Tier 1 |
+| `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
@@ -1164,7 +1184,7 @@ The development loop depends on these invariants:
 
 1. The imports and requirements between modules form a DAG, and each package has one
    owner.
-2. A module compiles against only stable APIs and lower dependencies.
+2. A module compiles against only stable APIs, libraries and lower dependencies.
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
 5. Everything from which wiring is generated counts in the fingerprint of the module or of
@@ -1203,7 +1223,7 @@ Change detection and reloads have these limits:
 - A fatal error in an HTTP handler produces a `500` response like any other failure
   and does not end the process.
 - A stack overflow that crosses the first initialization of a class that the
-  reload does not replace, in a preserved module, Jolt, or the JDK, can leave that
+  reload does not replace, in a preserved module, a library, Jolt, or the JDK, can leave that
   class unusable until Jolt is restarted.
 - A module that cannot be activated, an unedited module that does not compile, a
   missing or ambiguous dependency between objects, a package with several owners, a

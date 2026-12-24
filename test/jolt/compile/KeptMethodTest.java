@@ -145,6 +145,6 @@ class KeptMethodTest {
                 + "@Config(\"a\") public record Settings(Mode mode, Optional<Mode> other) {}\n" + declaration + "\n}";
         SourceModule module = new SourceModule("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
-        return ModuleCompiler.forDevelopment(framework).compile(module, directory.resolve("out"), List.of());
+        return ModuleCompiler.forDevelopment(framework, List.of()).compile(module, directory.resolve("out"), List.of());
     }
 }

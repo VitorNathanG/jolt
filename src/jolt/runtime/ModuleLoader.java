@@ -16,7 +16,7 @@ import java.util.Set;
  * Resolution rule, by the package of the class:
  *   - own package             -> define from this module's output dir
  *   - package of lower module -> delegate to that module's loader
- *   - anything else           -> parent (framework classes + JDK)
+ *   - anything else           -> parent (framework classes, libraries and JDK)
  *
  * A module's classes can therefore only ever resolve types from layers at
  * or below itself — the runtime enforces the same acyclicity the compiler

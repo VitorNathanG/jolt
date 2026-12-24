@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Polls real files at explicit times, in milliseconds. */
 class SourceWatcherTest {
@@ -28,6 +29,7 @@ class SourceWatcherTest {
     private Path directory;
     private Path root;
     private Path settings;
+    private Path libraries;
     private Path store;
     private Path page;
     private SourceWatcher watcher;
@@ -39,9 +41,10 @@ class SourceWatcherTest {
     void acceptInitialSources() throws IOException {
         root = directory.resolve("source");
         settings = directory.resolve("application.properties");
+        libraries = root.resolve("libraries.txt");
         store = write("state/Store.java", "class Store {}");
         page = write("web/Page.java", "class Page {}");
-        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, List.of(settings, libraries), 5, this::signal, log::add);
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(0));
     }
@@ -50,7 +53,7 @@ class SourceWatcherTest {
     void firstPollSignalsWithoutSources() throws IOException {
         Files.delete(store);
         Files.delete(page);
-        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, List.of(settings, libraries), 5, this::signal, log::add);
 
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(1));
@@ -59,7 +62,7 @@ class SourceWatcherTest {
     @Test
     void emptyFileHoldsTheFirstSignal() throws IOException {
         Files.writeString(store, "");
-        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, List.of(settings, libraries), 5, this::signal, log::add);
 
         assertSignalsOnlyAfterSettling();
     }
@@ -72,16 +75,18 @@ class SourceWatcherTest {
         assertFalse(signalsAt(2));
     }
 
-    @Test
-    void configurationFileOutsideTheSourcesIsObserved() throws IOException {
-        Files.writeString(settings, "a.x=1");
+    @ParameterizedTest
+    @ValueSource(strings = {"application.properties", "source/libraries.txt"})
+    void fileThatIsNoSourceIsObserved(String name) throws IOException {
+        Path file = directory.resolve(name);
+        Files.writeString(file, "a.x=1");
         assertTrue(signalsAt(1));
         assertFalse(signalsAt(2));
 
-        Files.writeString(settings, "a.x=10");
+        Files.writeString(file, "a.x=10");
         assertTrue(signalsAt(3));
 
-        Files.delete(settings);
+        Files.delete(file);
         assertSignalsOnlyAfterSettling();
     }
 
@@ -302,7 +307,7 @@ class SourceWatcherTest {
             Files.writeString(store, "class Store { int edited; }");
         };
         signals = 0;
-        watcher = new SourceWatcher(root, settings, 1, this::signal, log::add);
+        watcher = new SourceWatcher(root, List.of(settings, libraries), 1, this::signal, log::add);
 
         assertTimeoutPreemptively(Duration.ofSeconds(20),
                 () -> assertThrows(OutOfMemoryError.class, watcher::watch));

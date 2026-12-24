@@ -225,7 +225,7 @@ class ModuleDeclarationTest {
                 .map(file -> new SourceFile(directory.resolve(name).resolve(file.getKey()), file.getValue()))
                 .toList();
         List<Path> outputs = Stream.of(lower).map(module -> directory.resolve("out").resolve(module)).toList();
-        return ModuleCompiler.forDevelopment(framework)
+        return ModuleCompiler.forDevelopment(framework, List.of())
                 .compile(new SourceModule(name, sources, Set.of()), directory.resolve("out").resolve(name), outputs)
                 .errors();
     }

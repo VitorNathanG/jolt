@@ -29,7 +29,7 @@ class GeneratedClassesTest {
 
         ModuleCompiler compiler() throws URISyntaxException {
             Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            return this == DEVELOPMENT ? ModuleCompiler.forDevelopment(framework) : ModuleCompiler.forRelease(framework);
+            return this == DEVELOPMENT ? ModuleCompiler.forDevelopment(framework, List.of()) : ModuleCompiler.forRelease(framework, List.of());
         }
     }
 

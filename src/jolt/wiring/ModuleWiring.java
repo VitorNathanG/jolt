@@ -31,9 +31,9 @@ public final class ModuleWiring {
     private final Wiring wiring;
     private final PlatformClasses platform;
 
-    public ModuleWiring(Path frameworkJar, Wiring wiring) {
+    public ModuleWiring(Path frameworkJar, List<Path> libraries, Wiring wiring) {
         this.wiring = wiring;
-        this.platform = new PlatformClasses(frameworkJar);
+        this.platform = new PlatformClasses(frameworkJar, libraries);
     }
 
     /**

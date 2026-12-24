@@ -16,7 +16,7 @@ import java.util.List;
 /** Java module declarations of modules whose sources contain none. They restrict nothing, as a class path does. */
 final class ModuleDeclarations {
     /** The modules that code on a class path can use. */
-    private static final List<String> JDK_MODULES = ModuleLayer.boot().modules().stream()
+    static final List<String> JDK_MODULES = ModuleLayer.boot().modules().stream()
             .map(Module::getDescriptor)
             .filter(module -> module.exports().stream().anyMatch(exported -> !exported.isQualified()))
             .map(ModuleDescriptor::name)
@@ -37,7 +37,7 @@ final class ModuleDeclarations {
         return text.append('}').toString();
     }
 
-    private static String nameIn(Path output) throws IOException {
+    static String nameIn(Path output) throws IOException {
         try (InputStream declaration = Files.newInputStream(CompiledClasses.declarationIn(output))) {
             return ModuleDescriptor.read(declaration).name();
         }

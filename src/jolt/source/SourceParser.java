@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
-import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.ToolProvider;
 
@@ -14,8 +13,8 @@ import javax.tools.ToolProvider;
 final class SourceParser {
     private static final JavaCompiler COMPILER = ToolProvider.getSystemJavaCompiler();
     /** The parser gets the text of its source and opens no file, so there is nothing to close. */
-    private static final JavaFileManager FILES =
-            COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8);
+    private static final CompilerFiles FILES =
+            new CompilerFiles(COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8));
 
     private SourceParser() {}
 
