@@ -1,15 +1,23 @@
 package web;
 
 import jolt.api.Service;
+import jolt.json.Json;
+import jolt.json.JsonArray;
+import jolt.json.JsonException;
+import jolt.json.JsonNumber;
+import jolt.json.JsonObject;
+import jolt.json.JsonString;
+import jolt.json.JsonValue;
 import jolt.web.BodyCodec;
 import jolt.web.BodyDecodeException;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
-import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-/** Application-local codec that demonstrates the format SPI without adding a JSON dependency. */
+/** Codec of the application for its own types, which reads and writes the format with {@code jolt.json}. */
 @Service
 public final class DemoJsonCodec implements BodyCodec {
     @Override
@@ -19,11 +27,15 @@ public final class DemoJsonCodec implements BodyCodec {
     public Object decode(byte[] body, String mediaType, Type targetType) {
         if (targetType != DashboardController.EchoInput.class)
             throw new BodyDecodeException("unsupported demo input type " + targetType);
-        String json = new String(body, StandardCharsets.UTF_8).strip();
-        String prefix = "{\"message\":\"";
-        if (!json.startsWith(prefix) || !json.endsWith("\"}"))
-            throw new BodyDecodeException("expected a JSON message object");
-        return new DashboardController.EchoInput(unescape(json.substring(prefix.length(), json.length() - 2)));
+        JsonValue value;
+        try {
+            value = Json.parse(body);
+        } catch (JsonException e) {
+            throw new BodyDecodeException("the body is not JSON", e);
+        }
+        if (!(value instanceof JsonObject(var members)) || !(members.get("message") instanceof JsonString(var message)))
+            throw new BodyDecodeException("expected an object with a message");
+        return new DashboardController.EchoInput(message);
     }
 
     @Override
@@ -34,70 +46,15 @@ public final class DemoJsonCodec implements BodyCodec {
             throw new IllegalArgumentException("unsupported demo output type " + sourceType);
         @SuppressWarnings("unchecked")
         List<DashboardController.EchoOutput> values = (List<DashboardController.EchoOutput>) body;
-        String json = values.stream().map(DemoJsonCodec::json).collect(java.util.stream.Collectors.joining(",", "[", "]"));
-        return json.getBytes(StandardCharsets.UTF_8);
+        return Json.writeUtf8(new JsonArray(values.stream().map(DemoJsonCodec::json).toList()));
     }
 
-    private static String json(DashboardController.EchoOutput value) {
-        return "{\"method\":" + string(value.method())
-                + ",\"message\":" + string(value.message())
-                + ",\"bytes\":" + value.bytes()
-                + ",\"calls\":" + value.calls() + "}";
-    }
-
-    private static String string(String value) {
-        StringBuilder encoded = new StringBuilder("\"");
-        for (int index = 0; index < value.length(); index++) {
-            char current = value.charAt(index);
-            switch (current) {
-                case '"' -> encoded.append("\\\"");
-                case '\\' -> encoded.append("\\\\");
-                case '\b' -> encoded.append("\\b");
-                case '\f' -> encoded.append("\\f");
-                case '\n' -> encoded.append("\\n");
-                case '\r' -> encoded.append("\\r");
-                case '\t' -> encoded.append("\\t");
-                default -> {
-                    if (current < 0x20) encoded.append("\\u%04x".formatted((int) current));
-                    else encoded.append(current);
-                }
-            }
-        }
-        return encoded.append('"').toString();
-    }
-
-    private static String unescape(String value) {
-        StringBuilder decoded = new StringBuilder();
-        for (int index = 0; index < value.length(); index++) {
-            char current = value.charAt(index);
-            if (current == '"' || current < 0x20)
-                throw new BodyDecodeException("invalid character in JSON string");
-            if (current != '\\') {
-                decoded.append(current);
-                continue;
-            }
-            if (++index == value.length()) throw new BodyDecodeException("incomplete JSON escape");
-            switch (value.charAt(index)) {
-                case '"' -> decoded.append('"');
-                case '\\' -> decoded.append('\\');
-                case '/' -> decoded.append('/');
-                case 'b' -> decoded.append('\b');
-                case 'f' -> decoded.append('\f');
-                case 'n' -> decoded.append('\n');
-                case 'r' -> decoded.append('\r');
-                case 't' -> decoded.append('\t');
-                case 'u' -> {
-                    if (index + 4 >= value.length()) throw new BodyDecodeException("incomplete Unicode escape");
-                    try {
-                        decoded.append((char) Integer.parseInt(value.substring(index + 1, index + 5), 16));
-                    } catch (NumberFormatException e) {
-                        throw new BodyDecodeException("invalid Unicode escape", e);
-                    }
-                    index += 4;
-                }
-                default -> throw new BodyDecodeException("unsupported JSON escape");
-            }
-        }
-        return decoded.toString();
+    private static JsonValue json(DashboardController.EchoOutput value) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("method", new JsonString(value.method()));
+        members.put("message", new JsonString(value.message()));
+        members.put("bytes", JsonNumber.of(value.bytes()));
+        members.put("calls", JsonNumber.of(value.calls()));
+        return new JsonObject(members);
     }
 }

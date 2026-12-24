@@ -58,7 +58,8 @@ nor the recreation of a module.
 
 ### Programming model
 
-- [ ] Build Jolt's own JSON support, kept separate from the web component.
+- [ ] Convert JSON values to the types of an application and back, with code generated at
+  compilation, for typed bodies of routes and for applications without HTTP.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,
   inheritance, fallback behavior, ownership, and mapper failure.
 - [ ] Design middleware and interceptors, including cross-module ordering,

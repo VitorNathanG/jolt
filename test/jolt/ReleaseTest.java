@@ -36,7 +36,8 @@ class ReleaseTest {
 
     /** The packages of the demo and the framework, and the generated main class. */
     private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("greeting", "state", "web", "jolt/application",
-            "jolt/api", "jolt/cache", "jolt/config", "jolt/http", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
+            "jolt/api", "jolt/cache", "jolt/config", "jolt/http", "jolt/json", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web",
+            "jolt/web/runtime", "jolt/web/spi");
 
     /**
      * The lower module uses objects of upper ones. By class name, the list has another order than the creation, and the

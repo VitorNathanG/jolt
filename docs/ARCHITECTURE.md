@@ -33,7 +33,7 @@ system classloader (stable for process lifetime)
   jolt.DevLoop
   jolt.runtime.RuntimeApplication
   jolt.web.runtime.Router
-  jolt.api.* / jolt.cache.* / jolt.spi.* / jolt.web.*
+  jolt.api.* / jolt.cache.* / jolt.json.* / jolt.spi.* / jolt.web.*
   HttpServer and listening socket
   libraries of the application
          │
@@ -144,8 +144,8 @@ The `import state.VisitorStore` line has two roles:
    `greeting -> state`.
 
 The service normalizes visitor names, applies the current scoring rule, and
-serializes the small demo payload. Handwritten JSON is acceptable for a
-dependency-free PoC, though a real framework would integrate a serializer.
+serializes the small demo payload by hand. The reload fixtures contain changed copies
+of this file, so a change to `jolt.json` would have to be made in all of them.
 
 ### 3.3 `DashboardController`
 
@@ -165,7 +165,7 @@ public final class DashboardController {
 The controller also maps `POST`, `PUT`, `PATCH`, and `DELETE /api/echo` plus a
 repeatable `POST /api/echo-alias`. These routes use the application-local
 `DemoJsonCodec` to exercise typed input, parameterized output, content
-negotiation, and request-body reuse without adding a serializer dependency.
+negotiation, and request-body reuse. It converts its types to and from the values of `jolt.json`.
 The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
 needs no static-resource subsystem or frontend build.
 
@@ -1142,11 +1142,12 @@ directions:
 | `jolt.library` | `source` |
 | `jolt.web.runtime` | `config`, `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `spi`, `web` |
-| `jolt.api`, `jolt.cache`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
+| `jolt.api`, `jolt.cache`, `jolt.json`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
 `jolt.wiring` reads objects and routes. Of the web component, only `RouteReader`, `RouteGenerator`, the
-models of routes and the check for `RouteSource` in `ConfigurationReader` use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
+models of routes and the check for `RouteSource` in `ConfigurationReader` use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.json`, `jolt.launch`,
+`jolt.lifecycle`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
@@ -1214,6 +1215,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.cache` | Cache with limits of size and age, whose calls wait for a running load of their key |
+| `jolt.json` | JSON values, and their reader and writer |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
 | `jolt.web.spi` | Contracts of the router with generated routes, and the paths of routes |

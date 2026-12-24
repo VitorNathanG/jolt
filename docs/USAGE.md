@@ -885,15 +885,94 @@ The codec class must implement `BodyCodec` and be registered as a Jolt service.
 Jolt passes complete type information to the codec, including generic payloads
 such as `List<Item>`.
 
-Jolt does not include a general JSON codec. Applications currently provide
-their own codec implementation, as demonstrated by
-`examples/visitors/web/DemoJsonCodec.java`.
+Jolt does not include a codec for all types. An application writes one for its own types, for JSON
+with [`jolt.json`](#json).
 
 Typed body handling can return:
 
 - `400 Bad Request` when a codec rejects malformed input.
 - `406 Not Acceptable` when the response format does not satisfy `Accept`.
 - `415 Unsupported Media Type` when the request `Content-Type` is unsupported.
+
+## JSON
+
+`jolt.json` reads and writes JSON. It does not need HTTP. `Json.parse` returns a `JsonValue`, which is a `JsonObject`,
+`JsonArray`, `JsonString`, `JsonNumber`, `JsonBoolean` or `JsonNull`. This codec converts one type:
+
+```java
+public record Item(String name, int count) {}
+
+@Service
+public final class ItemCodec implements BodyCodec {
+    public String mediaType() { return "application/json"; }
+
+    public Object decode(byte[] body, String mediaType, Type targetType) {
+        if (targetType != Item.class) throw new IllegalArgumentException("no codec for " + targetType);
+        JsonValue value;
+        try {
+            value = Json.parse(body);
+        } catch (JsonException e) {
+            throw new BodyDecodeException("the body is not JSON", e);
+        }
+        if (value instanceof JsonObject(var members)
+                && members.get("name") instanceof JsonString(var name)
+                && members.get("count") instanceof JsonNumber count && count.toInt().isPresent())
+            return new Item(name, count.toInt().getAsInt());
+        throw new BodyDecodeException("expected an item");
+    }
+
+    public byte[] encode(Object body, String mediaType, Type sourceType) {
+        if (sourceType != Item.class) throw new IllegalArgumentException("no codec for " + sourceType);
+        return Json.writeUtf8(json((Item) body));
+    }
+
+    private static JsonValue json(Item item) {
+        Map<String, JsonValue> members = new LinkedHashMap<>();
+        members.put("name", new JsonString(item.name()));
+        members.put("count", JsonNumber.of(item.count()));
+        return new JsonObject(members);
+    }
+}
+```
+
+```java
+@Post("/items/doubled")
+@Consumes(ItemCodec.class)
+@Produces(ItemCodec.class)
+public HttpResponse<Item> doubled(@Body Item item) {
+    return HttpResponse.ok(new Item(item.name(), item.count() * 2));
+}
+```
+
+- Jolt gives the codec the type of the parameter or of the response. One codec can serve several types if it distinguishes them.
+- Any exception except `BodyDecodeException` is answered with `500`. The answer to a `BodyDecodeException` is `400` with the
+  text `bad request`. Its message and cause reach neither the client nor the log.
+- A list is written as `new JsonArray(items.stream().map(ItemCodec::json).toList())`. `json` returns a `JsonValue` for
+  this, because a `List<JsonObject>` is not a `List<JsonValue>`.
+- `members.get(name)` is Java's `null` for a missing member, and a `JsonNull` for one with the value `null`.
+- An object keeps the order of its map. `Map.of` has no fixed order, so use a `LinkedHashMap`.
+- A route without a codec can return `HttpResponse.json(Json.write(value))`.
+
+### What is accepted
+
+- The format is that of RFC 8259, without comments and trailing commas. Also rejected are a name that occurs twice in an
+  object, invalid UTF-8, a byte order mark, half of a surrogate pair, more than 500 nested objects and arrays, and
+  numbers with more than 1000 characters.
+- A `JsonException` has the place and the reason, such as `line 3, column 14: expected a comma or }`. It contains no
+  part of the text, which can have secrets. `toString()` of a value does contain its content.
+- `Json.write` rejects with an `IllegalArgumentException` what `Json.parse` would not read.
+- The values need many times the memory of their text, and the size of a request body has no limit.
+
+### Numbers
+
+A `JsonNumber` keeps the number as it is written, so `1` and `1.0` are not equal. `toInt()`, `toLong()`, `toDouble()` and
+`toBigDecimal()` are empty if the type cannot have the value: `1.5` is no `int`, but `1.0` and `1e2` are. For
+`toBigDecimal()`, the exponent as written must also be in its range. Only `toDouble()` rounds.
+
+`JsonNumber.of` creates a number from a `long`, `double` or `BigDecimal`. It rejects `NaN` and infinity, which JSON does not have.
+
+A short number can have a huge exponent. Before you calculate with a `BigDecimal` from outside, check its `scale()`: adding 1
+to `1e1000000000` needs a billion digits.
 
 ## Reload Behavior
 
@@ -1098,8 +1177,8 @@ A release differs from development:
 - Without routes, no HTTP server is started, and the process ends when no thread of the
   application is left, except daemon threads. In development, the HTTP server always runs.
 - A source root without modules is an error.
-- An application can use only the packages `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`,
-  `jolt.lifecycle`, `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
+- An application can use only the packages `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.json`,
+  `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
   is a compilation error.
 - All modules have the same classloader, so a module can find the classes of every other
   by name. In development it finds only those of modules on which it depends. Exports are
@@ -1160,7 +1239,7 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - [Libraries](#libraries) are downloaded only from Maven Central. Others must be placed by hand.
 - Dependency injection supports singleton beans.
 - A path parameter is a whole segment. There are no patterns, and no parameter for the rest of a path.
-- The web component has an interface for codecs but no bundled general-purpose
-  serializer.
+- The web component has an interface for codecs, but no codec for all types. `jolt.json` reads and
+  writes JSON values, which an application converts to its own types.
 - Jolt has no configuration profiles, persistence, security, or state
   migration facilities.
