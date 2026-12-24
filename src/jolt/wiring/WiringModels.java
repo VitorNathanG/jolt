@@ -1,11 +1,13 @@
 package jolt.wiring;
 
+import jolt.config.SettingConverter;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
 import jolt.model.SettingModel;
 import jolt.spi.Setting;
 import jolt.web.HttpRequest;
+import jolt.web.spi.RequestValue;
 import jolt.web.spi.RoutePath;
 
 import java.lang.classfile.Signature;
@@ -64,7 +66,11 @@ record ComponentModel(String name, ComponentType type, ClassDesc erasure, Option
 
 /** The type of the values of a component or of a route parameter. An enum has the class with its constants. */
 record ComponentType(Setting.Type type, Optional<CompiledClass> constants, Setting.Shape shape) {
-    Setting settingOf(String name) { return new Setting(name, type, shape, Optional.empty()); }
+    /** Why the text cannot be the default of a value with this type. */
+    Optional<String> problemWithDefault(String name, String text) {
+        return SettingConverter.problemWithDefault(new Setting(name, type, shape, Optional.empty()), text,
+                constants.map(CompiledClass::enumConstants).orElse(List.of()));
+    }
 }
 
 /** An object with one dependency for each parameter of its constructor. */
@@ -162,8 +168,9 @@ sealed interface ParameterModel {
         @Override public ClassDesc erasure() { return type.erasure(); }
     }
 
-    /** The value of the parameter of the path with this name. */
-    record OfValue(String name, ComponentType type, ClassDesc erasure) implements ParameterModel {}
+    /** The converted value with this name in a part of the request. */
+    record OfValue(RequestValue.Source source, String name, ComponentType type, ClassDesc erasure,
+                   Optional<String> defaultText) implements ParameterModel {}
 }
 
 enum BodyKind { BYTES, TEXT, TYPED }

@@ -96,6 +96,75 @@ class GeneratedRoutesTest extends EngineTest {
         assertEquals("404 not found\n", send("GET", "/users/x", "", Map.of("Accept", List.of("text/In"))));
     }
 
+    @Test
+    void queryValuesAreConvertedByTheTypeOfTheirParameter() throws Throwable {
+        write("base/Level.java", "package base; public enum Level { LOW, HIGH }");
+        StringBuilder controller = new StringBuilder("package web;\nimport java.util.*;\nimport jolt.api.*;\nimport jolt.web.*;\n"
+                + "@Controller public class Web {\n");
+        Map.of("text", "String", "maybeText", "Optional<String>", "texts", "List<String>", "number", "int",
+                "numberOr7", "@Default(\"7\") int", "maybeNumber", "Optional<Integer>", "numbers", "List<Integer>",
+                "level", "@Default(\"LOW\") base.Level", "levels", "List<base.Level>").forEach((name, type) -> controller.append("""
+                    @Get("/%1$s") public HttpResponse<byte[]> %1$s(@QueryValue("a") %2$s a) {
+                        return HttpResponse.text(200, "" + a);
+                    }
+                """.formatted(name, type)));
+        write("web/Web.java", controller.append("}\n").toString());
+        engine.initialize();
+
+        String missing = "400 the query parameter a is missing\n";
+        String invalid = "400 the query parameter a is not valid\n";
+        assertAnswers("text", missing, Map.of(List.of(""), "200 ", List.of(" b ", "c"), "200  b "));
+        assertAnswers("maybeText", "200 Optional.empty", Map.of(List.of(""), "200 Optional[]", List.of("b"), "200 Optional[b]"));
+        assertAnswers("texts", "200 []", Map.of(List.of("", "b,c"), "200 [, b,c]"));
+        assertAnswers("number", missing, Map.of(List.of(" 2 ", "x"), "200 2", List.of("", "2"), missing, List.of(" "), missing,
+                List.of("x"), invalid));
+        assertAnswers("numberOr7", "200 7", Map.of(List.of("2"), "200 2", List.of(""), "200 7", List.of("x"), invalid));
+        assertAnswers("maybeNumber", "200 Optional.empty", Map.of(List.of("2"), "200 Optional[2]",
+                List.of("", "2"), "200 Optional.empty", List.of("x"), invalid));
+        assertAnswers("numbers", "200 []", Map.of(List.of("2", "", " 1 "), "200 [2, 1]", List.of("2", "x"), invalid,
+                List.of("1,2"), invalid));
+        assertAnswers("level", "200 LOW", Map.of(List.of("HIGH"), "200 HIGH", List.of("high"), invalid));
+        assertAnswers("levels", "200 []", Map.of(List.of("HIGH", "LOW"), "200 [HIGH, LOW]"));
+        assertEquals(missing, send("GET", "/text", "", Map.of("A", List.of("b")), Map.of()));
+    }
+
+    private void assertAnswers(String route, String withoutValues, Map<List<String>, String> answers) throws Throwable {
+        assertEquals(withoutValues, send("GET", "/" + route, "", Map.of()), route);
+        for (Map.Entry<List<String>, String> answer : answers.entrySet()) {
+            Map<String, List<String>> query = Map.of("a", answer.getKey());
+            assertEquals(answer.getValue(), send("GET", "/" + route, "", query, Map.of()), route + query);
+        }
+    }
+
+    @Test
+    void severalValuesArePassedInTheirPlacesOrTheFirstMistakeIsAnswered() throws Throwable {
+        writeCodecs();
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller @Consumes(In.class) @Produces(Out.class) public class Web {
+                    @Post("/{id}") public HttpResponse<String> all(@Body int body, @QueryValue("b") int b, @QueryValue("a") int a,
+                            @PathValue("id") int id) {
+                        throw new IllegalStateException("called");
+                    }
+                    @Get("/{id}") public HttpResponse<byte[]> places(@QueryValue("b") int b, @PathValue("id") int id,
+                            @QueryValue("a") int a) {
+                        return HttpResponse.text(200, b + " " + id + " " + a);
+                    }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("200 1 2 3", send("GET", "/2", "", Map.of("a", List.of("3"), "b", List.of("1")), Map.of()));
+        Map<String, List<String>> unacceptable = Map.of("Accept", List.of("text/In"));
+        assertEquals("404 not found\n", send("POST", "/x", "", Map.of(), unacceptable));
+        assertEquals("400 the query parameter b is missing\n", send("POST", "/1", "", Map.of("a", List.of("x")), unacceptable));
+        assertEquals("400 the query parameter a is not valid\n",
+                send("POST", "/1", "", Map.of("a", List.of("x"), "b", List.of("1")), unacceptable));
+        assertEquals("406 not acceptable\n",
+                send("POST", "/1", "", Map.of("a", List.of("1"), "b", List.of("1")), unacceptable));
+    }
+
     /** The compiler adds a method with the erased parameter, to which it copies the annotations. */
     @Test
     void routeCanImplementAMethodOfAGenericInterface() throws Throwable {
@@ -151,7 +220,12 @@ class GeneratedRoutesTest extends EngineTest {
     }
 
     private String send(String method, String path, String body, Map<String, List<String>> headers) throws Throwable {
-        HttpRequest request = new HttpRequest(method, path, Map.of(), HttpHeaders.copyOf(headers),
+        return send(method, path, body, Map.of(), headers);
+    }
+
+    private String send(String method, String path, String body, Map<String, List<String>> query,
+                        Map<String, List<String>> headers) throws Throwable {
+        HttpRequest request = new HttpRequest(method, path, query, HttpHeaders.copyOf(headers),
                 body.getBytes(StandardCharsets.UTF_8));
         HttpResponse<byte[]> response = engine.use(router -> router.dispatch(request));
         return response.status() + " " + new String(response.body(), StandardCharsets.UTF_8);

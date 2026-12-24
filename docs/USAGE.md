@@ -773,8 +773,36 @@ characters. Do not make it part of a file name without a check.
 
 ## Requests
 
-A route may accept one `HttpRequest`, one `@Body` parameter and any number of `@PathValue` parameters, in any
-order.
+A route may accept one `HttpRequest`, one `@Body` parameter and any number of `@PathValue` and `@QueryValue`
+parameters, in any order.
+
+### Query values
+
+```java
+@Get("/orders")
+public HttpResponse<byte[]> orders(@QueryValue("status") List<Status> statuses,
+                                   @QueryValue("page") @Default("1") int page,
+                                   @QueryValue("customer") Optional<UUID> customer) { ... }
+```
+
+- A `@QueryValue` can have the types of a path value, or a `List` or `Optional` of one of them.
+- A single value and an `Optional` use the first of several values. A `List` has all of them. Unlike in settings, a comma
+  does not divide a value.
+- An empty value, or one that has only spaces, counts as missing, because a form sends every field. A `List` leaves it
+  out. For a `String` and a `List<String>`, it is a value like any other, so `?name=` does not use the default.
+- A missing value is the `@Default`, an empty `Optional` or an empty `List`. Otherwise the answer is `400` with the text
+  `the query parameter page is missing`. For a value that is not valid, it is `the query parameter page is not valid`, also if there is a
+  default.
+- The compilation checks the text of a default. An `Optional` or a `List` cannot have one, and `@Default` at any
+  other parameter is a compilation error.
+- Mistakes in the path are answered first, then those in the query in the order of the parameters, and then those in
+  the headers `Accept` and `Content-Type` and in the body.
+- A checkbox without a `value` sends `on`, which is not a `boolean`. Give it the value `true`, and the parameter
+  `@Default("false")`.
+
+The fields of a form that is sent with `POST` are in the body, not in the query.
+
+### The complete request
 
 `HttpRequest` provides access to:
 

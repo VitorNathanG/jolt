@@ -45,7 +45,7 @@ final class SettingGenerator {
         defaultText.ifPresentOrElse(code::loadConstant, code::aconst_null);
     }
 
-    private static void loadConstant(CodeBuilder code, Enum<?> constant) {
+    static void loadConstant(CodeBuilder code, Enum<?> constant) {
         ClassDesc type = Bytecode.typeOf(constant.getDeclaringClass());
         code.getstatic(type, constant.name(), type);
     }

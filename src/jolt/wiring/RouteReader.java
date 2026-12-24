@@ -21,8 +21,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import javax.lang.model.SourceVersion;
+import jolt.api.Default;
 import jolt.api.Service;
 import jolt.model.Dependency;
 import jolt.model.Position;
@@ -39,6 +39,8 @@ import jolt.web.PathValue;
 import jolt.web.Post;
 import jolt.web.Produces;
 import jolt.web.Put;
+import jolt.web.QueryValue;
+import jolt.web.spi.RequestValue;
 import jolt.web.spi.RoutePath;
 import jolt.web.spi.RouteSource;
 
@@ -54,7 +56,8 @@ final class RouteReader {
             new RouteAnnotation("PATCH", Patch.class),
             new RouteAnnotation("DELETE", Delete.class));
     /** The annotations of which every parameter has one, except the request. */
-    private static final List<Class<? extends Annotation>> PARAMETERS = List.of(Body.class, PathValue.class);
+    private static final List<Class<? extends Annotation>> PARAMETERS = List.of(Body.class, PathValue.class, QueryValue.class);
+    private static final String VALUE_TYPES = "String, boolean, int, long, double, Duration, URI, UUID or enum";
 
     private record RouteAnnotation(String httpMethod, Class<? extends Annotation> single) {
         /** The annotation that the compiler writes instead if this one is repeated. */
@@ -92,6 +95,7 @@ final class RouteReader {
             if (!routes.isEmpty()) controllers.add(new ControllerModel(bean, positions.startOf(type), routes));
         }
         validateRouteOwnership(ownClasses);
+        rejectDefaultsOutsideRoutes(ownClasses);
         validateUniqueRoutes(controllers);
         return List.copyOf(controllers);
     }
@@ -188,14 +192,19 @@ final class RouteReader {
             List<Class<? extends Annotation>> annotations = PARAMETERS.stream().filter(parameter::has).toList();
             if (parameter.erasure().equals(REQUEST)) {
                 if (!annotations.isEmpty())
-                    errors.add(parameter, "an HttpRequest must not have " + nameOf(annotations.getFirst()));
+                    errors.add(parameter, "an HttpRequest must not have @" + annotations.getFirst().getSimpleName());
+                else if (parameter.has(Default.class)) errors.add(parameter, ConfigurationReader.MISPLACED_DEFAULT);
                 else if (!found.add(HttpRequest.class)) errors.add(parameter, "route methods accept only one HttpRequest");
                 else parameters.add(new ParameterModel.OfRequest());
             } else if (annotations.size() != 1) {
-                errors.add(parameter, "a route parameter must be an HttpRequest, or have exactly one of "
-                        + PARAMETERS.stream().map(RouteReader::nameOf).collect(Collectors.joining(" and ")));
+                errors.add(parameter, "a route parameter must be an HttpRequest, or have exactly one of @Body, @PathValue and"
+                        + " @QueryValue");
             } else if (parameter.has(PathValue.class)) {
                 pathValueOf(parameter, paths).ifPresent(parameters::add);
+            } else if (parameter.has(QueryValue.class)) {
+                queryValueOf(parameter).ifPresent(parameters::add);
+            } else if (parameter.has(Default.class)) {
+                errors.add(parameter, ConfigurationReader.MISPLACED_DEFAULT);
             } else if (!found.add(Body.class)) {
                 errors.add(parameter, "route methods accept only one @Body parameter");
             } else {
@@ -205,25 +214,48 @@ final class RouteReader {
         return List.copyOf(parameters);
     }
 
-    private static String nameOf(Class<? extends Annotation> annotation) { return "@" + annotation.getSimpleName(); }
-
     private Optional<ParameterModel> pathValueOf(CompiledParameter parameter, List<RoutePath> paths) {
-        String name = ((AnnotationValue.OfString) parameter.valueOf(PathValue.class).orElseThrow()).stringValue();
+        String name = parameter.textOf(PathValue.class).orElseThrow();
         List<RoutePath> incomplete = paths.stream().filter(path -> !path.parameters().contains(name)).toList();
         if (!incomplete.isEmpty()) {
             incomplete.forEach(path -> errors.add(parameter, "the path " + path + " has no parameter named " + name));
             return Optional.empty();
         }
-        Optional<ComponentType> type = configurations
-                .typeOf(parameter.type(), parameter.erasure(), parameter.method().owner().binaryName())
-                // A client must not choose files.
-                .filter(found -> found.shape() == Setting.Shape.ONE && found.type() != Setting.Basic.PATH);
-        if (type.isEmpty()) return error(parameter,
-                "a path value must be a String, boolean, int, long, double, Duration, URI, UUID or enum");
-        if (!type.get().constants().map(rules::isAccessible).orElse(true)) return error(parameter,
-                "the enum of a path value must be accessible from the generated module bootstrap");
-        return Optional.of(new ParameterModel.OfValue(name, type.get(), parameter.erasure()));
+        Optional<ComponentType> type = valueTypeOf(parameter).filter(found -> found.shape() == Setting.Shape.ONE);
+        if (type.isEmpty()) return error(parameter, "a path value must be a " + VALUE_TYPES);
+        if (!isAccessible(type.get()))
+            return error(parameter, "the enum of a path value must be accessible from the generated module bootstrap");
+        if (parameter.has(Default.class)) return error(parameter, "a path value cannot have a default");
+        return Optional.of(new ParameterModel.OfValue(RequestValue.Source.PATH, name, type.get(), parameter.erasure(),
+                Optional.empty()));
     }
+
+    private Optional<ParameterModel> queryValueOf(CompiledParameter parameter) {
+        String name = parameter.textOf(QueryValue.class).orElseThrow();
+        if (name.isEmpty()) return error(parameter, "the name of a query value must not be empty");
+        Optional<ComponentType> found = valueTypeOf(parameter);
+        if (found.isEmpty())
+            return error(parameter, "a query value must be a " + VALUE_TYPES + ", or a List or Optional of one of these");
+        ComponentType type = found.get();
+        if (!isAccessible(type))
+            return error(parameter, "the enum of a query value must be accessible from the generated module bootstrap");
+        Optional<String> defaultText = parameter.textOf(Default.class);
+        if (defaultText.isPresent() && type.shape() != Setting.Shape.ONE)
+            return error(parameter, type.shape() == Setting.Shape.LIST ? "a List of query values cannot have a default"
+                    : "an Optional cannot have a default");
+        Optional<String> problem = defaultText.flatMap(text -> type.problemWithDefault(name, text));
+        if (problem.isPresent())
+            return error(parameter, "the default of the query parameter " + name + " " + problem.get());
+        return Optional.of(new ParameterModel.OfValue(RequestValue.Source.QUERY, name, type, parameter.erasure(), defaultText));
+    }
+
+    /** The type of a parameter that a text can have. A client must not choose files, so a Path cannot. */
+    private Optional<ComponentType> valueTypeOf(CompiledParameter parameter) {
+        return configurations.typeOf(parameter.type(), parameter.erasure(), parameter.method().owner().binaryName())
+                .filter(type -> type.type() != Setting.Basic.PATH);
+    }
+
+    private boolean isAccessible(ComponentType type) { return type.constants().map(rules::isAccessible).orElse(true); }
 
     private Optional<ParameterModel> bodyOf(CompiledParameter parameter, CodecModel consumes) {
         Signature type = parameter.type();
@@ -316,6 +348,22 @@ final class RouteReader {
             if (!type.has(Controller.class))
                 type.methods().stream().filter(method -> !routeDeclarations(method).isEmpty())
                         .forEach(method -> errors.add(method, "route methods must belong to a @Controller"));
+    }
+
+    /** Those at parameters of routes are already checked. */
+    private void rejectDefaultsOutsideRoutes(List<CompiledClass> ownClasses) {
+        for (CompiledClass type : ownClasses)
+            type.methods().stream().filter(method -> method.hasOnParameter(Default.class))
+                    .filter(method -> !hasOnlyDefaultsOfComponents(method) && routeDeclarations(method).isEmpty())
+                    .forEach(method -> errors.add(method, ConfigurationReader.MISPLACED_DEFAULT));
+    }
+
+    /** The compiler copies the annotations of the components of a record to its constructor, unless the source has its parameters. */
+    private static boolean hasOnlyDefaultsOfComponents(CompiledMethod method) {
+        if (!method.isCanonicalConstructor()) return false;
+        List<CompiledComponent> components = method.owner().components();
+        return method.parameters().stream().filter(parameter -> parameter.has(Default.class))
+                .allMatch(parameter -> components.get(parameter.index()).has(Default.class));
     }
 
     private void validateUniqueRoutes(List<ControllerModel> controllers) {

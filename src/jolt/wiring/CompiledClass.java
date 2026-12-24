@@ -32,6 +32,11 @@ sealed interface Declaration {
         return find(type).map(annotation -> annotation.elements().getFirst().value());
     }
 
+    /** Like {@link #valueOf}, for an annotation whose element is a String. */
+    default Optional<String> textOf(Class<? extends Annotation> type) {
+        return valueOf(type).map(value -> ((AnnotationValue.OfString) value).stringValue());
+    }
+
     private Optional<java.lang.classfile.Annotation> find(Class<? extends Annotation> type) {
         ClassDesc name = Bytecode.typeOf(type);
         return annotations().stream().filter(annotation -> annotation.classSymbol().equals(name)).findFirst();
@@ -197,6 +202,20 @@ record CompiledMethod(CompiledClass owner, MethodModel file, int index, int coun
     MethodSignature signature() {
         return file.findAttribute(Attributes.signature()).map(attribute -> attribute.asMethodSignature())
                 .orElseGet(() -> MethodSignature.of(file.methodTypeSymbol()));
+    }
+
+    /** Whether a parameter that a source declares has the annotation. */
+    boolean hasOnParameter(Class<? extends Annotation> type) {
+        ClassDesc name = Bytecode.typeOf(type);
+        return file.findAttribute(Attributes.runtimeInvisibleParameterAnnotations()).stream()
+                .flatMap(attribute -> attribute.parameterAnnotations().stream()).flatMap(List::stream)
+                .anyMatch(annotation -> annotation.classSymbol().equals(name));
+    }
+
+    /** Whether it is the constructor with the components of a record. */
+    boolean isCanonicalConstructor() {
+        return owner.isRecord() && name().equals(ConstantDescs.INIT_NAME) && file.methodTypeSymbol().parameterList()
+                .equals(owner.components().stream().map(CompiledComponent::erasure).toList());
     }
 
     /** Must not be used for an inner class or an enum, whose constructors have parameters that no source declares. */

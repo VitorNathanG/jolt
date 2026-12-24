@@ -17,11 +17,11 @@ final class NegotiatedBodies implements Bodies {
     public Object decode(HttpRequest request, BodyCodec codec, Type targetType) {
         String contentType = request.headers().first("Content-Type").orElse("");
         if (!codec.supports(contentType))
-            throw new RequestFailure(HttpResponse.text(415, "unsupported media type\n"));
+            throw new RequestFailure(415, "unsupported media type");
         try {
             return codec.decode(request.body(), contentType, targetType);
         } catch (BodyDecodeException e) {
-            throw new RequestFailure(HttpResponse.text(400, "bad request\n"));
+            throw new RequestFailure(400, "bad request");
         }
     }
 
@@ -29,7 +29,7 @@ final class NegotiatedBodies implements Bodies {
     public HttpResponse<byte[]> encode(HttpRequest request, RouteCall route, BodyCodec codec, Type sourceType)
             throws Throwable {
         if (!accepts(request, codec.mediaType()))
-            throw new RequestFailure(HttpResponse.text(406, "not acceptable\n"));
+            throw new RequestFailure(406, "not acceptable");
         HttpResponse<?> response = route.invoke();
         byte[] encoded = codec.encode(response.body(), codec.mediaType(), sourceType);
         if (encoded == null) throw new IllegalStateException("body codec returned null bytes");
@@ -103,10 +103,4 @@ final class NegotiatedBodies implements Bodies {
     }
 
     private record MediaType(String base, Map<String, String> parameters) {}
-
-    static final class RequestFailure extends RuntimeException {
-        private final HttpResponse<byte[]> response;
-        private RequestFailure(HttpResponse<byte[]> response) { this.response = response; }
-        HttpResponse<byte[]> response() { return response; }
-    }
 }

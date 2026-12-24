@@ -7,6 +7,7 @@ import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import jolt.web.spi.Bodies;
 import jolt.web.spi.HttpHandler;
+import jolt.web.spi.RequestValue;
 import jolt.web.spi.RouteRegistry;
 import jolt.web.spi.RouteSource;
 import jolt.web.spi.TypeRef;
@@ -28,7 +29,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -43,6 +43,7 @@ final class RouteGenerator {
     private static final ClassDesc CALL = Bytecode.typeOf(Bodies.RouteCall.class);
     /** The virtual machine allows 255 arguments. The constructor also has the new object and the controller. */
     private static final int MAXIMUM_CODECS = 253;
+    private static final ClassDesc VALUE = Bytecode.typeOf(RequestValue.class);
     private static final ClassDesc VALUES = ConstantDescs.CD_Object.arrayType();
     private static final MethodTypeDesc HANDLE = MethodTypeDesc.of(RESPONSE, REQUEST, BODIES, VALUES);
 
@@ -161,22 +162,25 @@ final class RouteGenerator {
             for (int index = 0; index < routes.size(); index++) {
                 RouteModel route = routes.get(index);
                 code.aload(1).loadConstant(route.httpMethod()).loadConstant(route.path().toString());
-                loadSettings(code, route.values());
+                loadRequestValues(code, route.values());
                 code.aload(0);
                 Bytecode.lambda(code, HttpHandler.class, "handle", HANDLE, handler("handle" + index), HANDLE, self);
                 code.invokeinterface(Bytecode.typeOf(RouteRegistry.class), "route",
                         MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, ConstantDescs.CD_String,
-                                SettingGenerator.SETTING.arrayType(), Bytecode.typeOf(HttpHandler.class)));
+                                VALUE.arrayType(), Bytecode.typeOf(HttpHandler.class)));
             }
             code.return_();
         }
 
-        private void loadSettings(CodeBuilder code, List<ParameterModel.OfValue> values) {
-            code.loadConstant(values.size()).anewarray(SettingGenerator.SETTING);
+        private void loadRequestValues(CodeBuilder code, List<ParameterModel.OfValue> values) {
+            code.loadConstant(values.size()).anewarray(VALUE);
             for (int index = 0; index < values.size(); index++) {
                 ParameterModel.OfValue value = values.get(index);
-                SettingGenerator.load(code.dup().loadConstant(index), value.name(), value.type(), Optional.empty());
-                code.aastore();
+                code.dup().loadConstant(index).new_(VALUE).dup();
+                SettingGenerator.loadConstant(code, value.source());
+                SettingGenerator.load(code, value.name(), value.type(), value.defaultText());
+                code.invokespecial(VALUE, ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
+                        Bytecode.typeOf(RequestValue.Source.class), SettingGenerator.SETTING)).aastore();
             }
         }
 

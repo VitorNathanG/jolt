@@ -1,7 +1,6 @@
 package jolt.wiring;
 
 import java.lang.annotation.Annotation;
-import java.lang.classfile.AnnotationValue;
 import java.lang.classfile.Signature;
 import java.lang.classfile.Signature.ClassTypeSig;
 import java.lang.classfile.Signature.TypeArg;
@@ -21,7 +20,6 @@ import javax.lang.model.SourceVersion;
 import jolt.api.Config;
 import jolt.api.Default;
 import jolt.api.Service;
-import jolt.config.SettingConverter;
 import jolt.config.VariableName;
 import jolt.model.SettingModel;
 import jolt.spi.Setting;
@@ -35,6 +33,7 @@ final class ConfigurationReader {
     /** The JVM sets properties that begin with these, some of them only on some machines. */
     private static final Set<String> JVM_PREFIXES = Set.of("file", "ftp", "http", "https", "java", "jdk", "line", "native",
             "os", "path", "stderr", "stdin", "stdout", "sun", "user");
+    static final String MISPLACED_DEFAULT = "@Default needs a record with @Config or a query value of a route";
     private static final String FRAMEWORK_VARIABLES = "JOLT_";
     private static final ClassDesc OPTIONAL = Bytecode.typeOf(Optional.class);
     private static final Map<ClassDesc, Basic> OBJECTS = Map.of(ConstantDescs.CD_String, Basic.STRING,
@@ -73,7 +72,7 @@ final class ConfigurationReader {
 
     private void rejectDefaults(CompiledClass type) {
         type.components().stream().filter(component -> component.has(Default.class))
-                .forEach(component -> errors.add(component, "@Default needs a record with @Config"));
+                .forEach(component -> errors.add(component, MISPLACED_DEFAULT));
     }
 
     private Optional<String> problemWith(CompiledClass type) {
@@ -88,7 +87,7 @@ final class ConfigurationReader {
         if (rules.isSubtype(type.type(), Bytecode.typeOf(RouteSource.class), type.binaryName()))
             return Optional.of("a configuration record cannot implement " + RouteSource.class.getName());
         return rules.problemWithSupertypes(type)
-                .or(() -> problemWithPrefix(textOf(type, Config.class).orElseThrow()));
+                .or(() -> problemWithPrefix(type.textOf(Config.class).orElseThrow()));
     }
 
     private static Optional<String> problemWithPrefix(String prefix) {
@@ -100,7 +99,7 @@ final class ConfigurationReader {
     }
 
     private Optional<ConfigurationModel> read(CompiledClass type) {
-        String prefix = textOf(type, Config.class).orElseThrow();
+        String prefix = type.textOf(Config.class).orElseThrow();
         List<ComponentModel> components = type.components().stream()
                 .flatMap(component -> read(component, prefix + "." + component.name()).stream()).toList();
         return components.size() < type.components().size() ? Optional.empty()
@@ -118,11 +117,10 @@ final class ConfigurationReader {
         Optional<CompiledClass> constants = type.constants();
         if (constants.isPresent() && !rules.isAccessible(constants.get()))
             return error(component, "the enum of a setting must be accessible from the generated module bootstrap");
-        Optional<String> defaultText = textOf(component, Default.class);
+        Optional<String> defaultText = component.textOf(Default.class);
         if (defaultText.isPresent() && type.shape() == Shape.OPTIONAL)
             return error(component, "an Optional cannot have a default");
-        Optional<String> problem = defaultText.flatMap(text -> SettingConverter.problemWithDefault(
-                type.settingOf(component.name()), text, constants.map(CompiledClass::enumConstants).orElse(List.of())));
+        Optional<String> problem = defaultText.flatMap(text -> type.problemWithDefault(component.name(), text));
         if (problem.isPresent()) return error(component, "the default of " + key + " " + problem.get());
         return Optional.of(new ComponentModel(component.name(), type, component.erasure(), defaultText,
                 new SettingModel(key, variable, positions.nameOf(component))));
@@ -165,9 +163,5 @@ final class ConfigurationReader {
         return declared.isEnum() ? Optional.of(new ComponentType(
                 new Setting.Constants(declared.binaryName(), () -> { throw new IllegalStateException("not loaded"); }),
                 Optional.of(declared), shape)) : Optional.empty();
-    }
-
-    private static Optional<String> textOf(Declaration declaration, Class<? extends Annotation> annotation) {
-        return declaration.valueOf(annotation).map(value -> ((AnnotationValue.OfString) value).stringValue());
     }
 }

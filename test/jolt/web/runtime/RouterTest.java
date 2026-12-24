@@ -14,6 +14,8 @@ import jolt.spi.Setting.Shape;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
+import jolt.web.spi.RequestValue;
+import jolt.web.spi.RequestValue.Source;
 import jolt.web.spi.RoutePath;
 import jolt.web.spi.RouteRegistry;
 import jolt.web.spi.RouteSource;
@@ -29,8 +31,9 @@ class RouterTest {
         public void register(RouteRegistry registry) {
             for (String route : routes) {
                 String[] parts = route.split(" ", 2);
-                Setting[] values = RoutePath.of(parts[1]).parameters().stream()
-                        .map(name -> Setting.of(name, Basic.STRING, Shape.ONE, null)).toArray(Setting[]::new);
+                RequestValue[] values = RoutePath.of(parts[1]).parameters().stream()
+                        .map(name -> new RequestValue(Source.PATH, Setting.of(name, Basic.STRING, Shape.ONE, null)))
+                        .toArray(RequestValue[]::new);
                 registry.route(parts[0], parts[1], values,
                         (_, _, arguments) -> HttpResponse.text(200, route + " " + Arrays.toString(arguments)));
             }

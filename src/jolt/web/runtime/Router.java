@@ -8,13 +8,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import jolt.config.SettingConverter;
 import jolt.spi.ApplicationObjects;
-import jolt.spi.Setting;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import jolt.web.spi.Bodies;
 import jolt.web.spi.HttpHandler;
+import jolt.web.spi.RequestValue;
 import jolt.web.spi.RoutePath;
 import jolt.web.spi.RouteSource;
 
@@ -50,23 +49,20 @@ public final class Router {
         Optional<Match> match = find(method, segments);
         if (match.isEmpty()) {
             List<String> allowed = METHOD_ORDER.stream().filter(other -> find(other, segments).isPresent()).toList();
-            return allowed.isEmpty() ? notFound()
+            return allowed.isEmpty() ? RequestValues.unknownPath().response()
                     : HttpResponse.text(405, "method not allowed\n").header("Allow", String.join(", ", allowed));
         }
         RegisteredRoute route = match.get().route();
-        Optional<Object[]> values = route.convert(match.get().texts());
-        if (values.isEmpty()) return notFound();
         try {
-            HttpResponse<byte[]> response = route.handler().handle(request, bodies, values.get());
+            Object[] values = RequestValues.convert(route.values(), route.path(), match.get().texts(), request);
+            HttpResponse<byte[]> response = route.handler().handle(request, bodies, values);
             if (response == null || response.body() == null)
                 throw new IllegalStateException("route returned a null raw response or body");
             return response;
-        } catch (NegotiatedBodies.RequestFailure failure) {
+        } catch (RequestFailure failure) {
             return failure.response();
         }
     }
-
-    private static HttpResponse<byte[]> notFound() { return HttpResponse.text(404, "not found\n"); }
 
     /** The routes of GET also answer HEAD. */
     private Optional<Match> find(String method, List<String> segments) {
@@ -77,17 +73,5 @@ public final class Router {
     /** A route with the texts of the parameters of its path. */
     private record Match(RegisteredRoute route, List<String> texts) {}
 
-    private record RegisteredRoute(String module, RoutePath path, Setting[] values, HttpHandler handler) {
-        /** The arguments of the handler, or nothing if a text is not valid for the type of its value. */
-        Optional<Object[]> convert(List<String> texts) {
-            List<String> names = path.parameters();
-            Object[] converted = new Object[values.length];
-            for (int index = 0; index < values.length; index++) {
-                Optional<?> value = SettingConverter.convert(values[index].type(), texts.get(names.indexOf(values[index].name())));
-                if (value.isEmpty()) return Optional.empty();
-                converted[index] = value.get();
-            }
-            return Optional.of(converted);
-        }
-    }
+    private record RegisteredRoute(String module, RoutePath path, RequestValue[] values, HttpHandler handler) {}
 }
