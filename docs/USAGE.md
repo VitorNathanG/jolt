@@ -880,14 +880,10 @@ return HttpResponse.text(200, "created")
 
 ## Typed Bodies
 
-Use a DI-managed `BodyCodec` service to decode typed request bodies and encode
-typed response bodies. Select codecs with `@Consumes` and `@Produces` on a
-controller or route method.
+A route receives and returns its own types as JSON:
 
 ```java
 @Controller
-@Consumes(ItemCodec.class)
-@Produces(ItemCodec.class)
 public final class ItemController {
     @Post("/items")
     public HttpResponse<Item> create(@Body CreateItem input) {
@@ -896,17 +892,27 @@ public final class ItemController {
 }
 ```
 
-The codec class must implement `BodyCodec` and be registered as a Jolt service.
-Jolt passes complete type information to the codec, including generic payloads
-such as `List<Item>`.
+Jolt generates the conversion for [these types](#your-own-types). A type that it cannot convert is an error of the compilation.
 
-An application writes the `BodyCodec` for its own types, for JSON with [`jolt.json`](#json).
+- `@Body String` and `@Body byte[]` receive the body as it is, and `HttpResponse<byte[]>` returns one as it is. Without
+  `@Produces`, an `HttpResponse<String>` is an error. Return `HttpResponse.text` instead. For a response that never has a body, use
+  `HttpResponse<byte[]>` with an empty array, because `HttpResponse<Void>` is an error too.
+- The request needs the `Content-Type` `application/json`. Its parameters are ignored, and the text is always read as UTF-8. The
+  response has `application/json; charset=utf-8`, which replaces a `Content-Type` of the route.
+- A body can be `null` with the status 204, 205 or any from 300. The response then has no body and no `Content-Type`, unless the route
+  sets one. With any other status, `null` is answered with `500`, so that a forgotten value does not look like a success.
+- A value that cannot be written, such as a record with `null`, is answered with `500`, and the log has its place.
 
-Typed body handling can return:
+A `BodyCodec` converts other formats or types. It is a service, which `@Consumes` selects for requests and `@Produces` for responses, on
+a route or for all routes of a controller. If only one of them is there, the other side is JSON. The codec gets the complete type, such
+as `List<Item>`. [An example](#values-of-any-form) uses `jolt.json`.
 
-- `400 Bad Request` when a codec rejects malformed input.
-- `406 Not Acceptable` when the response format does not satisfy `Accept`.
-- `415 Unsupported Media Type` when the request `Content-Type` is unsupported.
+Mistakes in requests with typed bodies are answered without calling the route:
+
+- `400 Bad Request` for a body that cannot be converted. For generated JSON, the text of the answer has the place and the reason, such as
+  `line 1, column 9, name: expected a string`, but no part of the body.
+- `406 Not Acceptable` if the format of the response does not satisfy `Accept`.
+- `415 Unsupported Media Type` if the `Content-Type` of the request is not supported.
 
 ## JSON
 
@@ -915,7 +921,8 @@ converts texts whose form is not known.
 
 ### Your own types
 
-A service or controller gets a `JsonCodec` with a constructor parameter. Jolt generates its code when it compiles the module:
+[Routes](#typed-bodies) convert their bodies by themselves. For other JSON, a service or controller gets a `JsonCodec` with a constructor
+parameter. Jolt generates its code when it compiles the module:
 
 ```java
 public record Item(String name, int count, Optional<String> note) {}
@@ -949,7 +956,7 @@ less. The whole text is in memory. Several threads can use a codec at the same t
 | `JsonValue` | any value |
 | `Optional<X>`, only as the type of a component | the value, or no member |
 
-Any other type is an error of the compilation at the parameter, which names the component that has it. A record can contain
+Any other type is an error of the compilation at the parameter or route, which names the component that has it. A record can contain
 itself only in a `List`, a `Map` or an `Optional`. Type arguments can have at most 20 levels and
 1000 parts, and a module can convert at most 10,000 different records.
 
@@ -1030,7 +1037,6 @@ public HttpResponse<Item> doubled(@Body Item item) {
   this, because a `List<JsonObject>` is not a `List<JsonValue>`.
 - `members.get(name)` is Java's `null` for a missing member, and a `JsonNull` for one with the value `null`.
 - An object keeps the order of its map. `Map.of` has no fixed order, so use a `LinkedHashMap`.
-- A route without a codec can return `HttpResponse.json(Json.write(value))`.
 
 ### What is accepted
 
@@ -1318,6 +1324,5 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - [Libraries](#libraries) are downloaded only from Maven Central. Others must be placed by hand.
 - Dependency injection supports singleton beans.
 - A path parameter is a whole segment. There are no patterns, and no parameter for the rest of a path.
-- Routes do not use a [`JsonCodec`](#your-own-types) by themselves. A `BodyCodec` of the application can call it.
 - Jolt has no configuration profiles, persistence, security, or state
   migration facilities.

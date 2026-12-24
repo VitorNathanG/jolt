@@ -1,5 +1,6 @@
 package jolt.wiring;
 
+import jolt.json.JsonCodec;
 import jolt.model.Dependency;
 import jolt.model.ModuleModel;
 import jolt.web.BodyCodec;
@@ -38,6 +39,7 @@ final class RouteGenerator {
     private static final ClassDesc RESPONSE = Bytecode.typeOf(HttpResponse.class);
     private static final ClassDesc BODIES = Bytecode.typeOf(Bodies.class);
     private static final ClassDesc CODEC = Bytecode.typeOf(BodyCodec.class);
+    private static final ClassDesc JSON_CODEC = Bytecode.typeOf(JsonCodec.class);
     private static final ClassDesc TYPE = Bytecode.typeOf(Type.class);
     private static final ClassDesc TYPE_REF = Bytecode.typeOf(TypeRef.class);
     private static final ClassDesc CALL = Bytecode.typeOf(Bodies.RouteCall.class);
@@ -49,17 +51,19 @@ final class RouteGenerator {
 
     private final String module;
     private final List<ControllerModel> controllers;
+    private final JsonGenerator json;
     private final GeneratedClasses classes;
     /** The generated class for each type that no class represents, by its signature. */
     private final Map<String, ClassDesc> types = new LinkedHashMap<>();
 
-    RouteGenerator(String module, List<ControllerModel> controllers, GeneratedClasses classes) {
+    RouteGenerator(String module, List<ControllerModel> controllers, JsonGenerator json, GeneratedClasses classes) {
         this.module = module;
         this.controllers = controllers;
+        this.json = json;
         this.classes = classes;
     }
 
-    /** Each depends on its controller and the codecs of its routes, and implements nothing that others can ask for. */
+    /** Each depends on its controller and the codecs that the annotations of its routes name, and implements nothing that others can ask for. */
     List<ConstructedObject> objects() {
         List<ConstructedObject> objects = new ArrayList<>();
         for (ControllerModel controller : controllers) {
@@ -77,11 +81,8 @@ final class RouteGenerator {
     void addClasses() {
         for (ControllerModel controller : controllers)
             for (RouteModel route : controller.routes())
-                Stream.concat(route.parameters().stream()
-                                        .filter(ParameterModel.OfBody.class::isInstance).map(ParameterModel.OfBody.class::cast)
-                                        .filter(body -> body.kind() == BodyKind.TYPED).map(ParameterModel.OfBody::type),
-                                Stream.ofNullable(route.responseBodyType()))
-                        .flatMap(type -> type.signature().stream())
+                route.conversions().filter(BodyConversion.ByCodec.class::isInstance)
+                        .flatMap(conversion -> ((BodyConversion.ByCodec) conversion).type().signature().stream())
                         .forEach(this::addType);
         for (int index = 0; index < controllers.size(); index++) {
             ControllerRoutes routes = new ControllerRoutes(ClassDesc.of(className(index)), controllers.get(index));
@@ -139,7 +140,7 @@ final class RouteGenerator {
                             ClassFile.ACC_PUBLIC, this::register);
             for (int index = 0; index < routes.size(); index++) {
                 RouteModel route = routes.get(index);
-                if (route.responseBodyType() == null) {
+                if (route.response() instanceof BodyConversion.Raw) {
                     addHandler(type, "handle" + index, code -> call(code, route));
                 } else {
                     String call = "call" + index;
@@ -199,9 +200,19 @@ final class RouteGenerator {
             code.aload(2).aload(1).aload(0).aload(1).aload(2).aload(3);
             Bytecode.lambda(code, Bodies.RouteCall.class, "invoke", MethodTypeDesc.of(RESPONSE), handler(call),
                     MethodTypeDesc.of(RESPONSE), self, REQUEST, BODIES, VALUES);
-            loadCodec(code, route.producesCodec());
-            loadType(code, route.responseBodyType());
-            code.invokeinterface(BODIES, "encode", MethodTypeDesc.of(RESPONSE, REQUEST, CALL, CODEC, TYPE)).areturn();
+            switch (route.response()) {
+                case BodyConversion.ByCodec(CodecModel codec, BodyType type) -> {
+                    loadCodec(code, codec);
+                    loadType(code, type);
+                    code.invokeinterface(BODIES, "encode", MethodTypeDesc.of(RESPONSE, REQUEST, CALL, CODEC, TYPE));
+                }
+                case BodyConversion.AsJson(JsonType type) -> {
+                    json.loadCodec(code, type);
+                    code.invokeinterface(BODIES, "writeJson", MethodTypeDesc.of(RESPONSE, REQUEST, CALL, JSON_CODEC));
+                }
+                case BodyConversion.Raw _ -> throw new IllegalStateException("a raw response is not converted");
+            }
+            code.areturn();
         }
 
         private void call(CodeBuilder code, RouteModel route) {
@@ -219,19 +230,26 @@ final class RouteGenerator {
                 case ParameterModel.OfRequest _ -> code.aload(1);
                 case ParameterModel.OfValue value -> Bytecode.cast(
                         code.aload(3).loadConstant(route.values().indexOf(value)).aaload(), value.erasure());
-                case ParameterModel.OfBody body -> loadBody(code, body, route.consumesCodec());
+                case ParameterModel.OfBody body -> loadBody(code, body);
             }
         }
 
-        private void loadBody(CodeBuilder code, ParameterModel.OfBody body, CodecModel consumes) {
-            switch (body.kind()) {
-                case BYTES -> code.aload(1).invokevirtual(REQUEST, "body", MethodTypeDesc.of(body.erasure()));
-                case TEXT -> code.aload(1).invokevirtual(REQUEST, "bodyText", MethodTypeDesc.of(ConstantDescs.CD_String));
-                case TYPED -> {
+        private void loadBody(CodeBuilder code, ParameterModel.OfBody body) {
+            switch (body.conversion()) {
+                case BodyConversion.Raw.BYTES -> code.aload(1).invokevirtual(REQUEST, "body", MethodTypeDesc.of(body.erasure()));
+                case BodyConversion.Raw.TEXT ->
+                        code.aload(1).invokevirtual(REQUEST, "bodyText", MethodTypeDesc.of(ConstantDescs.CD_String));
+                case BodyConversion.ByCodec(CodecModel codec, BodyType type) -> {
                     code.aload(2).aload(1);
-                    loadCodec(code, consumes);
-                    loadType(code, body.type());
+                    loadCodec(code, codec);
+                    loadType(code, type);
                     code.invokeinterface(BODIES, "decode", MethodTypeDesc.of(ConstantDescs.CD_Object, REQUEST, CODEC, TYPE));
+                    Bytecode.cast(code, body.erasure());
+                }
+                case BodyConversion.AsJson(JsonType type) -> {
+                    code.aload(2).aload(1);
+                    json.loadCodec(code, type);
+                    code.invokeinterface(BODIES, "readJson", MethodTypeDesc.of(ConstantDescs.CD_Object, REQUEST, JSON_CODEC));
                     Bytecode.cast(code, body.erasure());
                 }
             }

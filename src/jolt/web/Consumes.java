@@ -5,7 +5,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** Selects the DI-managed codec used to decode a typed request body. */
+/** Selects the DI-managed codec used to decode a typed request body, instead of the generated one for JSON. */
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.CLASS)
 public @interface Consumes {

@@ -246,8 +246,6 @@ is a parameter, which a method receives with `@PathValue("id") long id`. Likewis
 
 ```java
 @Post("/users")
-@Consumes(UserCodec.class)
-@Produces(UserCodec.class)
 public HttpResponse<User> create(HttpRequest request, @Body CreateUser input) {
     return HttpResponse.ok(new User(input.name()))
             .status(201)
@@ -255,12 +253,14 @@ public HttpResponse<User> create(HttpRequest request, @Body CreateUser input) {
 }
 ```
 
-`@Consumes` and `@Produces` may also be controller defaults. Their codec class
-must be a DI-managed service implementing `BodyCodec`. Generated wiring passes
+Jolt generates the code that converts both bodies from and to JSON. Another request format or an unsupported
+`Accept` header produces `415` or `406`, and a body that does not fit the type `400` with the place of the mistake.
+
+`@Consumes(UserCodec.class)` and `@Produces(UserCodec.class)` select another conversion, on a route or as the default of its
+controller. The class must be a DI-managed service implementing `BodyCodec`. Generated wiring passes
 the codec raw bytes, the media type, and the complete `java.lang.reflect.Type`,
 so parameterized payloads such as `HttpResponse<List<User>>` retain their type
-arguments. Content negotiation failures produce `415` or `406`, and a
-`BodyDecodeException` produces `400`.
+arguments. A `BodyDecodeException` produces `400`.
 
 `HttpResponse<T>` is immutable and fluent. Existing `text`, `json`, `html`, and
 raw-byte helpers remain available when the application has already encoded the
@@ -291,7 +291,7 @@ return context -> {
 ```
 
 For the routes of its controller, `web` also has a generated class. The bootstrap
-declares it as one more object, which receives the controller and its codecs:
+declares it as one more object, which receives the controller and the `BodyCodec` services that its annotations name:
 
 ```java
 context.declare("web.JoltModuleBootstrap$JoltRoutes0",
@@ -465,7 +465,6 @@ Jolt is available under the [MIT License](LICENSE).
 - Libraries are downloaded only from Maven Central. Others must be placed by hand.
 - Only singleton services are supported.
 - A path parameter is always a whole segment.
-- Routes do not use the generated JSON codecs by themselves. A `BodyCodec` of the application can call them.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a
   lambda to a method body recreates the module.
 - Tier 1 does not recompute stored values. After an edit to a method or lambda

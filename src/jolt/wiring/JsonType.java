@@ -19,7 +19,12 @@ sealed interface JsonType {
     /** The erasure. */
     ClassDesc type();
 
-    record Basic(BasicJson basic, ClassDesc type) implements JsonType {}
+    /** The type of the objects that a codec converts. */
+    default JsonType boxed() { return this; }
+
+    record Basic(BasicJson basic, ClassDesc type) implements JsonType {
+        @Override public JsonType boxed() { return type.isPrimitive() ? new Basic(basic, Bytecode.wrapperOf(type)) : this; }
+    }
 
     record OfEnum(ClassDesc type) implements JsonType {}
 

@@ -20,7 +20,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
@@ -158,8 +157,7 @@ record ControllerModel(BeanModel bean, Position position, List<RouteModel> route
     /** The codecs of the routes without repetition, in the order of their first use. */
     Collection<CodecModel> codecs() {
         Map<ClassDesc, CodecModel> codecs = new LinkedHashMap<>();
-        routes.stream().flatMap(route -> Stream.of(route.consumesCodec(), route.producesCodec()))
-                .filter(Objects::nonNull)
+        routes.stream().flatMap(route -> route.codecs().stream())
                 .forEach(codec -> codecs.merge(codec.type(), codec, FIRST_IN_SOURCE));
         return codecs.values();
     }
@@ -168,10 +166,19 @@ record ControllerModel(BeanModel bean, Position position, List<RouteModel> route
 /** A codec, and the dependency at the annotation that names it. */
 record CodecModel(ClassDesc type, Dependency dependency) {}
 
-/** The codecs and the response body type are null if the route needs none. */
+/** A route with the codecs that its annotations name, also if it does not need them. */
 record RouteModel(String httpMethod, RoutePath path, String method, boolean isStatic, List<ParameterModel> parameters,
-                  CodecModel consumesCodec, CodecModel producesCodec, BodyType responseBodyType) {
-    RouteModel { parameters = List.copyOf(parameters); }
+                  BodyConversion response, List<CodecModel> codecs) {
+    RouteModel {
+        parameters = List.copyOf(parameters);
+        codecs = List.copyOf(codecs);
+    }
+
+    /** How the bodies of the request and of the response are converted. */
+    Stream<BodyConversion> conversions() {
+        return Stream.concat(parameters.stream().filter(ParameterModel.OfBody.class::isInstance)
+                .map(parameter -> ((ParameterModel.OfBody) parameter).conversion()), Stream.of(response));
+    }
 
     /** The parameters that receive a converted value, in their order. */
     List<ParameterModel.OfValue> values() {
@@ -188,16 +195,22 @@ sealed interface ParameterModel {
         @Override public ClassDesc erasure() { return Bytecode.typeOf(HttpRequest.class); }
     }
 
-    record OfBody(BodyKind kind, BodyType type) implements ParameterModel {
-        @Override public ClassDesc erasure() { return type.erasure(); }
-    }
+    record OfBody(ClassDesc erasure, BodyConversion conversion) implements ParameterModel {}
 
     /** The converted value with this name in a part of the request. */
     record OfValue(RequestValue.Source source, String name, ComponentType type, ClassDesc erasure,
                    Optional<String> defaultText) implements ParameterModel {}
 }
 
-enum BodyKind { BYTES, TEXT, TYPED }
+/** What happens between the bytes of a body and the value of a route. */
+sealed interface BodyConversion {
+    enum Raw implements BodyConversion { BYTES, TEXT }
+
+    record ByCodec(CodecModel codec, BodyType type) implements BodyConversion {}
+
+    /** Uses generated code. */
+    record AsJson(JsonType type) implements BodyConversion {}
+}
 
 /** The type of a value, with its signature in class files if a class cannot represent it completely. */
 record BodyType(ClassDesc erasure, Optional<Signature.RefTypeSig> signature) {}

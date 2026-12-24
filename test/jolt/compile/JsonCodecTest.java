@@ -661,7 +661,7 @@ class JsonCodecTest {
         String type = "List<".repeat(21) + "String" + ">".repeat(21);
         List<String> errors = compile("@Service public static class First { public First(JsonCodec<" + type + "> x) {} }").errors();
         assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains("error: the type argument cannot be converted from and to JSON:"
+        assertTrue(errors.getFirst().contains("error: the type cannot be converted from and to JSON:"
                 + " type arguments can have at most 20 levels and 1000 parts"), errors::toString);
     }
 

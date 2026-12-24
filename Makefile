@@ -26,8 +26,8 @@ PACKAGE_EDGES := \
   jolt.reload:jolt.compile jolt.reload:jolt.config jolt.reload:jolt.library jolt.reload:jolt.lifecycle jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
   jolt.reload:jolt.spi \
   jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \
-  jolt.web.runtime:jolt.config jolt.web.runtime:jolt.spi jolt.web.runtime:jolt.web jolt.web.runtime:jolt.web.spi \
-  jolt.web.spi:jolt.spi jolt.web.spi:jolt.web \
+  jolt.web.runtime:jolt.config jolt.web.runtime:jolt.json jolt.web.runtime:jolt.spi jolt.web.runtime:jolt.web jolt.web.runtime:jolt.web.spi \
+  jolt.web.spi:jolt.json jolt.web.spi:jolt.spi jolt.web.spi:jolt.web \
   jolt.wiring:jolt.api jolt.wiring:jolt.cache jolt.wiring:jolt.config jolt.wiring:jolt.json jolt.wiring:jolt.model jolt.wiring:jolt.source jolt.wiring:jolt.spi jolt.wiring:jolt.web \
   jolt.wiring:jolt.web.spi
 

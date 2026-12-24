@@ -175,7 +175,7 @@ public final class HttpHost {
             if (body == null) throw new IllegalStateException("raw HTTP response body must not be null");
             response.headers().asMap().forEach((name, values) ->
                     exchange.getResponseHeaders().put(name, new ArrayList<>(values)));
-            if (!exchange.getResponseHeaders().containsKey("Content-Type"))
+            if (body.length > 0 && !exchange.getResponseHeaders().containsKey("Content-Type"))
                 exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
             if (!exchange.getResponseHeaders().containsKey("Cache-Control"))
                 exchange.getResponseHeaders().set("Cache-Control", "no-store");

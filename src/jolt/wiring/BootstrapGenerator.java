@@ -57,7 +57,7 @@ final class BootstrapGenerator {
                        Map<JsonType.OfRecord, List<JsonComponent>> jsonRecords) {
         this.name = ModuleModel.bootstrapOf(module);
         this.json = new JsonGenerator(module, jsonRecords, classes);
-        this.routes = new RouteGenerator(module, controllers, classes);
+        this.routes = new RouteGenerator(module, controllers, json, classes);
         this.objects = Stream.of(configurations.stream(), resources.stream(), beans.stream().map(BeanModel::object),
                 routes.objects().stream()).<GeneratedObject>flatMap(part -> part).toList();
         this.model = new ModuleModel(module, objects.stream().map(GeneratedObject::model).toList());

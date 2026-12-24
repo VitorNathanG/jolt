@@ -58,7 +58,7 @@ nor the recreation of a module.
 
 ### Programming model
 
-- [ ] Use the generated JSON codecs for typed bodies of routes without a codec of the application.
+- [ ] Use records and the generated JSON in the demo.
 - [ ] Design typed exception-to-response mapping, including mapper specificity,
   inheritance, fallback behavior, ownership, and mapper failure.
 - [ ] Design middleware and interceptors, including cross-module ordering,

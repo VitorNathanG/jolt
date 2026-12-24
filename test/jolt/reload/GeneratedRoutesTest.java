@@ -1,10 +1,13 @@
 package jolt.reload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import jolt.json.JsonException;
+import jolt.json.JsonWriteException;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
@@ -247,6 +250,143 @@ class GeneratedRoutesTest extends EngineTest {
         }
     }
 
+    private static final Map<String, List<String>> JSON = Map.of("Content-Type", List.of("application/json"));
+
+    /** Each route returns the body that it receives, or a value made from it. */
+    @Test
+    void typedBodiesAreJsonWithoutACodecOfTheApplication() throws Throwable {
+        write("base/Item.java", "package base; public record Item(String name, java.util.Optional<Level> level) { public enum Level { LOW } }");
+        write("web/Web.java", """
+                package web;
+                import base.Item;
+                import java.util.*;
+                import jolt.json.JsonValue;
+                import jolt.web.*;
+                @Controller public class Web {
+                    @Post("/items") public HttpResponse<List<Item>> items(@Body List<Item> body) {
+                        return HttpResponse.ok(body.reversed()).status(201).header("X-Size", "" + body.size())
+                                .header("Content-Type", "text/plain");
+                    }
+                    @Post("/level") public static HttpResponse<Item.Level> level(@Body Item body) { return HttpResponse.ok(body.level().get()); }
+                    @Post("/sum/{a}") public HttpResponse<Long> sum(@PathValue("a") long a, @Body long body, @QueryValue("b") int b) {
+                        return HttpResponse.ok(a + body + b);
+                    }
+                    @Post("/half") public HttpResponse<Double> half(@Body Integer body) { return HttpResponse.ok(body / 2.0); }
+                    @Post("/not") public HttpResponse<Boolean> not(@Body boolean body) { return HttpResponse.ok(!body); }
+                    @Post("/value") public HttpResponse<JsonValue> value(@Body JsonValue body) { return HttpResponse.ok(body); }
+                    @Post("/text") public HttpResponse<Map<String, String>> text(@Body String body) {
+                        return HttpResponse.ok(Map.of("text", body));
+                    }
+                }
+                """);
+        engine.initialize();
+
+        HttpResponse<byte[]> items = answer("POST", "/items", "[{\"name\":\"a\",\"level\":\"LOW\"}, {\"name\":\"é\"}]", Map.of(), JSON);
+        assertEquals("201 [{\"name\":\"é\"},{\"name\":\"a\",\"level\":\"LOW\"}]", describe(items));
+        assertEquals(List.of("application/json; charset=utf-8"), items.headers().all("Content-Type"));
+        assertEquals(List.of("2"), items.headers().all("X-Size"));
+        assertEquals("200 \"LOW\"", send("POST", "/level", "{\"level\":\"LOW\",\"name\":\"a\"}", JSON));
+        assertEquals("200 3000000003", send("POST", "/sum/1", "3000000000", Map.of("b", List.of("2")), JSON));
+        assertEquals("200 1.5", send("POST", "/half", "3", JSON));
+        assertEquals("200 false", send("POST", "/not", "true", JSON));
+        assertEquals("200 null", send("POST", "/value", " null ", JSON));
+        assertEquals("200 {\"text\":\"1 \\\"\"}", send("POST", "/text", "1 \"", Map.of()));
+    }
+
+    @Test
+    void jsonNeedsItsMediaTypeAndAcceptance() throws Throwable {
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller public class Web {
+                    private int calls;
+                    @Post("/") public HttpResponse<Integer> next(@Body int body) { calls++; return HttpResponse.ok(body + 1); }
+                    @Get("/calls") public HttpResponse<Integer> calls() { return HttpResponse.ok(calls); }
+                }
+                """);
+        engine.initialize();
+
+        for (String type : List.of("application/json", " Application/JSON ;charset=x"))
+            assertEquals("200 2", send("POST", "/", "1", Map.of("Content-Type", List.of(type))), type);
+        for (String type : List.of("", "text/json", "application/jsonx", "application/problem+json", "application/json, text/json"))
+            assertEquals("415 unsupported media type\n", send("POST", "/", "no JSON", Map.of("Content-Type", List.of(type))), type);
+        assertEquals("415 unsupported media type\n", send("POST", "/", "1", Map.of()));
+
+        assertEquals("400 line 1, column 1: expected a number\n", send("POST", "/", "\"secret\"", JSON));
+        assertEquals("406 not acceptable\n", send("POST", "/", "no JSON",
+                Map.of("Content-Type", List.of("application/json"), "Accept", List.of("text/*"))));
+        assertEquals("200 2", send("GET", "/calls", "", Map.of("Accept", List.of("application/*;q=0.1"))));
+    }
+
+    /** Both sides are independent, and a method can have another codec than its class. */
+    @Test
+    void codecOfTheApplicationReplacesJsonOnItsSide() throws Throwable {
+        writeCodecs();
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller @Consumes(In.class) public class Web {
+                    @Post("/in") public HttpResponse<Integer> in(@Body int body) { return HttpResponse.ok(body + 1); }
+                    @Post("/own") @Consumes(Out.class) public HttpResponse<Boolean> own(@Body Integer body) { return HttpResponse.ok(body == null); }
+                    @Controller public static class Other {
+                        @Post("/out") @Produces(Out.class) public HttpResponse<Integer> out(@Body int body) { return HttpResponse.ok(body + 1); }
+                    }
+                }
+                """);
+        engine.initialize();
+
+        Map<String, List<String>> in = Map.of("Content-Type", List.of("text/In"));
+        assertEquals("200 2", send("POST", "/in", "1", in));
+        assertEquals("415 unsupported media type\n", send("POST", "/in", "1", JSON));
+        assertEquals("200 true", send("POST", "/own", "1", Map.of("Content-Type", List.of("text/Out"))));
+        assertEquals("200 Out 2", send("POST", "/out", "1", JSON));
+    }
+
+    @Test
+    void failureOfTheApplicationIsNoMistakeOfTheClient() throws Throwable {
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller public class Web {
+                    public record Item(String name) {}
+                    @Post("/read") public HttpResponse<Item> read(@Body Item body) {
+                        jolt.json.Json.parse("secret");
+                        return null;
+                    }
+                    @Get("/write") public HttpResponse<Item> write() { return HttpResponse.ok(new Item(null)); }
+                }
+                """);
+        engine.initialize();
+
+        assertThrows(JsonException.class, () -> send("POST", "/read", "{\"name\":\"a\"}", JSON));
+        assertThrows(JsonWriteException.class, () -> send("GET", "/write", "", Map.of()));
+    }
+
+    @Test
+    void bodyCanOnlyBeMissingWithAStatusThatNeedsNone() throws Throwable {
+        write("web/Web.java", """
+                package web;
+                import java.util.List;
+                import jolt.web.*;
+                @Controller public class Web {
+                    @Get("/{status}") public HttpResponse<List<Integer>> empty(@PathValue("status") int status) {
+                        return HttpResponse.<List<Integer>>status(status, null).header("X-Route", "called");
+                    }
+                }
+                """);
+        engine.initialize();
+
+        for (int status : new int[] {204, 205, 300, 304, 404, 500}) {
+            HttpResponse<byte[]> response = answer("GET", "/" + status, "", Map.of(), Map.of());
+            assertEquals(status + " ", describe(response));
+            assertEquals(List.of(), response.headers().all("Content-Type"));
+            assertEquals(List.of("called"), response.headers().all("X-Route"));
+        }
+        for (int status : new int[] {100, 200, 203, 206, 299})
+            assertEquals("a route returned no body with the status " + status,
+                    assertThrows(IllegalStateException.class, () -> send("GET", "/" + status, "", Map.of())).getMessage());
+    }
+
     private void writeCodecs() throws Exception {
         write("web/In.java", CODEC.formatted("In"));
         write("web/Out.java", CODEC.formatted("Out"));
@@ -259,9 +399,17 @@ class GeneratedRoutesTest extends EngineTest {
 
     private String send(String method, String path, String body, Map<String, List<String>> query,
                         Map<String, List<String>> headers) throws Throwable {
+        return describe(answer(method, path, body, query, headers));
+    }
+
+    private HttpResponse<byte[]> answer(String method, String path, String body, Map<String, List<String>> query,
+                                        Map<String, List<String>> headers) throws Throwable {
         HttpRequest request = new HttpRequest(method, path, query, HttpHeaders.copyOf(headers),
                 body.getBytes(StandardCharsets.UTF_8));
-        HttpResponse<byte[]> response = engine.use(router -> router.dispatch(request));
+        return engine.use(router -> router.dispatch(request));
+    }
+
+    private static String describe(HttpResponse<byte[]> response) {
         return response.status() + " " + new String(response.body(), StandardCharsets.UTF_8);
     }
 }

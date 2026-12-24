@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import jolt.json.JsonCodec;
+import jolt.json.JsonException;
 import jolt.web.BodyCodec;
 import jolt.web.BodyDecodeException;
 import jolt.web.HttpRequest;
@@ -13,9 +15,11 @@ import jolt.web.spi.Bodies;
 
 /** Converts bodies if the media types of the request and of the codec match, and otherwise fails with the answer. */
 final class NegotiatedBodies implements Bodies {
+    private static final String JSON = "application/json; charset=utf-8";
+
     @Override
     public Object decode(HttpRequest request, BodyCodec codec, Type targetType) {
-        String contentType = request.headers().first("Content-Type").orElse("");
+        String contentType = contentTypeOf(request);
         if (!codec.supports(contentType))
             throw new RequestFailure(415, "unsupported media type");
         try {
@@ -35,6 +39,31 @@ final class NegotiatedBodies implements Bodies {
         if (encoded == null) throw new IllegalStateException("body codec returned null bytes");
         return response.body(encoded).header("Content-Type", codec.mediaType());
     }
+
+    @Override
+    public Object readJson(HttpRequest request, JsonCodec<?> codec) {
+        if (!baseType(contentTypeOf(request)).equals(baseType(JSON)))
+            throw new RequestFailure(415, "unsupported media type");
+        try {
+            return codec.read(request.body());
+        } catch (JsonException mistake) {
+            throw new RequestFailure(400, mistake.getMessage());
+        }
+    }
+
+    @Override
+    public HttpResponse<byte[]> writeJson(HttpRequest request, RouteCall route, JsonCodec<Object> codec) throws Throwable {
+        if (!accepts(request, JSON)) throw new RequestFailure(406, "not acceptable");
+        HttpResponse<?> response = route.invoke();
+        Object body = response.body();
+        if (body != null) return response.body(codec.writeUtf8(body)).header("Content-Type", JSON);
+        int status = response.status();
+        if (status != 204 && status != 205 && status < 300)
+            throw new IllegalStateException("a route returned no body with the status " + status);
+        return response.body(new byte[0]);
+    }
+
+    private static String contentTypeOf(HttpRequest request) { return request.headers().first("Content-Type").orElse(""); }
 
     private static boolean accepts(HttpRequest request, String producedType) {
         List<String> headers = request.headers().all("Accept");

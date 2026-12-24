@@ -80,7 +80,7 @@ and body formats are described by annotations:
 - Repeatable `@Get`, `@Post`, `@Put`, `@Patch`, and `@Delete` map controller methods.
 - `@Body` marks a typed request-body parameter, and `@PathValue`, `@QueryValue`, `@HeaderValue` and
   `@CookieValue` one that receives a converted value of that part of the request.
-- `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
+- `@Consumes` and `@Produces` select DI-managed `BodyCodec` services instead of the generated JSON.
 - `@Direct` asks for the implementation of an interface instead of a reference.
 - `@Config` marks a record that receives settings, and `@Default` gives one of them, or a query,
   header or cookie value, a default.
@@ -263,7 +263,8 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
 - route methods accept at most one `HttpRequest` and one `@Body` parameter, path values that
   all their paths have, and query, header and cookie values, all with supported types;
 - `@Default` belongs to a component of a configuration record or to a single query, header or cookie value, and can be converted;
-- typed bodies declare compatible `@Consumes` and `@Produces` codecs.
+- typed bodies without `@Consumes` or `@Produces` have types that can be converted from or to JSON, and the codecs that these annotations
+  name are classes that generated code can use.
 
 `ModuleWiring` itself rejects classes with a name that is reserved for generated ones.
 [`BeanOrderer`](../src/jolt/wiring/BeanOrderer.java) validates same-module
@@ -325,8 +326,8 @@ JDK, a library or Jolt, which, except for `JsonCodec`, only a resource can have:
 `dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
 
 For each controller with routes, there is one more class, and the bootstrap declares an
-object of it after all others. The object depends on the controller and on the codecs of
-its routes, so a missing codec is an ordinary wiring error, which names the controller:
+object of it after all others. The object depends on the controller and on the codecs that the
+annotations of its routes name, so a missing codec is an ordinary wiring error, which names the controller:
 
 ```java
 context.declare("web.JoltModuleBootstrap$JoltRoutes0",
@@ -343,9 +344,10 @@ final class JoltModuleBootstrap$JoltRoutes0 implements RouteSource {
 ```
 
 Its model has no interfaces, so no constructor can receive it. Typed routes add
-generated calls to `bodies.decode` and `bodies.encode` around the direct controller
-invocation. The body is decoded inside the call that `encode` makes, so after the client
-accepted the format of the response. For each parameterized payload type there is a subclass of
+generated calls to `bodies.readJson` and `bodies.writeJson` around the direct controller
+invocation, or to `decode` and `encode` for a named `BodyCodec`. The body is read inside the call that `writeJson` or `encode` makes, so after the client
+accepted the format of the response. The JSON methods get a constant with the generated codec, as described below, so the object of the
+routes does not depend on it. For each parameterized payload type of a `BodyCodec` there is a subclass of
 `TypeRef`, `JoltModuleBootstrap$JoltType0`, whose signature reflection reads.
 
 A `RequestValue` describes a value of the path, the query, a header or a cookie with a `Setting`, as
@@ -367,7 +369,7 @@ context.declare("app.Resources#client",
 ```
 
 A constructor parameter of the type `JsonCodec<X>` is no dependency. The generated code passes a constant,
-`JoltModuleBootstrap$JoltJson0.INSTANCE`. There is one such class for each `JsonCodec` type and each record, enum, `List`, `Map`
+`JoltModuleBootstrap$JoltJson0.INSTANCE`. There is one such class for each type of a `JsonCodec` or of a body that a route converts, and each record, enum, `List`, `Map`
 and `Optional` in it, with static methods that call each other directly:
 
 ```java
@@ -1171,8 +1173,8 @@ directions:
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
 | `jolt.library` | `source` |
-| `jolt.web.runtime` | `config`, `spi`, `web`, `web.spi` |
-| `jolt.web.spi` | `spi`, `web` |
+| `jolt.web.runtime` | `config`, `json`, `spi`, `web`, `web.spi` |
+| `jolt.web.spi` | `json`, `spi`, `web` |
 | `jolt.api`, `jolt.cache`, `jolt.json`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
@@ -1244,7 +1246,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types and resources generated code can use, the texts that select them, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` / `SettingGenerator` | Classes that create and connect objects, those that call routes, and the code for settings in both |
-| `JsonTypeReader` / `JsonGenerator` | Types that a `JsonCodec` converts, and the classes that do it |
+| `JsonTypeReader` / `JsonGenerator` | Types that are converted from and to JSON, and the classes that do it |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
@@ -1292,8 +1294,7 @@ state preservation, or listener downtime.
 ## 17. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
-runs after all objects are created, middleware, exception mappers, routes that use the generated JSON
-codecs by themselves, an XML codec, configuration profiles, persistence, or
+runs after all objects are created, middleware, exception mappers, an XML codec, configuration profiles, persistence, or
 security. Optional constructor dependencies are intentionally excluded.
 
 Change detection and reloads have these limits:

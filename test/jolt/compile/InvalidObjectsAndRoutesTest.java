@@ -55,7 +55,11 @@ class InvalidObjectsAndRoutesTest {
                     + " | HttpResponse body types must not contain unresolved type variables",
             "@Get(\"/\") @Produces(Codec.class) public HttpResponse<java.util.List<? extends Hidden[]>> get() { return null; }"
                     + " | HttpResponse body types must be accessible from the generated module bootstrap",
-            "@Get(\"/\") public HttpResponse<String> get() { return null; } | typed HttpResponse bodies require @Produces",
+            "@Get(\"/\") public HttpResponse<String> get() { return null; } | an HttpResponse<String> needs @Produces: without a BodyCodec, use HttpResponse<byte[]> with HttpResponse.text",
+            "@Get(\"/\") public HttpResponse<Void> get() { return null; }"
+                    + " | an HttpResponse<Void> needs @Produces: without a BodyCodec, use HttpResponse<byte[]>",
+            "@Get(\"/\") public HttpResponse<Secret> get() { return null; } | web.Web$Secret cannot be converted from and to JSON:"
+                    + " it must be accessible from the generated classes of the module, or @Produces must name a BodyCodec",
             "@Get(\"path\") public HttpResponse<byte[]> get() { return null; } | route path must start with '/'",
             "@Post(\"/\") public HttpResponse<byte[]> post(HttpRequest a, HttpRequest b) { return null; }"
                     + " | route methods accept only one HttpRequest",
@@ -107,8 +111,10 @@ class InvalidObjectsAndRoutesTest {
                     + " | the default of the cookie a is not a valid int",
             "@Get(\"/{a}/{a}\") public HttpResponse<byte[]> get() { return null; }"
                     + " | the path /{a}/{a} has several parameters named a",
-            "@Post(\"/\") public HttpResponse<byte[]> post(@Body int a) { return null; }"
-                    + " | typed @Body parameters require @Consumes",
+            "@Post(\"/\") public HttpResponse<byte[]> post(@Body short a) { return null; }"
+                    + " | short cannot be converted from and to JSON: possible are records, enums, String, boolean, int, long, double, BigDecimal,"
+                    + " UUID, URI, Duration, Instant, LocalDate, JsonValue, List<X>, Map<String, X>, and Optional<X> for a component,"
+                    + " or @Consumes must name a BodyCodec",
             "@Post(\"/\") @Consumes(Codec.class) public <T> HttpResponse<byte[]> post(@Body T a) { return null; }"
                     + " | @Body types must not contain unresolved type variables",
             "@Post(\"/\") @Consumes(Codec.class) public HttpResponse<byte[]> post(@Body Hidden a) { return null; }"

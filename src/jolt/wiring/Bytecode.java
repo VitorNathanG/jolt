@@ -50,7 +50,7 @@ final class Bytecode {
         code.invokestatic(wrapperOf(primitive), "valueOf", MethodTypeDesc.of(wrapperOf(primitive), primitive));
     }
 
-    private static ClassDesc wrapperOf(ClassDesc primitive) {
+    static ClassDesc wrapperOf(ClassDesc primitive) {
         return switch (primitive.descriptorString()) {
             case "Z" -> ConstantDescs.CD_Boolean;
             case "B" -> ConstantDescs.CD_Byte;

@@ -18,10 +18,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.lang.model.SourceVersion;
 import jolt.api.Default;
 import jolt.api.Service;
@@ -77,13 +79,15 @@ final class RouteReader {
     private final ModuleErrors errors;
     private final TypeRules rules;
     private final ConfigurationReader configurations;
+    private final JsonTypeReader json;
     private final PositionReader positions;
 
-    RouteReader(ClassFinder classes, TypeRules rules, ConfigurationReader configurations, PositionReader positions,
-                ModuleErrors errors) {
+    RouteReader(ClassFinder classes, TypeRules rules, ConfigurationReader configurations, JsonTypeReader json,
+                PositionReader positions, ModuleErrors errors) {
         this.classes = classes;
         this.rules = rules;
         this.configurations = configurations;
+        this.json = json;
         this.positions = positions;
         this.errors = errors;
     }
@@ -141,6 +145,7 @@ final class RouteReader {
             return List.of();
         }
 
+        // Null means that the generated JSON is used.
         CodecModel consumes = codecOf(method, method.owner(), Consumes.class, () -> positions.of(method, Consumes.class));
         CodecModel produces = codecOf(method, method.owner(), Produces.class, () -> positions.of(method, Produces.class));
         consumes = consumes == null ? defaultConsumes : consumes;
@@ -150,21 +155,14 @@ final class RouteReader {
         List<ParameterModel> parameters =
                 parametersOf(method, consumes, endpoints.stream().map(Endpoint::path).distinct().toList());
         if (parameters.size() < method.parameters().size()) return List.of();
-        TypeArg body = response.typeArgs().getFirst();
-        BodyType responseBodyType = null;
-        if (!isBytes(body)) {
-            responseBodyType = responseBodyType(method, body);
-            if (responseBodyType == null) return List.of();
-            if (produces == null) {
-                errors.add(method, "typed HttpResponse bodies require @Produces");
-                return List.of();
-            }
-        }
+        Optional<BodyConversion> body = responseOf(method, response.typeArgs().getFirst(), produces);
+        if (body.isEmpty()) return List.of();
 
+        List<CodecModel> codecs = Stream.of(consumes, produces).filter(Objects::nonNull).toList();
         List<RouteModel> routes = new ArrayList<>();
         for (Endpoint endpoint : endpoints)
             routes.add(new RouteModel(endpoint.httpMethod(), endpoint.path(), method.name(), method.isStatic(),
-                    parameters, consumes, produces, responseBodyType));
+                    parameters, body.get(), codecs));
         return routes;
     }
 
@@ -275,54 +273,68 @@ final class RouteReader {
 
     private Optional<ParameterModel> bodyOf(CompiledParameter parameter, CodecModel consumes) {
         Signature type = parameter.type();
-        BodyKind kind = bodyKind(type);
-        if (kind == BodyKind.TYPED && !TypeRules.isConcrete(type))
-            return error(parameter, "@Body types must not contain unresolved type variables");
-        if (kind == BodyKind.TYPED && consumes == null)
-            return error(parameter, "typed @Body parameters require @Consumes");
-        if (!rules.isAccessible(type, parameter.method().owner().binaryName()))
-            return error(parameter, "@Body types must be accessible from the generated module bootstrap");
-        return Optional.of(new ParameterModel.OfBody(kind, TypeRules.bodyTypeOf(type)));
+        String user = parameter.method().owner().binaryName();
+        Optional<BodyConversion> conversion = rawConversionOf(type);
+        if (conversion.isEmpty()) {
+            if (!TypeRules.isConcrete(type))
+                return error(parameter, "@Body types must not contain unresolved type variables");
+            if (consumes == null) conversion = jsonOf(parameter, type, user, Consumes.class);
+            else if (!rules.isAccessible(type, user))
+                return error(parameter, "@Body types must be accessible from the generated module bootstrap");
+            else conversion = Optional.of(new BodyConversion.ByCodec(consumes, TypeRules.bodyTypeOf(type)));
+        }
+        return conversion.map(found -> new ParameterModel.OfBody(parameter.erasure(), found));
     }
 
-    private Optional<ParameterModel> error(CompiledParameter parameter, String message) {
-        errors.add(parameter, message);
+    /** Is empty after reporting why no code can be generated. */
+    private Optional<BodyConversion> jsonOf(Declaration declaration, Signature type, String user,
+                                            Class<? extends Annotation> alternative) {
+        try {
+            return Optional.of(new BodyConversion.AsJson(json.read(type, user).boxed()));
+        } catch (JsonTypeReader.UnsupportedTypeException e) {
+            errors.add(declaration, e.getMessage() + ", or @" + alternative.getSimpleName() + " must name a BodyCodec");
+            return Optional.empty();
+        }
+    }
+
+    private <T> Optional<T> error(Declaration declaration, String message) {
+        errors.add(declaration, message);
         return Optional.empty();
     }
 
-    private static BodyKind bodyKind(Signature type) {
+    private static Optional<BodyConversion> rawConversionOf(Signature type) {
         if (type instanceof ArrayTypeSig array && array.componentSignature() instanceof BaseTypeSig base
-                && base.baseType() == 'B') return BodyKind.BYTES;
-        if (type instanceof ClassTypeSig named && named.classDesc().equals(ConstantDescs.CD_String))
-            return BodyKind.TEXT;
-        return BodyKind.TYPED;
+                && base.baseType() == 'B') return Optional.of(BodyConversion.Raw.BYTES);
+        return isClass(type, ConstantDescs.CD_String) ? Optional.of(BodyConversion.Raw.TEXT) : Optional.empty();
     }
 
-    private static boolean isBytes(TypeArg body) {
-        return !TypeRules.isWildcard(body) && bodyKind(((TypeArg.Bounded) body).boundType()) == BodyKind.BYTES;
+    private static boolean isClass(Signature type, ClassDesc expected) {
+        return type instanceof ClassTypeSig named && named.classDesc().equals(expected);
     }
 
-    /** Returns null after reporting why the body cannot be converted. */
-    private BodyType responseBodyType(CompiledMethod method, TypeArg argument) {
-        if (TypeRules.isWildcard(argument)) {
-            errors.add(method, "the top-level HttpResponse body type must not be a wildcard");
-            return null;
-        }
+    /** Is empty after reporting why the body cannot be converted. */
+    private Optional<BodyConversion> responseOf(CompiledMethod method, TypeArg argument, CodecModel produces) {
+        if (TypeRules.isWildcard(argument)) return error(method, "the top-level HttpResponse body type must not be a wildcard");
         Signature body = ((TypeArg.Bounded) argument).boundType();
-        if (!TypeRules.isConcrete(body)) {
-            errors.add(method, "HttpResponse body types must not contain unresolved type variables");
-            return null;
-        }
-        if (!rules.isAccessible(body, method.owner().binaryName())) {
-            errors.add(method, "HttpResponse body types must be accessible from the generated module bootstrap");
-            return null;
-        }
-        return TypeRules.bodyTypeOf(body);
+        Optional<BodyConversion> raw = rawConversionOf(body);
+        if (raw.isPresent() && raw.get() == BodyConversion.Raw.BYTES) return raw;
+        if (!TypeRules.isConcrete(body))
+            return error(method, "HttpResponse body types must not contain unresolved type variables");
+        String user = method.owner().binaryName();
+        if (produces != null) return rules.isAccessible(body, user)
+                ? Optional.of(new BodyConversion.ByCodec(produces, TypeRules.bodyTypeOf(body)))
+                : error(method, "HttpResponse body types must be accessible from the generated module bootstrap");
+        // As JSON, a text would have quotes, although the text of a request is passed as it is.
+        if (raw.isPresent()) return error(method, "an HttpResponse<String> needs @Produces:"
+                + " without a BodyCodec, use HttpResponse<byte[]> with HttpResponse.text");
+        if (isClass(body, ConstantDescs.CD_Void)) return error(method, "an HttpResponse<Void> needs @Produces:"
+                + " without a BodyCodec, use HttpResponse<byte[]>");
+        return jsonOf(method, body, user, Produces.class);
     }
 
     /**
      * Returns null only if the declaration has no such annotation. A codec that cannot be used is still returned after the
-     * error, which prevents the generation, so that its routes are not also reported as lacking the annotation.
+     * error, which prevents the generation, so that the types of its routes are not also reported as unsupported in JSON.
      */
     private CodecModel codecOf(Declaration declaration, CompiledClass user, Class<? extends Annotation> annotation,
                                Supplier<Position> position) {

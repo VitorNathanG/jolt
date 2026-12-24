@@ -191,7 +191,7 @@ final class JsonTypeReader {
         if (partsOf(type, 0, 0) <= MOST_PARTS) return;
         // The name of the type itself would be too long.
         throw new UnsupportedTypeException(use.component().map(name -> "the type of the component " + name + " of " + use.user())
-                .orElse("the type argument") + " cannot be converted from and to JSON: type arguments can have at most " + LARGEST_NESTING + " levels and "
+                .orElse("the type") + " cannot be converted from and to JSON: type arguments can have at most " + LARGEST_NESTING + " levels and "
                 + MOST_PARTS + " parts");
     }
 

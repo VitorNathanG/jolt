@@ -118,6 +118,7 @@ class HttpHostTest {
     private synchronized HttpResponse<byte[]> dispatchAlone(HttpRequest request) throws Throwable {
         dispatched.add(request.path());
         if (request.path().equals("/failure")) throw failure;
+        if (request.path().equals("/bytes")) return HttpResponse.status(303, request.body());
         if (request.path().equals("/query/all"))
             return HttpResponse.text(200, request.pathSegments() + " " + new TreeMap<>(request.query()));
         return HttpResponse.text(200, request.path() + " " + request.bodyText());
@@ -126,6 +127,20 @@ class HttpHostTest {
     @Test
     void requestHasItsSegmentsAndAllQueryValuesInTheirOrder() throws Exception {
         assertEquals("[query/all] {a=[2, 1, 1], b=[, ], c d=[é=&]}", get("/query%2Fall?a=2&&b&a=1&c+d=%C3%A9=%26&b=&a=1&"));
+    }
+
+    @Test
+    void onlyABodyHasATypeByDefault() throws Exception {
+        assertEquals(List.of(), typesOf(""));
+        assertEquals(List.of("application/octet-stream"), typesOf("a"));
+    }
+
+    private List<String> typesOf(String body) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(address.resolve("/bytes"))
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build();
+        java.net.http.HttpResponse<String> response = client.send(request, BodyHandlers.ofString());
+        assertEquals("303 " + body, response.statusCode() + " " + response.body());
+        return response.headers().allValues("Content-Type");
     }
 
     /** The server of the JDK takes the text after two slashes for the name of a host. */
