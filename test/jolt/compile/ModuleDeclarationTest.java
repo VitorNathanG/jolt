@@ -116,6 +116,17 @@ class ModuleDeclarationTest {
         assertOneError(errors, "web/Web.java:3:", "must be accessible from the generated module bootstrap");
     }
 
+    @Test
+    void classThatIsNotPublicInAnotherPackageCannotBeInjected() throws URISyntaxException {
+        List<String> errors = compile("web", Map.of("Page.java", """
+                package com.acme;
+                @jolt.api.Service public class Page { public Page(Hidden hidden) {} }
+                class Hidden {}
+                """));
+
+        assertOneError(errors, "web/Page.java:2:", "an injected class must be accessible from the generated module bootstrap");
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             WEB + " | @Service public class Web { public Web(state.internal.Port port) {} }",
