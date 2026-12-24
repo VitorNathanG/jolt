@@ -242,14 +242,14 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
   descriptor of the constructor does not show;
 - the supertypes of a bean or configuration record do not name an inner class with a type variable that another one
   hides, because class files do not show which is meant;
-- a constructor parameter with a generic class of the JDK has type arguments by which a resource can be selected;
+- a constructor parameter with a generic class of the JDK or a library has type arguments by which a resource can be selected;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
   implementation can be selected;
 - no service, controller or configuration record implements `RouteSource`, which only generated classes do;
 - configuration records have a valid prefix, supported types, and defaults that can be converted;
-- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK as their
+- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK or a library as their
   result, which is not a `List` and has accessible type arguments that are not wildcards if it is generic, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
@@ -315,7 +315,8 @@ declare for callers, also for overridden declarations, because a caller can know
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
 `@Direct` needs no class: `dependencies.implementation("state.Notifier")`. Neither does one with a generic class of the
-JDK, which only a resource can have: `dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
+JDK or a library, which only a resource can have:
+`dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
 
 For each controller with routes, there is one more class, and the bootstrap declares an
 object of it after all others. The object depends on the controller and on the codecs of

@@ -123,3 +123,11 @@ complete content. The next start reports that it is not the pinned file. Delete 
 
 Impact 2, because the damaged file is recognized but must be deleted by hand. Frequency 1, because it needs a loss of power
 within seconds after a download.
+
+## The hint for an inner class of a generic class cannot be followed
+
+If a constructor asks for a type such as `Outer<String>.Inner` of the JDK or a library and nothing provides it, the error
+suggests a `@Kept` method with this result type. Jolt rejects such a method, with the message that type arguments are missing.
+Let the method return another type, or let a service own the object.
+
+Impact 2, because one error leads to another. Frequency 1, because few libraries have such classes for objects that are kept.

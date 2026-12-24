@@ -383,9 +383,9 @@ public final class Weather {
 }
 ```
 
-- The result type is a public class or interface of the JDK, except `List`. The object can have a class of a
-  [library](#libraries), such as a `DataSource` of a database driver. An object of an application
-  class would keep the old classes in memory, so it is rejected. A generic type needs type
+- The result type is a public class or interface of the JDK or a [library](#libraries), except `List`. The object can have
+  another class of the JDK or a library, such as the `DataSource` of a database driver. An object of an application class would
+  keep the old classes in memory, so it is rejected. A generic type needs type
   arguments that are not wildcards, and the package of the module must have access to them.
 - The parameters are [configuration records](#configuration) of the own module or one below it.
 - The method can declare any exception. If it throws or returns null, the application does not start, or the reload
@@ -396,8 +396,8 @@ public final class Weather {
 
 A constructor receives the resource by exactly its result type with all type arguments, not by a supertype. If the
 result type is an interface, the rules for [interfaces](#interfaces) apply, including `@Direct` and lists. A parameter with a
-generic class of the JDK needs type arguments that are not wildcards and contain no type variables. The module of the consumer does not have to depend on that of the
-resource. In the whole application, only one resource of a type can be injected directly. A second one needs another
+generic class of the JDK or a library needs type arguments that are not wildcards and contain no type variables. The
+module of the consumer does not have to depend on that of the resource. In the whole application, only one resource of a type can be injected directly. A second one needs another
 result type or type argument, such as `ThreadPoolExecutor` instead of `ExecutorService`, or a service that owns it, which does not survive
 reloads. Several resources of an interface can be injected as a list.
 
@@ -445,7 +445,7 @@ public final class Shop {
 ```
 
 The map is replaced by a new one when the module of `Price` is recreated, because its entries have the old class. It keeps
-them when only the modules of `PriceCache` or `Shop` are recreated. A map with only classes of the JDK or of Jolt, such as
+them when only the modules of `PriceCache` or `Shop` are recreated. A map with only classes of the JDK, a library or Jolt, such as
 `ConcurrentMap<String, String>`, keeps them in both cases. The other changes [listed above](#when-a-resource-is-opened-again),
 such as one of the file with its method, replace a map of either kind.
 
@@ -466,7 +466,8 @@ such as one of the file with its method, replace a map of either kind.
 - Requests use the map at the same time, so it must be a concurrent one. Requests on an earlier version and constructors of a
   rejected reload can also store entries in a map that stays.
 - The maps of the JDK have no limit of size or age, so unlimited keys fill the memory. The service that stores entries must
-  limit them, for example by clearing the map above a number of entries.
+  limit them, for example by clearing the map above a number of entries. A cache of a [library](#libraries) with limits can
+  also be the result.
 
 ### Tasks and listeners
 

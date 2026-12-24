@@ -48,6 +48,9 @@ final class ClassFinder {
 
     boolean isOwn(CompiledClass type) { return own.containsKey(type.binaryName()); }
 
+    /** Whether a class that was found belongs to a module of the application. */
+    boolean isInModule(CompiledClass type) { return isOwn(type) || packages.containsKey(type.packageName()); }
+
     /** The name of the module of a class that was found, or nothing for any other. */
     Optional<String> moduleOf(CompiledClass type) {
         if (isOwn(type)) return Optional.of(module);

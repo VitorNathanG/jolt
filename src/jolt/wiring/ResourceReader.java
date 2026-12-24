@@ -66,8 +66,8 @@ final class ResourceReader {
 
     private Optional<String> problemWithResult(Signature type, ClassDesc erasure, String user) {
         if (!rules.canBeResource(erasure, user))
-            return Optional.of("the result of a @Kept method must be a public class or interface of the JDK; an object of an"
-                    + " application class would keep the classloader of its module");
+            return Optional.of("the result of a @Kept method must be a public class or interface of the JDK or a library; an"
+                    + " object of an application class would keep the classloader of its module");
         if (erasure.equals(ConstantDescs.CD_List))
             return Optional.of("the result of a @Kept method must not be a List, because a List parameter receives all"
                     + " implementations");

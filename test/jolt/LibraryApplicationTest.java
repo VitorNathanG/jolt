@@ -80,6 +80,8 @@ class LibraryApplicationTest {
                     package state;
                     public final class Resources {
                         @jolt.api.Kept public static javax.sql.DataSource source() { return new driver.Pooled(); }
+                        @jolt.api.Kept public static driver.Pooled pool() { return new driver.Pooled(); }
+                        @jolt.api.Kept public static base.Named named() { return new base.ZFirst(); }
                     }
                     """,
             "web/module-info.java", "module web { requires jolt; requires state; requires java.sql; requires jdk.compiler; "
@@ -93,10 +95,14 @@ class LibraryApplicationTest {
                     public final class Page {
                         private final driver.Greeting greeting;
                         private final javax.sql.DataSource source;
-                        public Page(driver.Greeting greeting, javax.sql.DataSource source) {
+                        private final String resources;
+                        public Page(driver.Greeting greeting, javax.sql.DataSource source, driver.Pooled pool,
+                                    @jolt.api.Direct base.Named named) {
                             this.greeting = greeting;
                             this.source = source;
+                            this.resources = System.identityHashCode(pool) + " " + System.identityHashCode(named);
                         }
+                        @Get("/resources") public HttpResponse<byte[]> resources() { return HttpResponse.text(200, resources); }
                         @Get("/") public HttpResponse<byte[]> index() throws Exception {
                             String names = ServiceLoader.load(base.Named.class).stream()
                                     .map(found -> found.type().getSimpleName()).collect(Collectors.joining(","));
@@ -123,6 +129,12 @@ class LibraryApplicationTest {
             process.await("sources match the running application");
 
             assertEquals(PAGE, process.get(client, "/"), process::log);
+
+            String resources = process.get(client, "/resources");
+            Path source = directory.resolve("source/web/Page.java");
+            Files.writeString(source, Files.readString(source).replace("String resources;", "String resources; int added;"));
+            process.await("dropped=[web]");
+            assertEquals(resources, process.get(client, "/resources"), process::log);
 
             Files.writeString(directory.resolve("source/libraries.txt"), "# none");
             process.await("libraries.txt changed; restart to apply it");

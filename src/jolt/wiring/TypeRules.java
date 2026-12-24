@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import jolt.source.ReservedPackages;
 
 /**
  * Decides whether the generated bootstrap of a module can use a type, and writes the text that selects objects by it. A user
@@ -166,10 +167,16 @@ final class TypeRules {
         return type.isClassOrInterface() && classes.find(type, user).isInterface();
     }
 
-    /** Whether a resource can have the type: a class or interface of the JDK that every module can use. */
+    /** Whether a resource can have the type: a class or interface of the JDK or a library that every module can use. */
     boolean canBeResource(ClassDesc type, String user) {
-        return type.isClassOrInterface() && PlatformClasses.isJdkPackage(type.packageName())
-                && isAccessible(classes.find(type, user));
+        if (!type.isClassOrInterface()) return false;
+        CompiledClass found = classes.find(type, user);
+        return (PlatformClasses.isJdkPackage(found.packageName()) || isInLibrary(found)) && isAccessible(found);
+    }
+
+    /** A class outside of the modules is in a library, unless its package is reserved for the JDK or Jolt. */
+    private boolean isInLibrary(CompiledClass type) {
+        return !classes.isInModule(type) && ReservedPackages.reservationOf(type.packageName()).isEmpty();
     }
 
     boolean isGeneric(ClassDesc type, String user) { return classes.find(type, user).isGeneric(); }

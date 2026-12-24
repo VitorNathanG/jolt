@@ -47,7 +47,7 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when applications can use libraries.
+Done when Jolt has a cache with limits of size and age that survives reloads.
 
 ### Interfaces between modules
 
@@ -61,10 +61,6 @@ release always passes the implementation itself.
 
 - [ ] Add a cache with limits of size and age, which can be the result of a `@Kept`
   method. The maps of the JDK have no such limits.
-
-### Third-party libraries
-
-- [ ] Allow types of libraries as results of `@Kept` methods.
 
 ## Web Framework
 

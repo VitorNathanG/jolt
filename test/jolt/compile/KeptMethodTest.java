@@ -7,6 +7,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import jolt.library.LibraryBuilder;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.source.SourceFile;
@@ -19,8 +20,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Which methods can open a resource, and what the model has about them. */
 class KeptMethodTest {
-    private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK;"
-            + " an object of an application class would keep the classloader of its module";
+    private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK or a"
+            + " library; an object of an application class would keep the classloader of its module";
     private static final String LIST = "the result of a @Kept method must not be a List, because a List parameter receives all"
             + " implementations";
     private static final String ARGUMENTS = "a generic result of a @Kept method needs type arguments that are not wildcards";
@@ -56,7 +57,7 @@ class KeptMethodTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"void", "int", "String[]", "Settings", "Port", "jolt.web.BodyCodec"})
-    void resultMustBeATypeOfTheJdk(String type) throws URISyntaxException {
+    void resultMustBeATypeOfTheJdkOrALibrary(String type) throws URISyntaxException {
         assertOneError("@Kept\npublic static " + type + " open() { throw null; }", 8, RESULT);
     }
 
@@ -93,6 +94,42 @@ class KeptMethodTest {
                 .filter(object -> object.name().equals("web.Web#open")).findFirst().orElseThrow().kind();
         assertEquals(text, resource.type());
         assertEquals(application ? Set.of("web") : Set.of(), resource.argumentModules());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "base.Pool.Entry  | base.Pool$Entry",
+            "base.Box<String> | base.Box<java.lang.String>"})
+    void constructorReceivesATypeOfALibrary(String type, String text) throws Exception {
+        ModuleCompiler.CompilationResult result = compileWithLibrary(type, type);
+
+        assertEquals(List.of(), result.errors());
+        List<ObjectModel> objects = result.model().orElseThrow().objects();
+        assertEquals(List.of("web.Web$Settings", "web.Web$User#open", "web.Web$User"),
+                objects.stream().map(ObjectModel::name).toList());
+        assertEquals(text, ((ObjectModel.Resource) objects.get(1).kind()).type());
+        assertEquals(List.of(text), objects.get(2).dependencies().stream().map(Dependency::type).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "base.Box<String>  | base.Box  | an injected generic class needs type arguments",
+            "base.Pool.Guarded | base.Pool | " + RESULT})
+    void unusableTypeOfALibraryIsOneError(String result, String parameter, String reason) throws Exception {
+        List<String> errors = compileWithLibrary(result, parameter).errors();
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(": error: " + reason + "\n"), errors::toString);
+    }
+
+    /** The class with the method extends one of the library, so that it can name a protected type. */
+    private ModuleCompiler.CompilationResult compileWithLibrary(String result, String parameter) throws Exception {
+        Path library = new LibraryBuilder(directory, "base")
+                .source("base/Pool.java", "package base; public class Pool { public static class Entry {}\n"
+                        + "protected static class Guarded {} }")
+                .source("base/Box.java", "package base; public class Box<T> {}").install(directory.resolve("libraries")).jar();
+        return compile("@Service public static class User extends base.Pool { public User(" + parameter
+                + " needed) {}\n@Kept public static " + result + " open() { return null; } }", List.of(library));
     }
 
     @ParameterizedTest
@@ -139,12 +176,16 @@ class KeptMethodTest {
 
     /** The declaration starts at line 7. */
     private ModuleCompiler.CompilationResult compile(String declaration) throws URISyntaxException {
+        return compile(declaration, List.of());
+    }
+
+    private ModuleCompiler.CompilationResult compile(String declaration, List<Path> libraries) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String source = "package web;\nimport java.util.*;\nimport jolt.api.*;\npublic class Web { public enum Mode { ONE }\n"
                 + "public interface Port {} public record Plain(int x) {}\n"
                 + "@Config(\"a\") public record Settings(Mode mode, Optional<Mode> other) {}\n" + declaration + "\n}";
         SourceModule module = new SourceModule("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
-        return ModuleCompiler.forDevelopment(framework, List.of()).compile(module, directory.resolve("out"), List.of());
+        return ModuleCompiler.forDevelopment(framework, libraries).compile(module, directory.resolve("out"), List.of());
     }
 }
