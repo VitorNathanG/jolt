@@ -2,6 +2,7 @@ package jolt.compile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.net.URISyntaxException;
 import java.nio.file.Files;
@@ -188,13 +189,36 @@ class ModuleCompilerTest {
         assertEquals(List.of("compile error [state] javac failed without reporting an error"), errors.get());
     }
 
+    /**
+     * The compiler writes both packages to the directory of {@code state} without an error. Classes with the same name
+     * overwrite each other there, and the last one belongs to the file.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"Store", "Page"})
+    void classWithoutItsOwnFileIsAnError(String other) throws Exception {
+        Files.createFile(directory.resolve("case"));
+        assumeTrue(Files.exists(directory.resolve("CASE")), "the file system distinguishes case");
+
+        List<String> errors = compile(directory.resolve("out"),
+                new SourceFile(directory.resolve("state/a/Store.java"), "package State; public class Store {}"),
+                new SourceFile(directory.resolve("state/b/" + other + ".java"),
+                        "package state; public class " + other + " {}"));
+
+        assertEquals(List.of("compile error [state] State.Store has no class file with its name, because the file system"
+                + " ignores case — packages and classes must not differ only in case"), errors);
+    }
+
     private List<String> compile(String text, Path output) throws URISyntaxException {
         return compile(source(), text, output);
     }
 
     private static List<String> compile(Path source, String text, Path output) throws URISyntaxException {
+        return compile(output, new SourceFile(source, text));
+    }
+
+    private static List<String> compile(Path output, SourceFile... sources) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        SourceModule module = new SourceModule("state", List.of(new SourceFile(source, text)), Set.of());
+        SourceModule module = new SourceModule("state", List.of(sources), Set.of());
         return new ModuleCompiler(framework).compile(module, output, List.of()).errors();
     }
 

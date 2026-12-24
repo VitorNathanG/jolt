@@ -96,7 +96,8 @@ them.
 - Packages of the JDK, and `java`, `jolt` and everything below these two, are
   reserved.
 - On a file system that ignores case, the packages of a module, including the one
-  with its name, must not differ only in case.
+  with its name, must not differ only in case, and neither must its classes. Jolt
+  reports this as a compilation error.
 
 Jolt finds dependencies from the names that the Java compiler's parser reads in each
 source, before it compiles anything. This has some limits:

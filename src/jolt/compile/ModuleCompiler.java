@@ -6,7 +6,10 @@ import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
+import javax.tools.FileObject;
+import javax.tools.ForwardingJavaFileManager;
 import javax.tools.JavaCompiler;
+import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardLocation;
@@ -19,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 /** Runs one isolated, in-process javac task for a source module. */
@@ -49,11 +54,17 @@ public final class ModuleCompiler {
             if (!declared)
                 units.add(new SuppliedDeclaration(ModuleDeclarations.textFor(module.name(), dependencyOutputs)));
             module.sources().forEach(source -> units.add(source.toFileObject()));
+            ClassRecorder recorder = new ClassRecorder(files);
             JoltProcessor processor = new JoltProcessor(module.name());
             JavaCompiler.CompilationTask task =
-                    compiler.getTask(null, files, diagnostics, List.of("-nowarn"), null, units);
+                    compiler.getTask(null, recorder, diagnostics, List.of("-nowarn"), null, units);
             task.setProcessors(List.of(processor));
             if (succeeds(task)) {
+                Set<String> misnamed = CompiledClasses.withoutFile(recorder.written, outputDirectory);
+                if (!misnamed.isEmpty())
+                    return CompilationResult.failure(misnamed.stream().map(name -> CompileErrors.in(module.name(), name
+                            + " has no class file with its name, because the file system ignores case"
+                            + " — packages and classes must not differ only in case")).toList());
                 if (!declared) ModuleDeclarations.exportAllPackages(outputDirectory);
                 return CompilationResult.success(processor.model());
             }
@@ -104,6 +115,20 @@ public final class ModuleCompiler {
         }
 
         @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return text; }
+    }
+
+    /** Remembers the names of the classes that javac writes, also of those that it overwrites later. */
+    private static final class ClassRecorder extends ForwardingJavaFileManager<JavaFileManager> {
+        private final Set<String> written = new TreeSet<>();
+
+        ClassRecorder(JavaFileManager files) { super(files); }
+
+        @Override
+        public JavaFileObject getJavaFileForOutput(Location location, String className, JavaFileObject.Kind kind,
+                                                   FileObject sibling) throws IOException {
+            if (kind == JavaFileObject.Kind.CLASS) written.add(className);
+            return super.getJavaFileForOutput(location, className, kind, sibling);
+        }
     }
 
     /** Has either errors or the model of the module. */

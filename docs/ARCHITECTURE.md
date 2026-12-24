@@ -199,6 +199,10 @@ reload compilation. Afterwards the compiler takes the model of the module from i
 The generated source is compiled in the same task. No external `javac` process
 and no preliminary build phase are involved.
 
+After the task, `ModuleCompiler` checks that there is a file with the name of every class
+that `javac` wrote. On a file system that ignores case, `javac` writes packages or classes
+whose names differ only in case to the same place and reports success.
+
 ### 4.2 Processor validation
 
 [`JoltProcessor.java`](../src/jolt/processor/JoltProcessor.java) owns only the

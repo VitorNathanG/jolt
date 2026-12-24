@@ -31,6 +31,16 @@ public final class CompiledClasses {
 
     static Path declarationIn(Path outputDirectory) { return outputDirectory.resolve(DECLARATION); }
 
+    /**
+     * The written classes for which there is no file with their name. A file system that ignores case keeps the first
+     * spelling of a directory or file, also when javac writes another package or class to it.
+     */
+    static Set<String> withoutFile(Set<String> written, Path outputDirectory) throws IOException {
+        Set<String> missing = new TreeSet<>(written);
+        for (Path file : withDeclaration(outputDirectory)) missing.remove(binaryName(outputDirectory, file));
+        return missing;
+    }
+
     /** The packages that have a class. */
     public static Set<String> packagesIn(Path outputDirectory) throws IOException {
         return under(outputDirectory).stream()
