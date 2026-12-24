@@ -66,3 +66,13 @@ If the last object of a group is closed at the moment when its limit is reached,
 `closed` and the one that it is still closing.
 
 Impact 1, because only the log is wrong. Frequency 1, because it needs that exact moment.
+
+## Many quick reloads can be reported as versions that stay in memory
+
+The JVM can hold classes for a few seconds after nothing in the application refers to them, probably for its JIT compiler.
+If a module is recreated at least three times within that time, Jolt can report its versions as still in memory although they
+are freed later. To find out, restart Jolt and recreate the module at least six times, with several seconds in between. If
+the line appears again, something refers to the versions.
+
+Impact 3, because the message starts a search for a cause that does not exist. Frequency 1, because it needs several reloads
+within seconds while the application runs requests. It was observed only in a test with 200 reloads in a row.

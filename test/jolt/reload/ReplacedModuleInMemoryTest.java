@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 /** Reports of modules whose replaced versions stay in memory, with the collections of the JVM. */
 class ReplacedModuleInMemoryTest extends EngineTest {
-    static final String PREFIX = "ERROR replaced versions of modules are still in memory: ";
+    private static final String PREFIX = "ERROR replaced versions of modules are still in memory: ";
 
     /** Keeps every version of the service in memory. */
     private static final String POOL = """

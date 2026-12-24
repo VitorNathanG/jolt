@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.lang.ref.WeakReference;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
@@ -234,6 +235,7 @@ class ConcurrentRequestTest extends EngineTest {
         // An engine takes the settings when it is created.
         application = newEngine(ConcurrentRequestTest::byClassName);
         application.initialize();
+        List<WeakReference<ClassLoader>> replaced = new ArrayList<>();
         AtomicInteger finished = new AtomicInteger();
         AtomicBoolean ended = new AtomicBoolean();
 
@@ -254,6 +256,7 @@ class ConcurrentRequestTest extends EngineTest {
         });
         try {
             for (int number = 1; number <= reloads; number++) {
+                replaced.add(loaderOf("numbers.Righty"));
                 Files.writeString(settingsFile(), "number.value=" + number + "\n");
                 application.reload();
                 finished.set(number);
@@ -266,7 +269,8 @@ class ConcurrentRequestTest extends EngineTest {
         result(shortRequests);
         assertEquals(reloads, published.size(), log::toString);
         awaitClosings(reloads);
-        assertTrue(log.stream().noneMatch(line -> line.startsWith(ReplacedModuleInMemoryTest.PREFIX)), log::toString);
+        // Jolt can report versions that only the JVM itself still holds for some seconds, but all must be freed.
+        for (WeakReference<ClassLoader> loader : replaced) awaitRelease(loader);
         assertEquals(List.of(reloads, reloads), application.use(view -> view.get("ports.Both").get()));
     }
 
@@ -294,7 +298,7 @@ class ConcurrentRequestTest extends EngineTest {
         startApplication();
         write("alpha/Alpha.java", CLOSEABLE_ALPHA);
         reloadElsewhere("tier-2");
-        WeakReference<ClassLoader> first = loaderOfAlpha();
+        WeakReference<ClassLoader> first = loaderOf("alpha.Alpha");
         write("alpha/Alpha.java", ALPHA.replace("a1", "a2"));
         reloadElsewhere("tier-2");
         awaitClosings(1);
@@ -317,7 +321,7 @@ class ConcurrentRequestTest extends EngineTest {
             reloadElsewhere("tier-2");
             WeakReference<ClassLoader> second = elsewhere(() -> {
                 try {
-                    return loaderOfAlpha();
+                    return loaderOf("alpha.Alpha");
                 } catch (Throwable e) {
                     throw new AssertionError(e);
                 }
@@ -331,7 +335,7 @@ class ConcurrentRequestTest extends EngineTest {
     }
 
     /** A separate method, because its local variables could keep the objects reachable. */
-    private WeakReference<ClassLoader> loaderOfAlpha() throws Throwable {
-        return application.use(view -> new WeakReference<>(view.get("alpha.Alpha").getClass().getClassLoader()));
+    private WeakReference<ClassLoader> loaderOf(String object) throws Throwable {
+        return application.use(view -> new WeakReference<>(view.get(object).getClass().getClassLoader()));
     }
 }

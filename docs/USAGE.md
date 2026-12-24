@@ -878,8 +878,8 @@ Costs and limits of this report:
 - Usually the line appears when three to five versions of a module are in memory, and again when the number rises. It appears later after a long request,
   slow closing or a collection that freed no classes, or if an earlier check counted versions that have been freed since then. A request that never ends prevents it for all later versions.
 - One or two versions are not reported. Neither are threads that refer to nothing of the module, such as idle ones of an executor.
-- Work that has not ended yet, cleanup that needs more than two collections, a soft reference of the JVM, or an attached debugger can cause
-  the line too.
+- Work that has not ended yet, cleanup that needs more than two collections, a soft reference of the JVM, an attached debugger, or several
+  reloads within a few seconds can cause the line too.
 - Jolt does not count the versions of rejected reloads. One that stays in memory also keeps the lower modules that it used.
 - With `-XX:+DisableExplicitGC`, `-XX:+ExplicitGCInvokesConcurrent` or `-Xnoclassgc`, Jolt reports nothing.
 
