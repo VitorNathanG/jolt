@@ -1,7 +1,5 @@
 package jolt.reload;
 
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
 import jolt.runtime.ClassRedefiner;
@@ -12,6 +10,7 @@ import jolt.source.SourceChanges;
 import jolt.source.SourceEncodingException;
 import jolt.source.SourceGraph;
 import jolt.source.SourceModule;
+import jolt.spi.ApplicationObjects;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,11 +25,22 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-/** Coordinates initial activation and atomic DAG-scoped reload transactions. */
-public final class ReloadEngine {
+/**
+ * Coordinates initial activation and atomic DAG-scoped reload transactions.
+ *
+ * @param <V> the view of the application that a component, such as a web router, builds from its objects
+ */
+public final class ReloadEngine<V> {
+    /** Uses the view during the call and does not keep it. */
+    @FunctionalInterface
+    public interface ViewCall<V, R> {
+        R call(V view) throws Throwable;
+    }
+
     private static final String REJECTED = " — reload rejected, previous code keeps running";
 
     private final Path sourceRoot;
@@ -39,22 +49,29 @@ public final class ReloadEngine {
     private final Object lock = new Object();
     private final ModuleCompiler compiler;
     private final ClassRedefiner redefiner;
+    private final Function<ApplicationObjects, V> component;
     private final Consumer<String> log;
     /** Also contains edits that were not applied. */
     private ApplicationSources lastRead = ApplicationSources.none();
-    private final AtomicReference<ActiveState> active;
+    private final AtomicReference<ActiveState<V>> active;
 
+    /**
+     * The component builds a view for each version whose objects are recreated. It must not call methods of the
+     * application: their references still lead to the previous version, and a replacement in place keeps the view.
+     */
     public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
-                        Consumer<String> log) {
+                        Function<ApplicationObjects, V> component, Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
         this.compiler = new ModuleCompiler(frameworkJar);
         this.redefiner = new ClassRedefiner();
+        this.component = component;
         this.log = log;
         ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
         emptyLayers.seal();
-        this.active = new AtomicReference<>(new ActiveState(ApplicationGraph.empty(), emptyLayers));
+        this.active = new AtomicReference<>(
+                new ActiveState<>(ApplicationGraph.empty(), emptyLayers, Optional.empty()));
     }
 
     public boolean hotSwapAvailable() { return redefiner.available(); }
@@ -78,13 +95,16 @@ public final class ReloadEngine {
             initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
         }
         initialLayers.createObjects(discovered.order());
+        V view = component.apply(initialLayers.objects());
         initialLayers.seal();
-        active.set(new ActiveState(discovered, initialLayers));
+        active.set(new ActiveState<>(discovered, initialLayers, Optional.of(view)));
     }
 
-    public HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {
+    /** Calls with the view of the running application, which no reload replaces during the call. */
+    public <R> R use(ViewCall<V, R> action) throws Throwable {
         synchronized (lock) {
-            return active.get().dispatch(request);
+            return action.call(active.get().view()
+                    .orElseThrow(() -> new IllegalStateException("the application has not started")));
         }
     }
 
@@ -152,7 +172,7 @@ public final class ReloadEngine {
 
     private void apply(ApplicationSources sources, ReloadProfile profile) throws Throwable {
         sources.requireOnlyModules();
-        ActiveState current = active.get();
+        ActiveState<V> current = active.get();
         Map<String, List<String>> sourceErrors = timedScan(sources::sourceErrors, profile);
         Set<String> pending = new TreeSet<>(sourceErrors.keySet());
         if (!pending.isEmpty()) {
@@ -222,7 +242,7 @@ public final class ReloadEngine {
     }
 
     /** Applies the changes, or changes nothing and returns the first module that does not compile. */
-    private Optional<String> tryApply(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
+    private Optional<String> tryApply(ActiveState<V> current, ApplicationGraph candidate, SourceChanges changes,
                                       Map<String, CompiledModule> staged, ReloadProfile profile) throws Throwable {
         List<String> changed = candidate.order().stream().filter(changes.changed()::contains).toList();
         boolean compatible = redefiner.available() && candidate.sameStructureAs(current.graph());
@@ -250,7 +270,7 @@ public final class ReloadEngine {
      * those not staged.
      * Returns false after reporting compilation errors.
      */
-    private boolean stage(String module, ActiveState current, ApplicationGraph candidate,
+    private boolean stage(String module, ActiveState<V> current, ApplicationGraph candidate,
                           Map<String, CompiledModule> staged, ReloadProfile profile) throws IOException {
         if (staged.containsKey(module)) return true;
         List<Path> dependencies = candidate.dependenciesOf(module).stream()
@@ -270,7 +290,7 @@ public final class ReloadEngine {
         return true;
     }
 
-    private void applyTierOne(ActiveState current, ApplicationGraph candidate, List<String> changed,
+    private void applyTierOne(ActiveState<V> current, ApplicationGraph candidate, List<String> changed,
                               Map<String, CompiledModule> staged, ReloadProfile profile) throws Exception {
         long phase = System.nanoTime();
         Map<String, Path> promoted = new LinkedHashMap<>();
@@ -279,7 +299,7 @@ public final class ReloadEngine {
         try {
             for (String module : changed) promoted.put(module, promote(staged.get(module).output(), module));
             ModuleLayers updatedLayers = current.layers().withOutputs(promoted);
-            ActiveState updated = new ActiveState(candidate, updatedLayers);
+            ActiveState<V> updated = new ActiveState<>(candidate, updatedLayers, current.view());
             redefined = redefiner.redefine(promoted.keySet(), current.layers(), updatedLayers);
             active.set(updated);
             committed = true;
@@ -292,7 +312,7 @@ public final class ReloadEngine {
                 + " in-place (compatible change) — nothing dropped, all instances and state survive");
     }
 
-    private void applyTierTwo(ActiveState current, ApplicationGraph candidate, SourceChanges changes,
+    private void applyTierTwo(ActiveState<V> current, ApplicationGraph candidate, SourceChanges changes,
                               List<String> rebuildOrder, Map<String, CompiledModule> staged, ReloadProfile profile)
             throws Throwable {
         long phase = System.nanoTime();
@@ -309,8 +329,9 @@ public final class ReloadEngine {
             if (addDirectConsumers(recreated, candidateLayers.directDependencies(candidate.order()), candidate))
                 candidateLayers = load(recreated, current, candidate, promoted);
             candidateLayers.createObjects(candidate.order());
+            V view = component.apply(candidateLayers.objects());
             candidateLayers.seal();
-            ActiveState updated = new ActiveState(candidate, candidateLayers);
+            ActiveState<V> updated = new ActiveState<>(candidate, candidateLayers, Optional.of(view));
             candidateLayers.switchReferences();
             active.set(updated);
             committed = true;
@@ -333,7 +354,7 @@ public final class ReloadEngine {
     }
 
     /** Loads the recreated modules above the preserved ones. Those that were not compiled use their running outputs. */
-    private static ModuleLayers load(Set<String> recreated, ActiveState current, ApplicationGraph candidate,
+    private static ModuleLayers load(Set<String> recreated, ActiveState<?> current, ApplicationGraph candidate,
                                      Map<String, CompiledModule> compiled) throws Exception {
         Set<String> preserved = new HashSet<>(candidate.names());
         preserved.removeAll(recreated);

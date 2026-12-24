@@ -13,9 +13,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import jolt.api.HttpHeaders;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
+import jolt.web.HttpHeaders;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
+import jolt.web.runtime.Router;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -48,13 +49,13 @@ class ContentReloadTest {
     private static final String WEB = """
             package web;
             import greeting.Greeting;
-            import jolt.api.HttpResponse;
-            @jolt.api.Controller
+            import jolt.web.HttpResponse;
+            @jolt.web.Controller
             public final class Web {
                 private final Greeting greeting;
                 private int count;
                 public Web(Greeting greeting) { this.greeting = greeting; }
-                @jolt.api.Get("/web")
+                @jolt.web.Get("/web")
                 public HttpResponse<byte[]> get() {
                     return HttpResponse.text(200, greeting.text() + " " + ++count);
                 }
@@ -63,11 +64,11 @@ class ContentReloadTest {
 
     private static final String ADMIN = """
             package admin;
-            import jolt.api.HttpResponse;
-            @jolt.api.Controller
+            import jolt.web.HttpResponse;
+            @jolt.web.Controller
             public final class Admin {
                 private int count;
-                @jolt.api.Get("/admin")
+                @jolt.web.Get("/admin")
                 public HttpResponse<byte[]> get() { return HttpResponse.text(200, "admin " + ++count); }
             }
             """;
@@ -81,7 +82,7 @@ class ContentReloadTest {
     @TempDir
     private Path directory;
     private final List<String> log = new ArrayList<>();
-    private ReloadEngine engine;
+    private ReloadEngine<Router> engine;
 
     @BeforeEach
     void startApplication() throws Throwable {
@@ -581,7 +582,7 @@ class ContentReloadTest {
         write("greeting/Text.java", """
                 package greeting;
                 import java.lang.reflect.Type;
-                public final class Text implements jolt.api.BodyCodec {
+                public final class Text implements jolt.web.BodyCodec {
                   public String mediaType() { return "text/plain"; }
                   public byte[] encode(Object value, String mediaType, Type type) { return new byte[0]; }
                   public Object decode(byte[] body, String mediaType, Type type) { return ""; }
@@ -589,7 +590,7 @@ class ContentReloadTest {
                 """);
         write("web/Web.java", WEB.replace("private int count;", """
                 private int count;
-                @jolt.api.Get("/typed") @jolt.api.Produces(greeting.Text.class)
+                @jolt.web.Get("/typed") @jolt.web.Produces(greeting.Text.class)
                 public HttpResponse<Integer> typed() { return HttpResponse.ok(1); }
                 """));
         engine.reload();
@@ -606,7 +607,7 @@ class ContentReloadTest {
         write("jobs/C.java", service.formatted("C", ""));
         write("jobs/Jobs.java", """
                 package jobs;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Jobs {
                   static String created = "";
                   @Get("/jobs") public HttpResponse<byte[]> jobs() { return HttpResponse.text(200, created); }
@@ -622,7 +623,7 @@ class ContentReloadTest {
     void constructorCanDeclareAnyException(String declared, String thrown) throws IOException {
         String jobs = """
                 package jobs;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Jobs {
                   public static final class Broken extends Throwable { Broken(String message) { super(message); } }
                   public Jobs() throws DECLARED { FAILURE }
@@ -647,6 +648,7 @@ class ContentReloadTest {
         write("jobs/Text.java", """
                 package jobs;
                 import jolt.api.*;
+                import jolt.web.*;
                 import java.lang.reflect.Type;
                 @Service public final class Text implements BodyCodec {
                   public String mediaType() { return "text/plain"; }
@@ -656,7 +658,7 @@ class ContentReloadTest {
                 """);
         write("jobs/Jobs.java", """
                 package jobs;
-                import jolt.api.*;
+                import jolt.web.*;
                 import java.io.IOException;
                 @Controller public final class Jobs {
                   private static void check(HttpRequest request) throws IOException {
@@ -679,7 +681,8 @@ class ContentReloadTest {
         assertEquals("7", get("/typed"), log::toString);
         for (String path : List.of("/raw", "/typed")) {
             HttpRequest failing = new HttpRequest("POST", path, Map.of(), HttpHeaders.empty(), new byte[0]);
-            assertEquals("no jobs", assertThrows(IOException.class, () -> engine.dispatch(failing)).getMessage());
+            assertEquals("no jobs", assertThrows(IOException.class,
+                    () -> engine.use(router -> router.dispatch(failing))).getMessage());
         }
     }
 
@@ -722,10 +725,10 @@ class ContentReloadTest {
         assertEquals("admin 2", get("/admin"), log::toString);
     }
 
-    private ReloadEngine newEngine() throws URISyntaxException {
+    private ReloadEngine<Router> newEngine() throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        return new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, log::add);
+        return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
+                framework, Router::of, log::add);
     }
 
     private void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }
@@ -743,8 +746,9 @@ class ContentReloadTest {
     }
 
     private HttpResponse<byte[]> dispatch(String path) {
+        HttpRequest request = new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]);
         try {
-            return engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]));
+            return engine.use(router -> router.dispatch(request));
         } catch (Throwable e) {
             throw new AssertionError("request failed: " + path, e);
         }

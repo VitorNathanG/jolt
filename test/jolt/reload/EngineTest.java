@@ -11,10 +11,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
-import jolt.api.HttpHeaders;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
+import jolt.spi.ApplicationObjects;
+import jolt.web.HttpHeaders;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
+import jolt.web.runtime.Router;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,13 +26,15 @@ abstract class EngineTest {
     @TempDir
     private Path directory;
     final List<String> log = new ArrayList<>();
-    ReloadEngine engine;
+    ReloadEngine<Router> engine;
 
     @BeforeEach
-    void createEngine() throws URISyntaxException {
+    void createEngine() throws URISyntaxException { engine = newEngine(Router::of); }
+
+    <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component) throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        engine = new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, log::add);
+        return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
+                framework, component, log::add);
     }
 
     Path source(String file) { return directory.resolve("source").resolve(file); }
@@ -44,8 +49,8 @@ abstract class EngineTest {
 
     String get(String path) {
         try {
-            HttpResponse<byte[]> response =
-                    engine.dispatch(new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]));
+            HttpRequest request = new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(), new byte[0]);
+            HttpResponse<byte[]> response = engine.use(router -> router.dispatch(request));
             assertEquals(200, response.status(), log::toString);
             return new String(response.body(), StandardCharsets.UTF_8);
         } catch (Throwable e) {

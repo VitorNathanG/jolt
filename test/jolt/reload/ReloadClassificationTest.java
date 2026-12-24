@@ -10,8 +10,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import jolt.api.HttpHeaders;
-import jolt.api.HttpRequest;
+import jolt.web.HttpHeaders;
+import jolt.web.HttpRequest;
+import jolt.web.runtime.Router;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,18 +62,18 @@ class ReloadClassificationTest {
             package web;
             import greeting.Greeting;
             import state.State;
-            import jolt.api.HttpResponse;
-            @jolt.api.Controller
+            import jolt.web.HttpResponse;
+            @jolt.web.Controller
             public final class Web {
                 private final State state;
                 private final Greeting greeting;
                 private int count;
                 public Web(State state, Greeting greeting) { this.state = state; this.greeting = greeting; }
-                @jolt.api.Get("/values")
+                @jolt.web.Get("/values")
                 public HttpResponse<byte[]> values() {
                     return HttpResponse.text(200, state.text() + " " + Greeting.SHARED + " " + greeting.values());
                 }
-                @jolt.api.Get("/counts")
+                @jolt.web.Get("/counts")
                 public HttpResponse<byte[]> counts() {
                     return HttpResponse.text(200, state.next() + " " + greeting.next() + " " + ++count);
                 }
@@ -84,7 +85,7 @@ class ReloadClassificationTest {
     @TempDir
     private Path directory;
     private final List<String> log = new ArrayList<>();
-    private ReloadEngine engine;
+    private ReloadEngine<Router> engine;
 
     @BeforeEach
     void startApplication() throws Throwable {
@@ -92,8 +93,8 @@ class ReloadClassificationTest {
         write("greeting/Greeting.java", GREETING);
         write("web/Web.java", WEB);
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        engine = new ReloadEngine(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, log::add);
+        engine = new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
+                framework, Router::of, log::add);
         engine.initialize();
         assertEquals(INITIAL_VALUES, get("/values"));
         assertEquals("1 1 1", get("/counts"));
@@ -144,7 +145,7 @@ class ReloadClassificationTest {
         HttpRequest request = new HttpRequest("GET", path, Map.of(), HttpHeaders.empty(),
                 new byte[0]);
         try {
-            return new String(engine.dispatch(request).body(), StandardCharsets.UTF_8);
+            return new String(engine.use(router -> router.dispatch(request)).body(), StandardCharsets.UTF_8);
         } catch (Throwable e) {
             throw new AssertionError("request failed: " + path, e);
         }

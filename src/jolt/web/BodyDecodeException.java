@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 /** Signals malformed input that Jolt should expose as HTTP 400. */
 public final class BodyDecodeException extends RuntimeException {

@@ -20,7 +20,7 @@ class PackageOwnershipReloadTest extends EngineTest {
     private static final String BILLING = """
             package billing;
             import com.acme.mail.Mail;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Billing {
                 @Get("/mail") public HttpResponse<byte[]> mail() { return HttpResponse.text(200, Mail.text()); }
@@ -55,7 +55,7 @@ class PackageOwnershipReloadTest extends EngineTest {
         write("web/Web.java", """
                 package com.acme;
                 import com.acme.greeting.Greeting;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller
                 public final class Web {
                     private final Greeting greeting;
@@ -244,7 +244,7 @@ class PackageOwnershipReloadTest extends EngineTest {
         write("lower/Lower.java", "package lower; public class Lower { base.Limit limit; }");
         String counter = """
                 package upper;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller
                 public final class Counter {
                     private lower.Lower lower;
@@ -289,7 +289,7 @@ class PackageOwnershipReloadTest extends EngineTest {
         String page = """
                 package page;
                 import app.App;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller
                 public final class Page {
                     @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, App.TEXT); }

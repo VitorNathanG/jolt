@@ -18,7 +18,7 @@ class DirectReloadTest extends EngineTest {
     private static final String COUNTER = """
             package state;
             import java.util.*;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Counter {
                 private final List<String> created = new ArrayList<>();
@@ -50,6 +50,7 @@ class DirectReloadTest extends EngineTest {
     private static final String ORDERS = """
             package orders;
             import jolt.api.*;
+            import jolt.web.*;
             import state.Counter;
             import state.Notifier;
             @Controller
@@ -73,6 +74,7 @@ class DirectReloadTest extends EngineTest {
     private static final String BILLING = """
             package billing;
             import jolt.api.*;
+            import jolt.web.*;
             import state.Counter;
             import state.Report;
             @Controller
@@ -98,7 +100,7 @@ class DirectReloadTest extends EngineTest {
         write("billing/Billing.java", BILLING);
         write("web/Web.java", """
                 package web;
-                import jolt.api.*;
+                import jolt.web.*;
                 import orders.Orders;
                 import state.Counter;
                 import state.Report;
@@ -116,7 +118,7 @@ class DirectReloadTest extends EngineTest {
     private void startWithApp() throws Throwable {
         write("app/App.java", """
                 package app;
-                import jolt.api.*;
+                import jolt.web.*;
                 import mail.MailNotifier;
                 import orders.Orders;
                 import state.Counter;
@@ -229,7 +231,7 @@ class DirectReloadTest extends EngineTest {
 
         write("mail/Taken.java", """
                 package mail;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Taken {
                     @Get("/web") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "taken"); }
                 }

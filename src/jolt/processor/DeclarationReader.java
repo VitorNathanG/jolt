@@ -8,7 +8,7 @@ import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.element.ModuleElement;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
-import jolt.api.HttpRequest;
+import jolt.api.Service;
 
 /** Reads and validates the Java declaration of the compiled module. */
 final class DeclarationReader {
@@ -33,7 +33,7 @@ final class DeclarationReader {
             diagnostics.error(module, "the module must be named " + name + ", not " + module.getQualifiedName());
             return null;
         }
-        if (elements.getTypeElement(module, HttpRequest.class.getName()) == null) {
+        if (elements.getTypeElement(module, Service.class.getName()) == null) {
             diagnostics.error(module, "the module must require jolt, because Jolt generates a class in every module");
             return null;
         }

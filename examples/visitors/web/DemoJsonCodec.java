@@ -1,8 +1,8 @@
 package web;
 
-import jolt.api.BodyCodec;
-import jolt.api.BodyDecodeException;
 import jolt.api.Service;
+import jolt.web.BodyCodec;
+import jolt.web.BodyDecodeException;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;

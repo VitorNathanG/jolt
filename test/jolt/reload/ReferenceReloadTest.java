@@ -54,7 +54,7 @@ class ReferenceReloadTest extends EngineTest {
     private static final String CONTROLLER = """
             package mail;
             import state.Orders;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Mails {
                 private final Orders orders;
@@ -75,7 +75,7 @@ class ReferenceReloadTest extends EngineTest {
     private static final String PROBE = """
             package mail;
             import state.Orders;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Probe {
                 private final String seen;
@@ -137,7 +137,7 @@ class ReferenceReloadTest extends EngineTest {
     void rejectionAfterEveryConstructorKeepsTheOldImplementation() throws IOException {
         write("taken/Taken.java", """
                 package taken;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Taken {
                     @Get("/probe") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "taken"); }
                 }
@@ -147,7 +147,7 @@ class ReferenceReloadTest extends EngineTest {
         write("mail/Probe.java", PROBE);
         engine.reload();
 
-        assertRejectedFor("duplicate route GET /probe");
+        assertRejectedFor("duplicate route GET /probe in mail and taken");
         assertEquals("taken", get("/probe"));
         assertEquals("2 mail order 3", get("/order"), log::toString);
     }
@@ -169,7 +169,7 @@ class ReferenceReloadTest extends EngineTest {
                 + " public C() { Made.order += \"C\"; } }");
         String made = """
                 package made;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public class Made {
                     static String order = "first ";
                     @Get("/made") public HttpResponse<byte[]> get() { return HttpResponse.text(200, order); }
@@ -219,7 +219,7 @@ class ReferenceReloadTest extends EngineTest {
         write("mail/Mails.java", """
                 package mail;
                 import state.Orders;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Mails {
                     private final Orders orders;
                     public Mails(Orders orders) { this.orders = orders; }
@@ -242,7 +242,7 @@ class ReferenceReloadTest extends EngineTest {
                 """);
         String sorter = """
                 package sorter;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Sorter {
                     private final java.util.Comparator<String> order;
                     private final String name = "first";
@@ -283,7 +283,7 @@ class ReferenceReloadTest extends EngineTest {
                 """);
         write("data/Data.java", """
                 package data;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Data {
                     private final String names;
                     public Data(Repository<User> users, Repository<Order> orders,
@@ -345,7 +345,7 @@ class ReferenceReloadTest extends EngineTest {
         write("calls/Caller.java", """
                 package calls;
                 import java.io.IOException;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Caller {
                     private final Calls<String> calls;
                     public Caller(Calls<String> calls) { this.calls = calls; }

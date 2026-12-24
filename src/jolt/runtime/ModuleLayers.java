@@ -1,9 +1,8 @@
 package jolt.runtime;
 
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
 import jolt.compile.CompiledClasses;
 import jolt.compile.ModuleFingerprint;
+import jolt.spi.ApplicationObjects;
 import jolt.spi.ModuleBootstrap;
 
 import java.lang.invoke.MethodHandle;
@@ -35,7 +34,8 @@ public final class ModuleLayers {
         this.application = application;
     }
 
-    public HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable { return application.dispatch(request); }
+    /** The objects of all modules, once they are created. */
+    public ApplicationObjects objects() { return application; }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public Path outputOf(String module) { return outputs.get(module); }
     public ModuleLoader loaderOf(String module) { return loaders.get(module); }
@@ -96,7 +96,7 @@ public final class ModuleLayers {
         return application.directDependencies(moduleOrder);
     }
 
-    /** Creates the objects and registers the routes of all modules loaded into these layers. */
+    /** Creates the objects of all modules loaded into these layers. */
     public void createObjects(List<String> moduleOrder) throws Throwable {
         requireMutable();
         application.createObjects(moduleOrder);

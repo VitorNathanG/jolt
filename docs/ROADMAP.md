@@ -66,8 +66,10 @@ Outstanding work:
 
 ### Core and wiring
 
-- [ ] Separate the core contract for modules and objects from routes, requests,
-  and codecs, and from classloaders and fingerprints.
+- [ ] Separate the runtime that creates and connects objects from classloaders,
+  fingerprints, and the replacement of modules, so that a release build can contain
+  the first without the second. Decide together with the release build whether stable
+  references belong to it.
 - [ ] Resolve the object graph of the whole application at build time, with
   compiler-quality errors for missing, duplicate, and cyclic dependencies.
 - [ ] Make code generation independent of the compiler. Evaluate reading
@@ -209,7 +211,7 @@ the edited module.
   step preserves the exact previous application. Cover constructors, static
   initializers, linking, routes, beans, codecs, and the file system.
 - [ ] Add focused compile tests for the diagnostics and output of code generation.
-- [ ] Test route-only, annotation-only, and constructor-only changes to protect
+- [ ] Test annotation-only and constructor-only changes to protect
   generated model hashing.
 - [ ] Add classloader reclamation and metaspace soak tests.
 - [ ] Make test runs isolated, parallel-safe, and independent of fixed work paths

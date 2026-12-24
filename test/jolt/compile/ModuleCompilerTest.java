@@ -135,6 +135,22 @@ class ModuleCompilerTest {
         assertEquals(List.of(), compile(STORE.formatted(parameters), directory.resolve("out")));
     }
 
+    @Test
+    void serviceThatImplementsARouteSourceIsAnError() throws URISyntaxException {
+        List<String> errors = compile("""
+                package state;
+                @jolt.api.Service public class Store extends Base {}
+                class Base implements jolt.web.spi.RouteSource {
+                    public String module() { return "state"; }
+                    public void register(jolt.web.spi.RouteRegistry routes) {}
+                }
+                """, directory.resolve("out"));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+        assertTrue(errors.getFirst().contains("cannot implement jolt.web.spi.RouteSource"), errors::toString);
+    }
+
     /** Generated code would repeat the error, or define the missing type and leave out the class that needs it. */
     @ParameterizedTest
     @ValueSource(strings = {"JoltModuleBootstrap", "Missing", "java.util.Comparator<Missing>", "java.util.List<? extends Missing[]>"})

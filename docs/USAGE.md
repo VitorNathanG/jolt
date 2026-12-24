@@ -299,16 +299,17 @@ public final class Broadcast {
 ## Controllers
 
 Use `@Controller` for a public singleton that handles HTTP requests. Controllers
-use the same constructor-injection rules as services.
+use the same constructor-injection rules as services. The types for HTTP are in the
+package `jolt.web`.
 
 ```java
 package web;
 
 import greeting.GreetingService;
-import jolt.api.Controller;
-import jolt.api.Get;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
+import jolt.web.Controller;
+import jolt.web.Get;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
 
 @Controller
 public final class GreetingController {
@@ -412,7 +413,7 @@ The codec class must implement `BodyCodec` and be registered as a Jolt service.
 Jolt passes complete type information to the codec, including generic payloads
 such as `List<Item>`.
 
-Jolt core does not include a general JSON codec. Applications currently provide
+Jolt does not include a general JSON codec. Applications currently provide
 their own codec implementation, as demonstrated by
 `examples/visitors/web/DemoJsonCodec.java`.
 
@@ -531,6 +532,7 @@ Jolt starts or while the integration suite runs.
   use the JDK, Jolt, and other discovered source modules.
 - Dependency injection supports singleton beans.
 - Routing uses exact paths and has no path-parameter binding.
-- Core provides a codec SPI but no bundled general-purpose serializer.
+- The web component has an interface for codecs but no bundled general-purpose
+  serializer.
 - Jolt has no production configuration, persistence, security, graceful
   shutdown, or state migration facilities.

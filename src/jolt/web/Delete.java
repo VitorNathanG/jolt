@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Repeatable;
@@ -6,14 +6,14 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** Maps a controller method to an HTTP GET path. */
+/** Maps a controller method to an HTTP DELETE path. */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.SOURCE)
-@Repeatable(Get.Routes.class)
-public @interface Get {
+@Repeatable(Delete.Routes.class)
+public @interface Delete {
     String value();
 
     @Target(ElementType.METHOD)
     @Retention(RetentionPolicy.SOURCE)
-    @interface Routes { Get[] value(); }
+    @interface Routes { Delete[] value(); }
 }

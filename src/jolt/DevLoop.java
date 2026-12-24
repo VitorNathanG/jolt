@@ -3,6 +3,7 @@ package jolt;
 import jolt.http.HttpHost;
 import jolt.reload.ReloadEngine;
 import jolt.source.SourceWatcher;
+import jolt.web.runtime.Router;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -10,7 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
-/** Composition root for the compiler, reload engine, source watcher, and HTTP host. */
+/** Composition root for the compiler, reload engine, router, source watcher, and HTTP host. */
 public final class DevLoop {
     private static final long WATCH_INTERVAL_MILLIS = 5;
 
@@ -19,11 +20,12 @@ public final class DevLoop {
         Path workRoot = Path.of("work").toAbsolutePath();
         Path frameworkJar = Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
-        ReloadEngine reloads = new ReloadEngine(
+        ReloadEngine<Router> reloads = new ReloadEngine<>(
                 sourceRoot,
                 ownDirectory(workRoot.resolve("out")),
                 ownDirectory(workRoot.resolve("tmp")),
                 frameworkJar,
+                Router::of,
                 DevLoop::log);
 
         log("jolt dev loop — Java " + System.getProperty("java.version")
@@ -41,7 +43,8 @@ public final class DevLoop {
         log("module DAG: " + reloads.graphDescription());
         log("initial build complete — layers (bottom→top): " + reloads.moduleOrder());
 
-        HttpHost http = new HttpHost(configuredPort(), reloads::dispatch, DevLoop::log);
+        HttpHost http = new HttpHost(configuredPort(),
+                request -> reloads.use(router -> router.dispatch(request)), DevLoop::log);
         http.start();
 
         try {

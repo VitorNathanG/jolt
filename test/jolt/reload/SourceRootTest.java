@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class SourceRootTest extends EngineTest {
     private static final String WEB = """
             package web;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Web {
                 @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "first"); }

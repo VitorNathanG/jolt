@@ -14,18 +14,18 @@ class ModuleDeclarationReloadTest extends EngineTest {
             @jolt.api.Service
             public final class Mail implements state.Notifier {
                 private int sent;
-                public String send(jolt.api.HttpRequest request) { return "mail " + request.path() + " " + ++sent; }
+                public String send(jolt.web.HttpRequest request) { return "mail " + request.path() + " " + ++sent; }
             }
             """;
 
     private void start() throws Throwable {
         write("state/module-info.java", STATE);
         write("state/Notifier.java",
-                "package state; public interface Notifier { String send(jolt.api.HttpRequest request); }");
+                "package state; public interface Notifier { String send(jolt.web.HttpRequest request); }");
         write("state/internal/Mail.java", MAIL);
         write("web/Web.java", """
                 package web;
-                import jolt.api.*;
+                import jolt.web.*;
                 import state.Notifier;
                 @Controller
                 public final class Web {
@@ -87,7 +87,7 @@ class ModuleDeclarationReloadTest extends EngineTest {
                 + " public static java.sql.Date date() { return new java.sql.Date(0); } }";
         String web = """
                 package web;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller
                 public final class Web {
                     @Get("/limit") public HttpResponse<byte[]> limit() {
@@ -123,7 +123,7 @@ class ModuleDeclarationReloadTest extends EngineTest {
         write("web/Web.java", """
                 package web;
                 import greeting.Greeting;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller
                 public final class Web {
                     @Get("/") public HttpResponse<byte[]> get() {

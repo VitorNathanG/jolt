@@ -2,9 +2,9 @@ package jolt.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import jolt.api.HttpHeaders;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
+import jolt.web.HttpHeaders;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;

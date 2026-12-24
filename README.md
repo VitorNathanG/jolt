@@ -36,7 +36,7 @@ public final class DashboardController {
 Application classes are ordinary named Java types. Source-retained annotations
 describe singleton roles and HTTP routes, while public constructors describe
 dependencies. During Jolt's in-process `javac` task, an annotation processor
-generates direct `new` calls, typed dependency lookups, and method references.
+generates direct `new` calls, typed dependency lookups, and direct route calls.
 Runtime request dispatch is a route-table lookup followed by an `HttpHandler`
 interface call.
 
@@ -228,7 +228,8 @@ bootstrap for `state` declares its service and how to create it:
 
 ```java
 return context -> {
-    context.declare(VisitorStore.class, List.of(), List.of(), dependencies -> new VisitorStore());
+    context.declare(VisitorStore.class, VisitorStore.class, List.of(), List.of(),
+            dependencies -> new VisitorStore());
 };
 ```
 
@@ -236,30 +237,36 @@ The `greeting` bootstrap also declares a dependency on the lower module:
 
 ```java
 return context -> {
-    context.declare(GreetingService.class, List.of(), List.of(new OnClass(VisitorStore.class)),
+    context.declare(GreetingService.class, GreetingService.class, List.of(),
+            List.of(new OnClass(VisitorStore.class)),
             dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 };
 ```
 
-The `web` bootstrap also declares the routes of its controller:
+The `web` bootstrap also contains a class with the routes of its controller, and
+declares it as one more object, which receives the controller and its codecs:
 
 ```java
-return context -> {
-    context.declare(DashboardController.class, List.of(), List.of(new OnClass(GreetingService.class)),
-            dependencies -> new DashboardController(dependencies.require(GreetingService.class)));
-    context.declareRoutes(DashboardController.class, List.of(DemoJsonCodec.class), controller -> {
-        context.route("GET", "/api/greet", request -> controller.greet(request));
-    });
-};
+context.declare(DashboardController.class, JoltRoutes0.class, List.of(),
+        List.of(new OnClass(DashboardController.class), new OnClass(DemoJsonCodec.class)),
+        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
+                dependencies.require(DemoJsonCodec.class)));
+
+// in JoltRoutes0
+public void register(RouteRegistry routes) {
+    routes.route("GET", "/api/greet", (request, bodies) -> controller.greet(request));
+}
 ```
 
-The first list names the interfaces that the object implements. For a parameter
+The first class of a declaration is the one that errors name. The first list names
+the interfaces that the object implements. For a parameter
 that receives references to one or all implementations of an interface, the
 bootstrap also contains a class that forwards its methods to a current
 implementation.
 
 Jolt collects the declarations of all modules and finds the objects for every
-dependency. Only then does it create the objects and register the routes.
+dependency. Only then does it create the objects. The web component builds its router
+from the objects that contain routes.
 
 The actual generated file is placed in that module's compilation output under
 `work/out/`. Jolt loads it through the module classloader and calls its
@@ -351,11 +358,12 @@ src/jolt/
   DevLoop.java                   process composition root
   source/                        discovery, module DAG, and change detection
   compile/                       in-process javac and class fingerprints
-  runtime/                       classloaders, bean and route tables, JVM agent
+  runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
+  web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
   processor/                     model validation and wiring generation
-  api/                           application annotations and HTTP values
+  api/                           annotations for objects of all applications
   spi/                           generated-code/runtime contracts
 test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
@@ -376,7 +384,8 @@ Jolt is available under the [MIT License](LICENSE).
 - Exports are checked when a module is compiled, not at run time.
 - Only singleton services are supported.
 - Routing supports exact paths only; path parameters are not implemented.
-- Core provides a codec SPI but no general JSON or XML implementation.
+- The web component has an interface for codecs but no general JSON or XML
+  implementation.
 - Tier 1 is limited by JVM class-redefinition rules. For example, adding a
   lambda to a method body recreates the module.
 - Tier 1 does not recompute stored values. After an edit to a method or lambda

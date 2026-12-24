@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

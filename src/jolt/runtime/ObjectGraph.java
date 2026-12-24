@@ -15,8 +15,11 @@ import java.util.Set;
 
 /** Decides which objects satisfy each dependency of a whole application, and the order in which to create objects. */
 final class ObjectGraph {
-    /** An object by its class name, with every interface that it implements and its constructor dependencies in order. */
-    record Node(String type, List<String> interfaces, List<Dependency> dependencies) {
+    /**
+     * An object by its class name, with the class for which it was generated, the interfaces by which others can ask
+     * for it, and its constructor dependencies in order.
+     */
+    record Node(String type, String origin, List<String> interfaces, List<Dependency> dependencies) {
         Node {
             interfaces = List.copyOf(interfaces);
             dependencies = List.copyOf(dependencies);
@@ -37,11 +40,9 @@ final class ObjectGraph {
         }
         implementations.values().forEach(Collections::sort);
         for (Node object : nodes.values())
-            for (Dependency dependency : object.dependencies()) requireTargets(dependency, object.type());
+            for (Dependency dependency : object.dependencies()) requireTargets(dependency, object.origin());
         for (Node object : nodes.values()) visit(object, new LinkedHashSet<>());
     }
-
-    boolean contains(String type) { return nodes.containsKey(type); }
 
     /** Every object after its dependencies, and otherwise in the given order. */
     List<String> creationOrder() { return List.copyOf(ordered); }

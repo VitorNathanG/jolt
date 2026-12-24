@@ -31,7 +31,8 @@ an in-process compiler, and a reload transaction.
 system classloader (stable for process lifetime)
   jolt.DevLoop
   jolt.runtime.RuntimeApplication
-  jolt.api.* / jolt.spi.*
+  jolt.web.runtime.Router
+  jolt.api.* / jolt.spi.* / jolt.web.*
   HttpServer and listening socket
          │
          ├── state ModuleLoader
@@ -42,7 +43,7 @@ system classloader (stable for process lifetime)
          │
          └── web ModuleLoader ──delegates greeting.*──▶ greeting loader
                DashboardController instance
-               direct HttpHandler method references
+               generated routes with direct calls
 ```
 
 The stable layer owns infrastructure that must survive application reloads.
@@ -50,7 +51,7 @@ Each source module owns its class identities and singleton instances. Loader
 delegation edges mirror the imports, qualified names and `requires` directives of the
 sources.
 
-The complete active graph, loaders, fingerprints, beans, routes, and versioned
+The complete active graph, loaders, fingerprints, beans, router, and versioned
 output paths are reachable through one `ActiveState`. Reload builds a separate
 candidate and publishes it with one atomic reference update only after every
 new module has loaded and bootstrapped successfully.
@@ -82,7 +83,7 @@ and body formats are described by source-retained annotations:
 Dependencies are public constructor parameters. The annotation processor
 orders same-module construction, generates typed access to dependencies from
 lower modules and to one or all implementations of interfaces from any module, and
-registers controller routes as direct method references.
+generates a class with direct calls for the routes of each controller.
 
 ### 3.1 `VisitorStore`
 
@@ -169,8 +170,8 @@ polling design.
 
 ### 3.4 Stable HTTP values
 
-[`HttpRequest.java`](../src/jolt/api/HttpRequest.java) and
-[`HttpResponse.java`](../src/jolt/api/HttpResponse.java) are loaded by the
+[`HttpRequest.java`](../src/jolt/web/HttpRequest.java) and
+[`HttpResponse.java`](../src/jolt/web/HttpResponse.java) are loaded by the
 system classloader. Both the stable server and every reloadable module
 therefore see the same type identities.
 
@@ -209,9 +210,9 @@ and no preliminary build phase are involved.
 [`JoltProcessor.java`](../src/jolt/processor/JoltProcessor.java) owns only the
 annotation-processing lifecycle. It delegates source-model reading and
 validation to
-[`DeclarationReader`](../src/jolt/processor/DeclarationReader.java) and
-[`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java),
-which verify at compile time that:
+[`DeclarationReader`](../src/jolt/processor/DeclarationReader.java),
+[`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java) and
+[`RouteReader`](../src/jolt/processor/RouteReader.java), which verify at compile time that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
   requires no JDK module with exported packages that the running process lacks;
@@ -223,6 +224,7 @@ which verify at compile time that:
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
   implementation can be selected;
+- no service or controller implements `RouteSource`, which only generated classes do;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -246,19 +248,21 @@ service or controller. It declares each object with its dependencies and a direc
 constructor call:
 
 ```java
-context.declare(GreetingService.class, List.of(), List.of(new OnClass(VisitorStore.class)),
+context.declare(GreetingService.class, GreetingService.class, List.of(),
+        List.of(new OnClass(VisitorStore.class)),
         dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
 ```
 
-The first list has the names of all interfaces that the class implements, with
-their type arguments. For each distinct interface to which the constructors of the
+The first class is the one that errors about missing dependencies name, and the second
+one is that of the object. The first list has the names of all interfaces that the class
+implements, with their type arguments. For each distinct interface to which the constructors of the
 module need references, the bootstrap contains a class that forwards its methods:
 
 ```java
-context.declare(Orders.class, List.of(), List.of(new OnInterface("state.Notifier")),
-        dependencies -> new Orders(new Reference0(dependencies.reference("state.Notifier"))));
+context.declare(Orders.class, Orders.class, List.of(), List.of(new OnInterface("state.Notifier")),
+        dependencies -> new Orders(new JoltReference0(dependencies.reference("state.Notifier"))));
 
-private static final class Reference0 implements state.Notifier {
+private static final class JoltReference0 implements state.Notifier {
     private final Supplier<state.Notifier> implementation;
     ...
     public void send(String p0) { implementation.get().send(p0); }
@@ -267,23 +271,34 @@ private static final class Reference0 implements state.Notifier {
 
 It forwards `toString`, but not `equals` and `hashCode`, so its identity does not
 change with the implementation. A `List<Notifier>` parameter uses the same class:
-`dependencies.references("state.Notifier", Reference0::new)`. A parameter with
+`dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
 `@Direct` needs no class: `dependencies.implementation("state.Notifier")`.
 
-It also declares the routes of each controller with the codecs that they use:
+For each controller with routes, the bootstrap contains one more class and declares an
+object of it after all others. The object depends on the controller and on the codecs of
+its routes, so a missing codec is an ordinary wiring error, which names the controller:
 
 ```java
-context.declareRoutes(DashboardController.class, List.of(DemoJsonCodec.class), controller -> {
-    context.route("GET", "/api/greet", request -> controller.greet(request));
-});
+context.declare(DashboardController.class, JoltRoutes0.class, List.of(),
+        List.of(new OnClass(DashboardController.class), new OnClass(DemoJsonCodec.class)),
+        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
+                dependencies.require(DemoJsonCodec.class)));
+
+private static final class JoltRoutes0 implements RouteSource {
+    ...
+    public String module() { return "web"; }
+    public void register(RouteRegistry routes) {
+        routes.route("GET", "/api/greet", (request, bodies) -> controller.greet(request));
+    }
+}
 ```
 
-Typed routes add generated calls to `context.decode` and `context.encode` around
-the direct controller invocation. Codec instances come from the same generated
-bean wiring, and a generated `TypeRef` preserves parameterized payload types.
+Its list of interfaces is empty, so no constructor can receive it. Typed routes add
+generated calls to `bodies.decode` and `bodies.encode` around the direct controller
+invocation, and a generated `TypeRef` preserves parameterized payload types.
 
 Consequently, runtime initialization uses normal constructors and the request
-path calls an `HttpHandler` method reference. It never scans runtime
+path calls a generated `HttpHandler`. It never scans runtime
 annotations, reads constructor metadata, calls `Constructor.newInstance`, or
 uses `Method.invoke`.
 
@@ -296,7 +311,7 @@ for hot replacement; reflective application discovery is not.
 
 Route annotations have source retention and generated wiring is executable
 code. A changed route path could otherwise look like a method-body-only edit,
-because the wiring sits in a lambda body that the fingerprint ignores.
+because the wiring sits in method code that the fingerprint ignores.
 
 The processor hashes the bean/constructor/route model and emits a public method
 whose name includes that hash:
@@ -309,14 +324,17 @@ Any wiring change alters the bootstrap ABI, forcing Tier 2. Changes only inside
 an application method leave the model hash unchanged and remain eligible for
 Tier 1.
 
-## 5. Stable runtime container and router
+## 5. Objects and components
 
-[`RuntimeApplication.java`](../src/jolt/runtime/RuntimeApplication.java) implements
-the small `ModuleContext` SPI used by generated code.
+### 5.1 Container
+
+[`RuntimeApplication.java`](../src/jolt/runtime/RuntimeApplication.java) creates and
+owns the objects that generated code declares through `ModuleContext`. It knows nothing
+about HTTP.
 
 Loading a module only collects its declarations. Once all modules are loaded, the
-container creates the objects and registers the routes. Constructors can change
-preserved objects, so wiring errors are found before any constructor runs.
+container creates the objects. Constructors can change preserved objects, so wiring
+errors are found before any constructor runs.
 [`ObjectGraph`](../src/jolt/runtime/ObjectGraph.java) resolves the whole
 application, preserved and new objects together. It rejects the application if a
 dependency on one object has none or several, or if objects form a cycle. A list
@@ -348,17 +366,38 @@ There is no user-authored string key or cast. A name key is necessary because
 the stable runtime cannot statically depend on reloadable application classes,
 and class identities change when a layer is rebuilt.
 
-Routes are immutable pairs of method and exact path associated with a direct
-`HttpHandler`. The container also records which module declared each bean and
-route. A candidate container copies registrations and object references from
-preserved modules, then adds rebuilt modules without mutating the active
-container. Bootstrap contexts detach from the container after initialization,
-so retained handlers do not keep an obsolete complete application reachable.
+The container also records which module declared each bean. A candidate container
+copies the beans of preserved modules, then adds rebuilt modules without mutating the
+active container. Bootstrap contexts detach from the container after initialization.
 
-`RuntimeApplication.dispatch` performs one map lookup and one interface call.
+### 5.2 Components
+
+A component turns the objects of an application into a view that others use. The web
+router is the only one so far. `ReloadEngine` receives a function that builds the view
+from an [`ApplicationObjects`](../src/jolt/spi/ApplicationObjects.java), which lists the
+objects of a type in module order. It knows nothing else about the component:
+
+- The view of a candidate is built after all its objects exist. If that fails, the
+  candidate is rejected.
+- The view is published together with the application. `ReloadEngine.use` calls with it
+  while no reload can replace it. The caller does not keep it.
+- Tier 1 keeps the view, because the objects stay the same. A component therefore calls
+  no method of an application class while it builds the view: a changed result would
+  not reach it. At that time, references also still lead to the previous
+  implementations.
+
+### 5.3 Router
+
+[`Router`](../src/jolt/web/runtime/Router.java) is the view of the web component. It
+collects the routes of all generated `RouteSource` objects. Routes are immutable pairs of
+method and exact path associated with a direct `HttpHandler` and the module that declared
+it. Preserved route objects register their routes again in each new router. They keep no
+reference to a router, so an old one does not stay reachable.
+
+`Router.dispatch` performs one map lookup and one interface call.
 `HEAD` falls back to the corresponding `GET` handler; the HTTP adapter omits
 the response body. A known path with an unsupported method returns `405` and an
-`Allow` header that includes implicit `HEAD`. The runtime validates request
+`Allow` header that includes implicit `HEAD`. `NegotiatedBodies` validates request
 `Content-Type` and response `Accept` before codec calls, producing `415`, `406`,
 or `400` without invoking the controller when conversion cannot proceed.
 
@@ -488,7 +527,7 @@ The server uses a virtual-thread executor and owns exchange/request/response
 adaptation.
 
 The socket belongs to the stable layer, never to `DashboardController`. An
-application reload changes route handlers in `RuntimeApplication`; it does not
+application reload replaces the router or the code behind it; it does not
 close or rebind the listener. This is why health traffic continues through
 both reload tiers.
 
@@ -498,7 +537,7 @@ Request handling:
 HttpExchange
   -> read the whole body into a stable HttpRequest
   -> acquire reload lock
-  -> RuntimeApplication route lookup
+  -> Router lookup
   -> direct HttpHandler invocation
   -> stable HttpResponse
   -> write exchange
@@ -633,7 +672,7 @@ For any other change:
 2. Compile every affected module, dependencies-first, into staging.
 3. If a compilation fails, hold the module back or abort without mutation.
 4. Move staged outputs to unique versioned output directories.
-5. Copy preserved loaders, instances, handlers, fingerprints, and outputs into a
+5. Copy preserved loaders, instances, fingerprints, and outputs into a
    candidate snapshot.
 6. Create candidate loaders and collect the generated declarations, bottom-up.
    Then resolve all dependencies.
@@ -641,7 +680,7 @@ For any other change:
    affected module, and its transitive dependents, until none is missing. If any was
    added, discard the candidate snapshot and repeat the previous two steps once for
    the larger set.
-8. Create the objects and register the routes.
+8. Create the objects, and let the component build its view from them.
 9. Seal the candidate container. Switch the references and lists of preserved
    objects to the new implementations and atomically publish the complete snapshot.
 
@@ -728,25 +767,29 @@ directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `api`, `http`, `reload`, `source` |
-| `jolt.reload` | `api`, `compile`, `runtime`, `source` |
-| `jolt.runtime` | `api`, `compile`, `spi` |
+| `jolt` | `http`, `reload`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt.reload` | `compile`, `runtime`, `source`, `spi` |
+| `jolt.runtime` | `compile`, `spi` |
 | `jolt.compile` | `source` |
-| `jolt.http` | `api` |
-| `jolt.processor` | `api` |
-| `jolt.spi` | `api` |
-| `jolt.api`, `jolt.source` | none |
+| `jolt.processor` | `api`, `web`, `web.spi` |
+| `jolt.http` | `web` |
+| `jolt.web.runtime` | `spi`, `web`, `web.spi` |
+| `jolt.web.spi` | `web` |
+| `jolt.api`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
+
+The packages for modules, objects and reloads therefore contain no HTTP. The processor
+reads objects and routes, but only `RouteReader` uses types of the web component.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
 reference between them. Three links are strings that `jdeps` cannot see:
-`ModuleCompiler` names the processor class, `BootstrapGenerator` emits source that
-uses `jolt.spi` and `jolt.api`, and `ModuleDeclarations` requires the module `jolt`,
+`ModuleCompiler` names the processor class, `BootstrapGenerator` and `RouteGenerator`
+emit source that uses `jolt.spi`, `jolt.web` and `jolt.web.spi`, and `ModuleDeclarations` requires the module `jolt`,
 whose name the manifest of the JAR defines.
 
 | Source | Responsibility |
 |---|---|
 | `DevLoop` | Composition root, process configuration, and exit after a fatal error |
-| `ActiveState` | One atomically published graph, layer, container, fingerprint, and output snapshot |
+| `ActiveState` | One atomically published graph, layer, container, view, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` | Isolated in-process compilation of one source module |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
@@ -760,20 +803,24 @@ whose name the manifest of the JAR defines.
 | `SourceNames` | Names in one source, from the compiler's parser |
 | `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
-| `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
+| `RuntimeApplication` | Creation and ownership of the objects |
+| `Router` / `NegotiatedBodies` | Route lookup and dispatch, and conversion of typed bodies |
 | `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |
 | `JoltProcessor` | Annotation-processing lifecycle coordination |
 | `DeclarationReader` | Validation of the Java module declaration |
-| `ApplicationModelReader` / `BeanOrderer` | Compile-time model validation and dependency order |
+| `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
+| `RouteReader` | Validation of the routes of controllers |
 | `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, and which types generated code can use |
-| `BootstrapGenerator` | Deterministic direct-wiring source generation |
+| `BootstrapGenerator` / `RouteGenerator` | Deterministic direct-wiring source generation for objects and routes |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
-| `jolt.api` | Source annotations and stable HTTP value types |
-| `jolt.spi` | Minimal generated-code/runtime contracts |
+| `jolt.api` | Annotations for objects of all kinds of applications |
+| `jolt.spi` | Contracts of the core with generated code and components |
+| `jolt.web` | Annotations for controllers, and stable HTTP value types |
+| `jolt.web.spi` | Contracts of the router with generated routes |
 
-`DevLoop` constructs these collaborators and connects the watcher and HTTP host
+`DevLoop` constructs these collaborators and connects the watcher, router and HTTP host
 to `ReloadEngine`. `ReloadEngine` owns the reload use case: it coordinates graph
 state, staged compilation, versioned outputs, candidate layers, atomic
 `ActiveState` publication, profiling, and request locking without implementing

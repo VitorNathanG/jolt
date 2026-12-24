@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;

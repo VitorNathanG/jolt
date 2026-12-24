@@ -52,7 +52,7 @@ class DevLoopTest {
 
     private static final String WEB = """
             package web;
-            import jolt.api.*;
+            import jolt.web.*;
             import state.Counter;
             @Controller
             public final class Web {
@@ -188,7 +188,7 @@ class DevLoopTest {
             Files.createDirectory(root.resolve("web"));
             Files.writeString(root.resolve("web/Web.java"), """
                     package web;
-                    import jolt.api.*;
+                    import jolt.web.*;
                     @Controller
                     public final class Web {
                         @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "added"); }

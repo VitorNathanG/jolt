@@ -1,18 +1,18 @@
 package web;
 
 import greeting.GreetingService;
-import jolt.api.Body;
-import jolt.api.Consumes;
-import jolt.api.Controller;
-import jolt.api.Delete;
-import jolt.api.Get;
-import jolt.api.HttpRequest;
-import jolt.api.HttpResponse;
 import jolt.api.Ids;
-import jolt.api.Patch;
-import jolt.api.Post;
-import jolt.api.Produces;
-import jolt.api.Put;
+import jolt.web.Body;
+import jolt.web.Consumes;
+import jolt.web.Controller;
+import jolt.web.Delete;
+import jolt.web.Get;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
+import jolt.web.Patch;
+import jolt.web.Post;
+import jolt.web.Produces;
+import jolt.web.Put;
 
 import java.util.List;
 

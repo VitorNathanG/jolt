@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web.spi;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;

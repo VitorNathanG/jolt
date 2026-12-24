@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Repeatable;

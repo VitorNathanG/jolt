@@ -2,28 +2,26 @@ package jolt.processor;
 
 import javax.lang.model.element.TypeElement;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** Immutable compile-time application model shared by analysis and generation. */
-record BeanModel(TypeElement origin, String typeName, List<String> interfaces, List<DependencyModel> dependencies,
-                 List<RouteModel> routes) {
+/** One object of the compile-time application model that analysis and generation share. */
+record BeanModel(TypeElement origin, String typeName, List<String> interfaces, List<DependencyModel> dependencies) {
     BeanModel {
         interfaces = List.copyOf(interfaces);
         dependencies = List.copyOf(dependencies);
-        routes = List.copyOf(routes);
     }
 
     String fingerprint() {
         return part(typeName)
                 + parts(interfaces.stream())
-                + parts(dependencies.stream().map(DependencyModel::fingerprint))
-                + parts(routes.stream().map(RouteModel::fingerprint));
+                + parts(dependencies.stream().map(DependencyModel::fingerprint));
     }
 
     static String part(String value) { return value.length() + ":" + value; }
 
-    private static String parts(Stream<String> values) {
+    static String parts(Stream<String> values) {
         return part(values.map(BeanModel::part).collect(Collectors.joining()));
     }
 }
@@ -69,6 +67,21 @@ record ForwardingMethod(String name, List<TypeParameter> typeParameters, String 
 
 record TypeParameter(String name, List<String> bounds) {
     TypeParameter { bounds = List.copyOf(bounds); }
+}
+
+/** The routes of one controller, which is also an object of the model. */
+record ControllerModel(TypeElement origin, String typeName, List<RouteModel> routes) {
+    ControllerModel { routes = List.copyOf(routes); }
+
+    /** The codecs of the routes without repetition, in the order of their first use. */
+    List<String> codecs() {
+        return routes.stream().flatMap(route -> Stream.of(route.consumesCodec(), route.producesCodec()))
+                .filter(Objects::nonNull).distinct().toList();
+    }
+
+    String fingerprint() {
+        return BeanModel.part(typeName) + BeanModel.parts(routes.stream().map(RouteModel::fingerprint));
+    }
 }
 
 record RouteModel(String httpMethod, String path, String method, List<ParameterModel> parameters,

@@ -101,7 +101,7 @@ class ModuleDeclarationTest {
     @CsvSource(delimiter = '|', value = {
             "exports state; exports state.internal to web;     | state.internal.Row",
             "requires transitive base; exports state;          | base.Order",
-            "exports state;                                    | jolt.api.HttpRequest"})
+            "exports state;                                    | jolt.web.HttpRequest"})
     void signatureTypeThatTheConsumerCanUseIsAccepted(String directives, String type) throws URISyntaxException {
         compileNotifier(directives, type);
 
@@ -152,7 +152,7 @@ class ModuleDeclarationTest {
                 "internal/Codec.java", codec("state.internal")));
 
         Map<String, String> files = new HashMap<>(Map.of(
-                "Codec.java", codec("web"), "Web.java", "package web;\nimport jolt.api.*;\n" + type));
+                "Codec.java", codec("web"), "Web.java", "package web;\nimport jolt.api.*; import jolt.web.*;\n" + type));
         if (declaration != null) files.put("module-info.java", declaration);
 
         assertOneError(compile("web", files, "state"), "web/Web.java:3:", "package state.internal is not visible");
@@ -175,9 +175,27 @@ class ModuleDeclarationTest {
     void routeOutsideAControllerIsReportedOnce() throws URISyntaxException {
         List<String> errors = compile("web", Map.of(
                 "package-info.java", "/** Pages. */ package web;",
-                "Web.java", "package web; public interface Web { @jolt.api.Get(\"/\") String get(); }"));
+                "Web.java", "package web; public interface Web { @jolt.web.Get(\"/\") String get(); }"));
 
         assertOneError(errors, "web/Web.java:1:", "route methods must belong to a @Controller");
+    }
+
+    /** Generated code names the types of the module by their package. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Routes0", "Reference0"})
+    void packageCanHaveTheNameOfANestedClassInOtherBootstraps(String name) throws URISyntaxException {
+        assertEquals(List.of(), compile(name, Map.of(
+                "Port.java", "package " + name + "; public interface Port {}",
+                "Web.java", "package " + name + "; @jolt.web.Controller public class Web { public Web(Port port) {}"
+                        + " @jolt.web.Get(\"/\") public jolt.web.HttpResponse<byte[]> get() { return null; } }")));
+    }
+
+    @Test
+    void routesOfAClassWithTwoRolesAreNotJudged() throws URISyntaxException {
+        List<String> errors = compile("web", Map.of("Web.java", "package web; @jolt.api.Service @jolt.web.Controller"
+                + " public class Web { @jolt.web.Get(\"/\") public String get() { return null; } }"));
+
+        assertOneError(errors, "web/Web.java:1:", "a class cannot be both @Service and @Controller");
     }
 
     private void compileNotifier(String directives, String type) throws URISyntaxException {
@@ -221,7 +239,7 @@ class ModuleDeclarationTest {
     private static String controllerWith(String codec) {
         return """
                 package web;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller @Produces(%s.class) public class Web {
                     @Get("/") public HttpResponse<String> get() { return null; }
                 }
@@ -235,7 +253,7 @@ class ModuleDeclarationTest {
     private static String codec(String packageName) {
         return """
                 package %s;
-                @jolt.api.Service public class Codec implements jolt.api.BodyCodec {
+                @jolt.api.Service public class Codec implements jolt.web.BodyCodec {
                     public String mediaType() { return "text/plain"; }
                     public Object decode(byte[] body, String mediaType, java.lang.reflect.Type type) { return null; }
                     public byte[] encode(Object body, String mediaType, java.lang.reflect.Type type) { return null; }

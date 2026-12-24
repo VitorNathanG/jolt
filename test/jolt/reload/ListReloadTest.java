@@ -18,7 +18,7 @@ class ListReloadTest extends EngineTest {
             import java.util.List;
             import java.util.stream.Collectors;
             import java.util.stream.Stream;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Host {
                 private final List<Plugin> plugins;
@@ -109,7 +109,7 @@ class ListReloadTest extends EngineTest {
             import middle.Middle;
             import plugins.Host;
             import zeta.First;
-            import jolt.api.*;
+            import jolt.web.*;
             @Controller
             public final class Probe {
                 private final String seen;
@@ -187,7 +187,7 @@ class ListReloadTest extends EngineTest {
     void rejectionAfterEveryConstructorKeepsTheOldList() throws IOException {
         write("taken/Taken.java", """
                 package taken;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Taken {
                     @Get("/probe") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "taken"); }
                 }
@@ -220,7 +220,7 @@ class ListReloadTest extends EngineTest {
         write("clock/Clocks.java", """
                 package clock;
                 import java.util.List;
-                import jolt.api.*;
+                import jolt.web.*;
                 @Controller public final class Clocks {
                     private final String seen;
                     public Clocks(Clock clock, List<Clock> clocks) {

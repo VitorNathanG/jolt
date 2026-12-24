@@ -1,4 +1,4 @@
-package jolt.api;
+package jolt.web;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

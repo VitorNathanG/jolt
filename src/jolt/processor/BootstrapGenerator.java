@@ -7,12 +7,10 @@ import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -26,16 +24,16 @@ final class BootstrapGenerator {
 
     BootstrapGenerator(Filer filer) { this.filer = filer; }
 
-    void generate(String module, List<BeanModel> beans) throws IOException {
+    void generate(String module, List<BeanModel> beans, List<ControllerModel> controllers) throws IOException {
         JavaFileObject source = filer.createSourceFile(
                 module + "." + GENERATED_CLASS,
                 beans.stream().map(BeanModel::origin).toArray(Element[]::new));
         try (Writer writer = source.openWriter()) {
-            writer.write(render(module, beans));
+            writer.write(render(module, beans, controllers));
         }
     }
 
-    private String render(String module, List<BeanModel> beans) {
+    private String render(String module, List<BeanModel> beans, List<ControllerModel> controllers) {
         StringBuilder source = new StringBuilder();
         source.append("package ").append(module).append(";\n\n")
                 .append("public final class ").append(GENERATED_CLASS).append(" {\n")
@@ -45,12 +43,14 @@ final class BootstrapGenerator {
 
         Map<ReferenceModel, String> references = referenceClasses(beans);
         beans.forEach(bean -> appendBean(source, bean, references));
-        beans.stream().filter(bean -> !bean.routes().isEmpty()).forEach(bean -> appendRoutes(source, bean));
+        RouteGenerator routes = new RouteGenerator(module, controllers);
+        routes.appendDeclarations(source);
 
         source.append("    };\n")
                 .append("  }\n")
-                .append("  public static void model_").append(modelHash(beans)).append("() {}\n");
+                .append("  public static void model_").append(modelHash(beans, controllers)).append("() {}\n");
         references.forEach((reference, name) -> appendReference(source, reference, name));
+        routes.appendClasses(source);
         return source.append("}\n").toString();
     }
 
@@ -63,9 +63,9 @@ final class BootstrapGenerator {
                     case DependencyModel.OnClass ignored -> {}
                     case DependencyModel.OnDirect ignored -> {}
                     case DependencyModel.OnInterface(ReferenceModel reference) ->
-                            classes.putIfAbsent(reference, "Reference" + classes.size());
+                            classes.putIfAbsent(reference, "JoltReference" + classes.size());
                     case DependencyModel.OnAll(ReferenceModel reference) ->
-                            classes.putIfAbsent(reference, "Reference" + classes.size());
+                            classes.putIfAbsent(reference, "JoltReference" + classes.size());
                 }
         return classes;
     }
@@ -95,7 +95,8 @@ final class BootstrapGenerator {
                             + ">references(\"" + reference.type() + "\", " + references.get(reference) + "::new)";
                 })
                 .collect(Collectors.joining(", "));
-        source.append("      context.declare(").append(bean.typeName()).append(".class,\n          ")
+        source.append("      context.declare(").append(bean.typeName()).append(".class, ")
+                .append(bean.typeName()).append(".class,\n          ")
                 .append(interfaces).append(",\n          ").append(declared)
                 .append(",\n          dependencies -> new ").append(bean.typeName())
                 .append('(').append(arguments).append("));\n");
@@ -134,54 +135,12 @@ final class BootstrapGenerator {
         return method.typeParameters().stream().map(text).collect(Collectors.joining(", ", "<", ">"));
     }
 
-    private static void appendRoutes(StringBuilder source, BeanModel controller) {
-        Map<String, String> codecs = new LinkedHashMap<>();
-        for (RouteModel route : controller.routes())
-            Stream.of(route.consumesCodec(), route.producesCodec()).filter(Objects::nonNull)
-                    .forEach(codec -> codecs.putIfAbsent(codec, "codec" + codecs.size()));
-        source.append("      context.declareRoutes(").append(controller.typeName()).append(".class, ")
-                .append(classList(codecs.keySet())).append(", controller -> {\n");
-        codecs.forEach((type, variable) -> source.append("        ").append(type).append(' ').append(variable)
-                .append(" = context.require(").append(type).append(".class);\n"));
-        controller.routes().forEach(route -> appendRoute(source, route, codecs));
-        source.append("      });\n");
-    }
-
-    private static void appendRoute(StringBuilder source, RouteModel route, Map<String, String> codecs) {
-        String arguments = route.parameters().stream()
-                .map(parameter -> routeArgument(parameter, codecs.get(route.consumesCodec())))
-                .collect(Collectors.joining(", "));
-        String invocation = "controller." + route.method() + "(" + arguments + ")";
-        String response = route.responseBodyType() == null ? invocation
-                : "context.encode(request, () -> " + invocation + ", "
-                + codecs.get(route.producesCodec()) + ", "
-                + typeExpression(route.responseBodyType()) + ")";
-        source.append("        context.route(\"").append(route.httpMethod()).append("\", \"")
-                .append(escape(route.path())).append("\", request -> ").append(response).append(");\n");
-    }
-
-    private static String classList(Collection<String> types) {
-        return types.stream().map(type -> type + ".class")
-                .collect(Collectors.joining(", ", "java.util.List.of(", ")"));
-    }
-
-    private static String routeArgument(ParameterModel parameter, String consumes) {
-        return switch (parameter.kind()) {
-            case REQUEST -> "request";
-            case RAW_BYTES -> "request.body()";
-            case RAW_STRING -> "request.bodyText()";
-            case TYPED_BODY -> "(" + parameter.type() + ") context.decode(request, "
-                    + consumes + ", " + typeExpression(parameter.type()) + ")";
-        };
-    }
-
-    private static String typeExpression(String type) {
-        if (!type.contains("<") && !type.contains("?") && !type.contains(" ")) return type + ".class";
-        return "new jolt.api.TypeRef<" + type + ">() {}.type()";
-    }
-
-    private static String modelHash(List<BeanModel> beans) {
-        String model = beans.stream().map(BeanModel::fingerprint).collect(Collectors.joining("\n"));
+    /** The comparison of two versions ignores method code, so a method name carries what that code depends on. */
+    private static String modelHash(List<BeanModel> beans, List<ControllerModel> controllers) {
+        String model = Stream.concat(
+                        beans.stream().map(BeanModel::fingerprint),
+                        controllers.stream().map(ControllerModel::fingerprint))
+                .collect(Collectors.joining("\n"));
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(model.getBytes(StandardCharsets.UTF_8));
@@ -189,9 +148,5 @@ final class BootstrapGenerator {
         } catch (Exception e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);
         }
-    }
-
-    private static String escape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
