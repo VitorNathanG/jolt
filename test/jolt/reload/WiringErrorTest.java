@@ -118,11 +118,12 @@ class WiringErrorTest extends EngineTest {
         engine.initialize();
         assertEquals("3", get("/size"));
 
-        write("web/Web.java", web.replace("T memory)", "T memory,\nstate.Stores.Missing missing,\nString[] names)"));
+        write("web/Web.java", web.replace("T memory)", "T memory,\nstate.Stores.Missing missing,\nString[] names,\nint size)"));
         engine.reload();
 
         assertWiringRejected(log, "web/Web.java:6", "no bean of type state.Stores$Missing required by web.Web");
         assertWiringRejected(log, "web/Web.java:7", "no bean of type [Ljava.lang.String; required by web.Web");
+        assertWiringRejected(log, "web/Web.java:8", "no bean of type int required by web.Web");
         assertEquals("3", get("/size"), log::toString);
     }
 

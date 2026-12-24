@@ -11,7 +11,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** Orders same-module beans by constructor dependencies and rejects cycles. */
 final class BeanOrderer {
@@ -34,13 +33,11 @@ final class BeanOrderer {
 
     /** Only dependencies on classes are known to be satisfied inside the module. */
     private void reportCycle(Map<String, BeanModel> beans) {
-        Map<String, BeanModel> byBinaryName =
-                beans.values().stream().collect(Collectors.toMap(BeanModel::binaryName, bean -> bean));
-        List<ObjectModel> objects = beans.values().stream().map(BeanModel::object).toList();
+        List<ObjectModel> objects = beans.values().stream().map(bean -> bean.object().model()).toList();
         CreationOrder.Cycle cycle = new CreationOrder(objects, dependency ->
-                dependency.kind() == Dependency.Kind.CLASS && byBinaryName.containsKey(dependency.type())
+                dependency.kind() == Dependency.Kind.CLASS && beans.containsKey(dependency.type())
                         ? List.of(dependency.type()) : List.of()).cycle().orElseThrow();
-        BeanModel first = byBinaryName.get(cycle.types().getFirst());
+        BeanModel first = beans.get(cycle.types().getFirst());
         VariableElement parameter = ElementFilter.constructorsIn(first.origin().getEnclosedElements())
                 .getFirst().getParameters().get(cycle.dependency());
         diagnostics.error(parameter, cycle.toString());
@@ -50,15 +47,15 @@ final class BeanOrderer {
                                             List<BeanModel> ordered) {
         boolean progressed = false;
         for (BeanModel bean : beans.values()) {
-            if (completed.contains(bean.typeName())) continue;
+            if (completed.contains(bean.binaryName())) continue;
             boolean ready = bean.dependencies().stream()
                     .filter(DependencyModel.OnClass.class::isInstance)
-                    .map(dependency -> ((DependencyModel.OnClass) dependency).typeName())
+                    .map(dependency -> dependency.dependency().type())
                     .filter(beans::containsKey)
                     .allMatch(completed::contains);
             if (ready) {
                 ordered.add(bean);
-                completed.add(bean.typeName());
+                completed.add(bean.binaryName());
                 progressed = true;
             }
         }

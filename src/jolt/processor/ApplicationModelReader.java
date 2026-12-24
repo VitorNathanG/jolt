@@ -10,8 +10,10 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -38,7 +40,7 @@ final class ApplicationModelReader {
         this.diagnostics = diagnostics;
     }
 
-    /** Models by class name, first of all services and then of all controllers. */
+    /** Models by the run-time names of their classes, first of all services and then of all controllers. */
     Map<String, BeanModel> read(Set<? extends Element> services, Set<? extends Element> controllers) {
         Map<String, BeanModel> beans = new LinkedHashMap<>();
         collect(services, beans);
@@ -50,14 +52,14 @@ final class ApplicationModelReader {
         for (Element element : elements.stream().sorted(Comparator.comparing(Object::toString)).toList()) {
             TypeElement type = concretePublicClass(element);
             if (type == null) continue;
-            String typeName = type.getQualifiedName().toString();
-            if (beans.containsKey(typeName)) {
+            String binaryName = rules.binaryNameOf(types.erasure(type.asType()));
+            if (beans.containsKey(binaryName)) {
                 diagnostics.error(type, "a class cannot be both @Service and @Controller");
                 continue;
             }
             List<DependencyModel> dependencies = constructorDependencies(type);
             if (dependencies == null) continue;
-            beans.put(typeName, new BeanModel(type, typeName, rules.binaryNameOf(types.erasure(type.asType())),
+            beans.put(binaryName, new BeanModel(type, type.getQualifiedName().toString(), binaryName,
                     List.copyOf(references.interfacesOf(type)), dependencies));
         }
     }
@@ -70,6 +72,14 @@ final class ApplicationModelReader {
         if (type.getModifiers().contains(Modifier.ABSTRACT)
                 || !type.getModifiers().contains(Modifier.PUBLIC)) {
             diagnostics.error(type, "Jolt beans must be public, concrete classes");
+            return null;
+        }
+        if (type.getNestingKind().isNested() && !type.getModifiers().contains(Modifier.STATIC)) {
+            diagnostics.error(type, "Jolt beans must not be inner classes; declare the class static");
+            return null;
+        }
+        if (!rules.isAccessible(type)) {
+            diagnostics.error(type, "Jolt beans must be accessible from the generated module bootstrap");
             return null;
         }
         return type;
@@ -107,16 +117,22 @@ final class ApplicationModelReader {
         }
         if (parameter.getAnnotation(Direct.class) != null) return directDependencyOf(parameter, type);
         if (!references.isInterface(type)) {
-            if (rules.isAccessible(type)) return new DependencyModel.OnClass(rules.nameOf(type),
+            if (!rules.isAccessible(type)) {
+                diagnostics.error(parameter, "an injected class must be accessible from the generated module bootstrap");
+                return null;
+            }
+            if (!satisfiesBounds(type, parameter.asType())) {
+                diagnostics.error(parameter, "an injected class must satisfy all bounds of its type variable");
+                return null;
+            }
+            return new DependencyModel.OnClass(rules.classOf(type),
                     dependency(Dependency.Kind.CLASS, rules.binaryNameOf(type), parameter));
-            diagnostics.error(parameter, "an injected class must be accessible from the generated module bootstrap");
-            return null;
         }
         TypeMirror element = listElement(parameter.asType());
         if (element == null) {
             ReferenceModel reference = references.read(parameter, parameter.asType());
             return reference == null ? null : new DependencyModel.OnInterface(reference,
-                    dependency(Dependency.Kind.INTERFACE, reference.type(), parameter));
+                    dependency(Dependency.Kind.INTERFACE, reference.text(), parameter));
         }
         if (!references.isInterface(types.erasure(element))) {
             diagnostics.error(parameter, "the element type of an injected list must be an interface");
@@ -124,7 +140,16 @@ final class ApplicationModelReader {
         }
         ReferenceModel reference = references.read(parameter, element);
         return reference == null ? null : new DependencyModel.OnAll(reference,
-                dependency(Dependency.Kind.ALL, reference.type(), parameter));
+                dependency(Dependency.Kind.ALL, reference.text(), parameter));
+    }
+
+    /** The constructor accepts any object of the erased type, which is the first bound of a type variable. */
+    private boolean satisfiesBounds(TypeMirror erasure, TypeMirror declared) {
+        return switch (declared) {
+            case TypeVariable variable -> satisfiesBounds(erasure, variable.getUpperBound());
+            case IntersectionType bounds -> bounds.getBounds().stream().allMatch(bound -> satisfiesBounds(erasure, bound));
+            default -> types.isSubtype(erasure, types.erasure(declared));
+        };
     }
 
     private Dependency dependency(Dependency.Kind kind, String type, VariableElement parameter) {
@@ -140,9 +165,9 @@ final class ApplicationModelReader {
             diagnostics.error(parameter, "@Direct cannot be used on a list");
             return null;
         }
-        String type = references.readDirect(parameter);
-        return type == null ? null
-                : new DependencyModel.OnDirect(dependency(Dependency.Kind.DIRECT, type, parameter));
+        if (!references.canBeDirect(parameter)) return null;
+        return new DependencyModel.OnDirect(rules.classOf(erasure),
+                dependency(Dependency.Kind.DIRECT, rules.nameOf(parameter.asType()), parameter));
     }
 
     private static boolean isList(TypeMirror type) {

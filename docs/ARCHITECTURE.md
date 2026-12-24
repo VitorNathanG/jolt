@@ -197,8 +197,8 @@ JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 It creates one isolated JSR 199 compilation task per module and gives it a new
 `JoltProcessor` for this module. The processor runs during initial compilation and every
 reload compilation. Afterwards the compiler takes the model of the module from it.
-The generated source is compiled in the same task. No external `javac` process
-and no preliminary build phase are involved.
+The processor writes generated classes as class files, so nothing is compiled for them. No
+external `javac` process and no preliminary build phase are involved.
 
 After the task, `ModuleCompiler` checks that there is a file with the name of every class
 that `javac` wrote. On a file system that ignores case, `javac` writes packages or classes
@@ -216,10 +216,13 @@ that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
   requires no JDK module with exported packages that the running process lacks;
-- beans are public concrete classes;
+- beans are public concrete classes, not inner ones, to which the bootstrap has access;
+- no class has a name that is reserved for generated ones;
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
 - constructor dependencies on classes inside a module are acyclic;
+- the class of a constructor parameter satisfies all bounds of its type variable, which the
+  descriptor of the constructor does not show;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
@@ -236,7 +239,7 @@ that:
 [`BeanOrderer`](../src/jolt/processor/BeanOrderer.java) validates same-module
 constructor ordering and cycles. Such a cycle is an error of the module, so a reload
 holds the module back. [`ProcessorDiagnostics`](../src/jolt/processor/ProcessorDiagnostics.java)
-collects errors and prevents source generation after an invalid model. These
+collects errors and prevents code generation after an invalid model. These
 checks move mistakes out of startup and request handling into normal compiler
 diagnostics.
 
@@ -245,7 +248,11 @@ diagnostics.
 For each module,
 [`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service or controller. It declares each object with a direct constructor call:
+service or controller. It and its companions are written with the class-file API of the JDK.
+Class files name every type completely, so types of the application cannot hide others, and
+neither conflicting overloads nor the types in methods limit the interfaces that can be
+forwarded. The examples in this
+section are equivalent Java. The bootstrap declares each object with a direct constructor call:
 
 ```java
 context.declare(GreetingService.class,
@@ -253,26 +260,28 @@ context.declare(GreetingService.class,
 ```
 
 What the object implements and needs is in the model of the module (section 4.5).
-For each distinct interface to which the constructors of the module need references,
-the bootstrap contains a class that forwards its methods:
+For each distinct interface, with its type arguments, to which the constructors of the module
+need references, there is a class that forwards its methods:
 
 ```java
 context.declare(Orders.class,
         dependencies -> new Orders(new JoltReference0(dependencies.reference("state.Notifier"))));
 
-private static final class JoltReference0 implements state.Notifier {
+final class JoltModuleBootstrap$JoltReference0 implements state.Notifier {
     private final Supplier<state.Notifier> implementation;
     ...
     public void send(String p0) { implementation.get().send(p0); }
 }
 ```
 
-It forwards `toString`, but not `equals` and `hashCode`, so its identity does not
+It has a method for every name and descriptor that the interface and its superinterfaces
+declare for callers, also for overridden declarations, because a caller can know any of them. It forwards
+`toString`, but not `equals` and `hashCode`, so its identity does not
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
 `@Direct` needs no class: `dependencies.implementation("state.Notifier")`.
 
-For each controller with routes, the bootstrap contains one more class and declares an
+For each controller with routes, there is one more class, and the bootstrap declares an
 object of it after all others. The object depends on the controller and on the codecs of
 its routes, so a missing codec is an ordinary wiring error, which names the controller:
 
@@ -281,7 +290,7 @@ context.declare(JoltRoutes0.class,
         dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class),
                 dependencies.require(DemoJsonCodec.class)));
 
-private static final class JoltRoutes0 implements RouteSource {
+final class JoltModuleBootstrap$JoltRoutes0 implements RouteSource {
     ...
     public String module() { return "web"; }
     public void register(RouteRegistry routes) {
@@ -292,7 +301,12 @@ private static final class JoltRoutes0 implements RouteSource {
 
 Its model has no interfaces, so no constructor can receive it. Typed routes add
 generated calls to `bodies.decode` and `bodies.encode` around the direct controller
-invocation, and a generated `TypeRef` preserves parameterized payload types.
+invocation. The body is decoded inside the call that `encode` makes, so after the client
+accepted the format of the response. For each parameterized payload type there is a subclass of
+`TypeRef`, `JoltModuleBootstrap$JoltType0`, whose signature reflection reads.
+
+The generated classes are not nestmates, so what they use of each other is package-private.
+If one exceeds a limit of class files, that is a compilation error of the module.
 
 Consequently, runtime initialization uses normal constructors and the request
 path calls a generated `HttpHandler`. It never scans runtime
@@ -805,14 +819,13 @@ public static Object create0(Object p0, List p1) throws Throwable {
 ```
 
 The parameters have types that every package can use, because the constructor can need a
-type that is visible only in its module. Models, diagnostics and classes for routes are the
-same in both forms. There are no reference classes and no model hash.
+type that is visible only in its module. Models, diagnostics, and the classes for routes and
+types are the same in both forms. There are no reference classes and no model hash.
 
 [`ApplicationClass`](../src/jolt/release/ApplicationClass.java) generates
 `jolt.application.Main`, which calls these methods in the creation order of the graph. It
-passes the implementation itself for an interface, and an unmodifiable list for a list. The
-class is written as bytecode, because in Java source a module with the name of a class such
-as `Process` could not be named, and a module does not have to export its bootstrap. The
+passes the implementation itself for an interface, and an unmodifiable list for a list. A
+module does not have to export its bootstrap, because all classes are on one class path. The
 calls are divided into several methods, because one can have at most 64 KB. The constant pool
 of the class still limits an application to roughly 20,000 objects, and that of a bootstrap
 a module to roughly 10,000.
@@ -861,22 +874,22 @@ directions:
 | `jolt.reload` | `compile`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `processor`, `source` |
-| `jolt.processor` | `api`, `model`, `web`, `web.spi` |
+| `jolt.processor` | `api`, `model`, `spi`, `web`, `web.spi` |
 | `jolt.http` | `web` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
 | `jolt.api`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
-The processor reads objects and routes, but only `RouteReader` uses types of the web
-component. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
+The processor reads objects and routes, but only `RouteReader` and `RouteGenerator` use types of
+the web component. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
 reference between them. `jdeps` cannot see the links that are strings:
 
-- `BootstrapGenerator` and `RouteGenerator` emit source that uses `jolt.spi`, `jolt.web`
-  and `jolt.web.spi`.
+- `BootstrapGenerator` and `RouteGenerator` name the methods of types in `jolt.spi`, `jolt.web`
+  and `jolt.web.spi`, but the types themselves by their classes.
 - `ModuleDeclarations` requires the module `jolt`. The manifest of the framework JAR defines
   that name, and `ReleaseBuild` that of the reduced one.
 - `ReleaseJar` lists the framework packages of a release.
@@ -914,9 +927,10 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
-| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, which types generated code can use, and their names |
+| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, which types generated code can use, and their names in sources and class files |
 | `PositionReader` | Places of parameters and annotations in the sources |
-| `BootstrapGenerator` / `RouteGenerator` | Deterministic direct-wiring source generation for objects and routes |
+| `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
+| `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
 | `jolt.api` | Annotations for objects of all kinds of applications |
 | `jolt.spi` | Contracts of the core with generated code and components |
@@ -1020,7 +1034,7 @@ Change detection and reloads have these limits:
 
 The most valuable next engineering steps would be:
 
-1. Add compile-testing coverage for processor diagnostics and generated source.
+1. Add compile-testing coverage for processor diagnostics.
 2. Replace the exact-path router with a generated trie while keeping direct
    handler calls.
 3. Measure compiler phase costs with JFR and investigate reusable compiler

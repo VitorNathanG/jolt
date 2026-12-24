@@ -11,15 +11,21 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
+import javax.lang.model.util.Types;
+import java.lang.classfile.Signature;
+import java.lang.constant.ClassDesc;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Decides whether the generated bootstrap of a module can use a type, and how it writes it. */
+/** Decides whether the generated bootstrap of a module can use a type, and how sources and class files name it. */
 final class TypeRules {
+    private final Types types;
     private final Elements elements;
     private final ModuleElement module;
 
-    TypeRules(Elements elements, ModuleElement module) {
+    TypeRules(Types types, Elements elements, ModuleElement module) {
+        this.types = types;
         this.elements = elements;
         this.module = module;
     }
@@ -35,7 +41,6 @@ final class TypeRules {
             case CHAR -> "char";
             case FLOAT -> "float";
             case DOUBLE -> "double";
-            case VOID -> "void";
             case ARRAY -> nameOf(((ArrayType) type).getComponentType()) + "[]";
             case TYPEVAR -> elementName(((TypeVariable) type).asElement());
             case DECLARED -> declaredName((DeclaredType) type);
@@ -49,10 +54,56 @@ final class TypeRules {
         };
     }
 
+    /** The class of the erasure of a type. */
+    ClassDesc classOf(TypeMirror type) { return ClassDesc.ofDescriptor(descriptorOf(types.erasure(type))); }
+
+    /** The type of a value that generated code converts. */
+    BodyType bodyTypeOf(TypeMirror type) {
+        return new BodyType(classOf(type), isParameterized(type)
+                ? Optional.of((Signature.RefTypeSig) Signature.parseFrom(signatureOf(type))) : Optional.empty());
+    }
+
+    Signature.ClassTypeSig classSignatureOf(DeclaredType type) {
+        return (Signature.ClassTypeSig) Signature.parseFrom(signatureOf(type));
+    }
+
+    /** Whether the type, one that encloses it, or its component type has type arguments. */
+    private static boolean isParameterized(TypeMirror type) {
+        return switch (type.getKind()) {
+            case ARRAY -> isParameterized(((ArrayType) type).getComponentType());
+            case DECLARED -> !((DeclaredType) type).getTypeArguments().isEmpty()
+                    || isParameterized(((DeclaredType) type).getEnclosingType());
+            default -> false;
+        };
+    }
+
+    /** How a class file writes a type without type variables. */
+    private String signatureOf(TypeMirror type) {
+        return switch (type.getKind()) {
+            case ARRAY -> "[" + signatureOf(((ArrayType) type).getComponentType());
+            case DECLARED -> "L" + declaredSignature((DeclaredType) type) + ";";
+            case WILDCARD -> {
+                WildcardType wildcard = (WildcardType) type;
+                if (wildcard.getSuperBound() != null) yield "-" + signatureOf(wildcard.getSuperBound());
+                yield wildcard.getExtendsBound() == null ? "*" : "+" + signatureOf(wildcard.getExtendsBound());
+            }
+            default -> descriptorOf(type);
+        };
+    }
+
+    private String declaredSignature(DeclaredType type) {
+        TypeElement element = (TypeElement) type.asElement();
+        String name = isParameterized(type.getEnclosingType())
+                ? declaredSignature((DeclaredType) type.getEnclosingType()) + "." + elementName(element)
+                : elements.getBinaryName(element).toString().replace('.', '/');
+        if (type.getTypeArguments().isEmpty()) return name;
+        return type.getTypeArguments().stream().map(this::signatureOf).collect(Collectors.joining("", name + "<", ">"));
+    }
+
     /** What {@link Class#getName} returns at run time for the class of an erased type. */
     String binaryNameOf(TypeMirror erasure) {
         return switch (erasure.getKind()) {
-            case ARRAY -> descriptorOf(erasure);
+            case ARRAY -> descriptorOf(erasure).replace('/', '.');
             case DECLARED -> elements.getBinaryName((TypeElement) ((DeclaredType) erasure).asElement()).toString();
             default -> nameOf(erasure);
         };
@@ -68,8 +119,9 @@ final class TypeRules {
             case CHAR -> "C";
             case FLOAT -> "F";
             case DOUBLE -> "D";
+            case VOID -> "V";
             case ARRAY -> "[" + descriptorOf(((ArrayType) erasure).getComponentType());
-            default -> "L" + binaryNameOf(erasure) + ";";
+            default -> "L" + binaryNameOf(erasure).replace('.', '/') + ";";
         };
     }
 

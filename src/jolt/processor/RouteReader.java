@@ -1,6 +1,8 @@
 package jolt.processor;
 
 import java.lang.annotation.Annotation;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -141,7 +143,7 @@ final class RouteReader {
 
         List<ParameterModel> parameters = parametersOf(method, consumes);
         if (parameters == null) return List.of();
-        String responseBodyType = responseBodyType(method);
+        BodyType responseBodyType = responseBodyType(method);
         if (responseBodyType == null && !isRawResponse(method.getReturnType())) return List.of();
         if (responseBodyType != null && produces == null) {
             diagnostics.error(method, "typed HttpResponse bodies require @Produces");
@@ -155,7 +157,8 @@ final class RouteReader {
                 continue;
             }
             routes.add(new RouteModel(declaration.httpMethod(), declaration.path(),
-                    method.getSimpleName().toString(), parameters, consumes, produces, responseBodyType));
+                    method.getSimpleName().toString(), method.getModifiers().contains(Modifier.STATIC),
+                    parameters, consumes, produces, responseBodyType));
         }
         return routes;
     }
@@ -186,7 +189,7 @@ final class RouteReader {
                     return null;
                 }
                 hasRequest = true;
-                parameters.add(new ParameterModel(ParameterKind.REQUEST, parameter.asType().toString()));
+                parameters.add(new ParameterModel(ParameterKind.REQUEST, rules.bodyTypeOf(parameter.asType())));
                 continue;
             }
             if (!body) {
@@ -214,7 +217,7 @@ final class RouteReader {
                 diagnostics.error(parameter, "@Body types must be accessible from the generated module bootstrap");
                 return null;
             }
-            parameters.add(new ParameterModel(kind, type.toString()));
+            parameters.add(new ParameterModel(kind, rules.bodyTypeOf(type)));
         }
         return List.copyOf(parameters);
     }
@@ -227,7 +230,7 @@ final class RouteReader {
         return ParameterKind.TYPED_BODY;
     }
 
-    private String responseBodyType(ExecutableElement method) {
+    private BodyType responseBodyType(ExecutableElement method) {
         if (!(method.getReturnType() instanceof DeclaredType response)) return null;
         List<? extends TypeMirror> arguments = response.getTypeArguments();
         if (arguments.isEmpty()) return null;
@@ -245,7 +248,7 @@ final class RouteReader {
             diagnostics.error(method, "HttpResponse body types must be accessible from the generated module bootstrap");
             return null;
         }
-        return body.toString();
+        return rules.bodyTypeOf(body);
     }
 
     private boolean isRawResponse(TypeMirror returnType) {
@@ -267,7 +270,8 @@ final class RouteReader {
         }
         if (codec != null && !rules.isResolved(codec)) {
             diagnostics.errorReportedByCompiler();
-            return codecModel(codec, element, annotationType); // It is not missing, so that is not reported.
+            // It is not missing, so that is not reported. It has no class, but nothing is generated.
+            return codecModel(ConstantDescs.CD_Object, codec, element, annotationType);
         }
         if (codec == null || !types.isAssignable(types.erasure(codec), types.erasure(bodyCodecType))) {
             diagnostics.error(element, "format codec must implement BodyCodec");
@@ -289,11 +293,12 @@ final class RouteReader {
             diagnostics.error(element, "a same-module format codec must be a @Service or @Controller bean");
             return null;
         }
-        return codecModel(types.erasure(codec), element, annotationType);
+        return codecModel(rules.classOf(codec), types.erasure(codec), element, annotationType);
     }
 
-    private CodecModel codecModel(TypeMirror codec, Element element, Class<? extends Annotation> annotationType) {
-        return new CodecModel(codec.toString(), new Dependency(
+    private CodecModel codecModel(ClassDesc type, TypeMirror codec, Element element,
+                                  Class<? extends Annotation> annotationType) {
+        return new CodecModel(type, new Dependency(
                 Dependency.Kind.CLASS, rules.binaryNameOf(codec), positions.of(element, annotationType)));
     }
 

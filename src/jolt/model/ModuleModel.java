@@ -16,6 +16,6 @@ public record ModuleModel(String module, List<ObjectModel> objects) {
     /** Name of the generated class that creates the objects of a module. */
     public static String bootstrapOf(String module) { return module + "." + BOOTSTRAP; }
 
-    /** Name of the method of this class that creates the object at an index of the model in a release. */
+    /** Name of the method of this class that creates the object at an index of the model. */
     public static String factoryOf(int index) { return "create" + index; }
 }

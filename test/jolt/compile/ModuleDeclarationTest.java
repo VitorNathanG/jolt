@@ -52,12 +52,11 @@ class ModuleDeclarationTest {
     }
 
     @Test
-    void missingRequirementCausesNoErrorInGeneratedCode() throws URISyntaxException {
+    void missingRequirementIsReportedForAModuleWithObjects() throws URISyntaxException {
         List<String> errors = compile("web", Map.of("module-info.java", "module web {}",
                 "Web.java", "package web; @jolt.api.Service public class Web {}"));
 
         assertTrue(errors.stream().anyMatch(error -> error.contains("the module must require jolt")), errors::toString);
-        assertTrue(errors.stream().noneMatch(error -> error.contains("JoltModuleBootstrap")), errors::toString);
     }
 
     @Test
@@ -87,32 +86,17 @@ class ModuleDeclarationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "exports state;                                    | state.internal.Row",
-            "exports state; exports state.internal to other;   | state.internal.Row",
             "requires base; exports state;                     | base.Order"})
-    void signatureTypeThatTheConsumerCannotUseIsAnErrorAtTheParameter(String directives, String type)
+    void consumerNeedsNoAccessToTheTypesInTheMethodsOfAnInterface(String directives, String type)
             throws URISyntaxException {
         compileNotifier(directives, type);
 
-        assertOneError(compileConsumer(""), "web/Web.java:3:",
-                "the types of use must be accessible from the generated module bootstrap");
-    }
-
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "exports state; exports state.internal to web;     | state.internal.Row",
-            "requires transitive base; exports state;          | base.Order",
-            "exports state;                                    | jolt.web.HttpRequest"})
-    void signatureTypeThatTheConsumerCanUseIsAccepted(String directives, String type) throws URISyntaxException {
-        compileNotifier(directives, type);
-
-        assertEquals(List.of(), compileConsumer(""));
-    }
-
-    @Test
-    void directParameterNeedsOnlyTheInterface() throws URISyntaxException {
-        compileNotifier("exports state;", "state.internal.Row");
-
-        assertEquals(List.of(), compileConsumer("@jolt.api.Direct "));
+        assertEquals(List.of(), compile("web", Map.of("module-info.java", WEB, "Web.java", """
+                package web;
+                @jolt.api.Service public class Web {
+                    public Web(state.Notifier notifier) {}
+                }
+                """), "base", "state"));
     }
 
     /** The source names the nested class only through the class that inherits it. */
@@ -180,16 +164,6 @@ class ModuleDeclarationTest {
         assertOneError(errors, "web/Web.java:1:", "route methods must belong to a @Controller");
     }
 
-    /** Generated code names the types of the module by their package. */
-    @ParameterizedTest
-    @ValueSource(strings = {"Routes0", "Reference0"})
-    void packageCanHaveTheNameOfANestedClassInOtherBootstraps(String name) throws URISyntaxException {
-        assertEquals(List.of(), compile(name, Map.of(
-                "Port.java", "package " + name + "; public interface Port {}",
-                "Web.java", "package " + name + "; @jolt.web.Controller public class Web { public Web(Port port) {}"
-                        + " @jolt.web.Get(\"/\") public jolt.web.HttpResponse<byte[]> get() { return null; } }")));
-    }
-
     @Test
     void routesOfAClassWithTwoRolesAreNotJudged() throws URISyntaxException {
         List<String> errors = compile("web", Map.of("Web.java", "package web; @jolt.api.Service @jolt.web.Controller"
@@ -217,15 +191,6 @@ class ModuleDeclarationTest {
                 "module-info.java", "module state { requires jolt; " + directives + " }",
                 "Notifier.java", "package state; public interface Notifier { " + type + " use(); }",
                 "internal/Row.java", ROW), "base"));
-    }
-
-    private List<String> compileConsumer(String annotation) throws URISyntaxException {
-        return compile("web", Map.of("module-info.java", WEB, "Web.java", """
-                package web;
-                @jolt.api.Service public class Web {
-                    public Web(%sstate.Notifier notifier) {}
-                }
-                """.formatted(annotation)), "base", "state");
     }
 
     private void compileState(String declaration, String store) throws URISyntaxException {

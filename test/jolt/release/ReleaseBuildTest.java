@@ -47,6 +47,17 @@ class ReleaseBuildTest {
     }
 
     @Test
+    void parametersThatNoObjectCanHaveAreWiringErrors() throws Exception {
+        write("web/Pool.java", "package web;\n@jolt.api.Service public class Pool { public Pool(int size, String[] names) {} }\n");
+
+        List<String> errors = errorsOf(target.toString());
+
+        assertEquals(2, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("no bean of type int required by web.Pool"), errors::toString);
+        assertTrue(errors.getLast().contains("no bean of type [Ljava.lang.String; required by web.Pool"), errors::toString);
+    }
+
+    @Test
     void rootWithoutModulesIsAnError() throws Exception {
         Files.createDirectory(root.resolve("empty"));
 

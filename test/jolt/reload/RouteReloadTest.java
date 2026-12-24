@@ -70,4 +70,42 @@ class RouteReloadTest extends EngineTest {
         assertEquals(expected, get(path), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: ")), log::toString);
     }
+
+    /**
+     * The classes of the controllers stay equal, because they do not have the annotations and their methods have equal
+     * signatures. The edits change the HTTP method, the called method, or the controller. Only the last also changes the
+     * methods of the generated classes.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "@Post(\"/a\")             | @Get(\"/b\") | @Get(\"/c\")"
+                    + " | @Get(\"/a\")              | @Get(\"/b\") | @Get(\"/c\")             | first 1",
+            "@Get(\"/b\")              | @Get(\"/a\") | @Get(\"/c\")"
+                    + " | @Get(\"/a\")              | @Get(\"/b\") | @Get(\"/c\")             | first 1",
+            "@Get(\"/0\")              | @Get(\"/x\") | @Get(\"/a\") @Get(\"/c\")"
+                    + " | @Get(\"/0\") @Get(\"/a\") | @Get(\"/x\") | @Get(\"/c\")             | first 1"})
+    void editOfOnlyAnnotationsIsUsed(String oldOne, String oldTwo, String oldOther,
+                                        String one, String two, String other, String expected) throws Throwable {
+        writeControllers(oldOne, oldTwo, oldOther);
+        engine.initialize();
+
+        writeControllers(one, two, other);
+        engine.reload();
+
+        assertEquals(expected, get("/a"), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: ")), log::toString);
+    }
+
+    private void writeControllers(String one, String two, String other) throws IOException {
+        String controller = """
+                package web;
+                import jolt.web.*;
+                @Controller public final class %s {
+                    %s public HttpResponse<byte[]> one() { return HttpResponse.text(200, "%s 1"); }
+                    %s public HttpResponse<byte[]> two() { return HttpResponse.text(200, "%s 2"); }
+                }
+                """;
+        write("web/First.java", controller.formatted("First", one, "first", two, "first"));
+        write("web/Second.java", controller.formatted("Second", other, "second", "", "second"));
+    }
 }

@@ -93,7 +93,8 @@ them.
 - The package with the name of the module, such as `greeting`, always belongs to it,
   because Jolt generates a class there. That class creates the objects of the
   module, so classes and constructors that Jolt uses must be public if they are in
-  any other package.
+  any other package. In that package, the name `JoltModuleBootstrap` and those that
+  start with `JoltModuleBootstrap$` are reserved.
 - Packages of the JDK, and `java`, `jolt` and everything below these two, are
   reserved.
 - On a file system that ignores case, the packages of a module, including the one
@@ -149,7 +150,8 @@ through its imports and qualified names, as far as those export their packages.
 
 Use `@Service` for an application singleton. A service must be a public,
 concrete class with either an implicit public no-argument constructor or one
-explicit public constructor.
+explicit public constructor. A nested class must be static. The classes around it must
+be public or, in the package with the name of the module, at least not private.
 
 ```java
 package greeting;
@@ -232,12 +234,9 @@ No reference is possible to some interfaces, and the compiler reports the reason
 - sealed interfaces and those that declare `finalize()`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
   variables in them, and a type variable in place of the interface;
-- interfaces that use types to which the package of the module has no access. This
-  includes the types in their methods, because the reference has all of them. Other
-  modules must export the packages of those types, and a module with a declaration
-  must also read those modules;
-- interfaces whose methods cannot be written with the given type arguments, for
-  example because two overloads conflict.
+- interfaces to which the package of the module has no access, also as type arguments.
+  Another module must export their package, and a module with a declaration must also
+  read that module. The types in their methods do not need this.
 
 ### Direct parameters
 
@@ -259,9 +258,8 @@ public final class Orders {
   and all modules that depend on it are recreated too, and so on for the objects that
   others use directly. The log names the modules that were recreated only for this
   reason.
-- The implementation is selected as for a reference. The interface can be sealed,
-  can declare `finalize()`, and its methods can have any signature and use types to
-  which the module has no access. The other restrictions remain.
+- The implementation is selected as for a reference. The interface can be sealed
+  or declare `finalize()`. The other restrictions remain.
 - `@Direct` is an error on a class, whose object is always passed itself, and on a
   list.
 

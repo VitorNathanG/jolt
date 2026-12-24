@@ -22,18 +22,6 @@ startup, and the application does not start. Rename one of them.
 Impact 8, because the application does not start. Frequency 1, because it needs two such
 modules and two different file systems.
 
-## A class named `java` can break generated code
-
-If the package with the name of a module has a type named `java`, names such as
-`java.lang.Object` in the generated bootstrap refer to that type. A release then does not
-compile if the module has a service or controller. Development fails only if the module also
-has routes or needs an interface. In a release, a type named like the first part of the package
-of an interface, such as `com`, has the same effect on a `@Direct` parameter for that
-interface. Rename the type.
-
-Impact 4, because the error is in generated code. Frequency 1, because it needs a type with
-that name.
-
 ## A release with too many objects fails with a stack trace
 
 Above roughly 20,000 objects, the generated main class exceeds a limit of class files. The

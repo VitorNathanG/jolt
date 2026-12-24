@@ -1,0 +1,108 @@
+package jolt.reload;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import jolt.web.HttpHeaders;
+import jolt.web.HttpRequest;
+import jolt.web.HttpResponse;
+import org.junit.jupiter.api.Test;
+
+/** Calls that generated code makes for the routes of a controller. */
+class GeneratedRoutesTest extends EngineTest {
+    /** Records the types that it receives. Encodes its own name with the body, and decodes only an int. */
+    private static final String CODEC = """
+            package web;
+            import java.lang.reflect.Type;
+            @jolt.api.Service public class %1$s implements jolt.web.BodyCodec {
+                public String mediaType() { return "text/%1$s"; }
+                public Object decode(byte[] body, String mediaType, Type type) {
+                    Seen.decoded = type;
+                    return type == int.class ? (Object) Integer.valueOf(new String(body)) : null;
+                }
+                public byte[] encode(Object body, String mediaType, Type type) {
+                    Seen.encoded = type;
+                    return ("%1$s " + body).getBytes();
+                }
+            }
+            """;
+
+    @Test
+    void everyKindOfRouteIsCalled() throws Throwable {
+        writeCodecs();
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller @Consumes(In.class) @Produces(Out.class) public class Web {
+                    @Get("/static") public static HttpResponse<byte[]> fixed() { return HttpResponse.text(200, "static"); }
+                    @Post("/bytes") public HttpResponse<byte[]> bytes(@Body byte[] body) {
+                        return HttpResponse.text(200, "bytes " + body.length);
+                    }
+                    @Post("/text") public HttpResponse<byte[]> text(@Body String body, HttpRequest request) {
+                        return HttpResponse.text(200, body + " " + request.path());
+                    }
+                    @Post("/number") public HttpResponse<Integer> number(HttpRequest request, @Body int body) {
+                        return HttpResponse.ok(body + 1);
+                    }
+                    @Get("/a\\"b\\\\c\\nd") public HttpResponse<byte[]> quoted() { return HttpResponse.text(200, "quoted"); }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("200 static", send("GET", "/static", "", Map.of()));
+        assertEquals("200 bytes 3", send("POST", "/bytes", "abc", Map.of()));
+        assertEquals("200 abc /text", send("POST", "/text", "abc", Map.of()));
+        assertEquals("200 quoted", send("GET", "/a\"b\\c\nd", "", Map.of()));
+        Map<String, List<String>> number = Map.of("Content-Type", List.of("text/In"));
+        assertEquals("200 Out 42", send("POST", "/number", "41", number));
+        assertEquals("415 unsupported media type\n", send("POST", "/number", "41", Map.of()));
+        assertEquals("406 not acceptable\n", send("POST", "/number", "41", Map.of("Accept", List.of("text/In"))));
+    }
+
+    /** The compiler writes the types of the fields, and reflection reads them, independently of generated code. */
+    @Test
+    void codecsReceiveTheDeclaredTypes() throws Throwable {
+        writeCodecs();
+        write("web/Outer.java", "package web; public class Outer<T> { public class Inner {} }");
+        StringBuilder controller = new StringBuilder("""
+                package web;
+                import java.util.*;
+                import jolt.web.*;
+                @Controller @Consumes(In.class) @Produces(Out.class) public class Web {
+                    public record User(String name) {}
+                """);
+        List<String> types = List.of("User", "List<User>", "Map.Entry<String, List<Integer>>", "List<String>[]",
+                "List<? extends User>", "Outer<String>.Inner", "Outer<String>.Inner[]", "int[]");
+        for (int index = 0; index < types.size(); index++)
+            controller.append("""
+                        public %2$s field%1$d;
+                        @Post("/%1$d") public HttpResponse<%2$s> route%1$d(@Body %2$s body) { return HttpResponse.ok(body); }
+                        @Get("/%1$d") public HttpResponse<byte[]> check%1$d() throws Exception {
+                            java.lang.reflect.Type type = Web.class.getField("field%1$d").getGenericType();
+                            return HttpResponse.text(200, type.equals(Seen.decoded) + " " + type.equals(Seen.encoded));
+                        }
+                    """.formatted(index, types.get(index)));
+        write("web/Web.java", controller.append("}\n").toString());
+        engine.initialize();
+
+        for (int index = 0; index < types.size(); index++) {
+            assertEquals("200 Out null", send("POST", "/" + index, "", Map.of("Content-Type", List.of("text/In"))));
+            assertEquals("200 true true", send("GET", "/" + index, "", Map.of()), types.get(index));
+        }
+    }
+
+    private void writeCodecs() throws Exception {
+        write("web/In.java", CODEC.formatted("In"));
+        write("web/Out.java", CODEC.formatted("Out"));
+        write("web/Seen.java", "package web; class Seen { static java.lang.reflect.Type decoded, encoded; }");
+    }
+
+    private String send(String method, String path, String body, Map<String, List<String>> headers) throws Throwable {
+        HttpRequest request = new HttpRequest(method, path, Map.of(), HttpHeaders.copyOf(headers),
+                body.getBytes(StandardCharsets.UTF_8));
+        HttpResponse<byte[]> response = engine.use(router -> router.dispatch(request));
+        return response.status() + " " + new String(response.body(), StandardCharsets.UTF_8);
+    }
+}

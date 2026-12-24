@@ -21,7 +21,8 @@ in this file are provisional.
   dependencies between objects. Jolt adds no other restriction to Java, except that
   a `module-info.java` must have the name of its directory and read `jolt`, that
   every source is in the directory of a module and declares a package if it has code,
-  and that a package belongs to one module and is not reserved for the JDK or Jolt.
+  that a package belongs to one module and is not reserved for the JDK or Jolt, and
+  that no class has a name reserved for generated classes.
 - Creation is eager. Every object is created before the application, or a reloaded
   version of it, is published. In development, every class is loaded before that too;
   a release resolves the wiring during its build and lets the JVM load classes at
@@ -52,11 +53,7 @@ A module can depend on an interface that any module implements. It receives a
 stable reference, which forwards each call to the current implementation and
 preserves the consumer when that is recreated. With `@Direct`, whose name is
 provisional, it receives the implementation itself and is recreated with it. A
-release always passes the implementation itself. The following design is agreed for
-the rest:
-
-- Generated classes have reserved names. A clash with an application class is a
-  compilation error that names both.
+release always passes the implementation itself.
 
 Outstanding work:
 
@@ -65,9 +62,8 @@ Outstanding work:
 
 ### Core and wiring
 
-- [ ] Make code generation independent of the compiler. Evaluate reading
-  annotations from compiled classes and generating bytecode, against the current
-  annotation processor. Diagnostics must still point to the source.
+- [ ] Read annotations from compiled classes instead of with an annotation processor,
+  which njavac will not support. Diagnostics must still point to the source.
 - [ ] Add typed configuration: environment variables, system properties, and
   files are read at startup into ordinary Java types, with explicit precedence. A
   missing or invalid value stops the startup. Define what a changed value does in
@@ -177,7 +173,7 @@ Done when each kind runs on the same core without HTTP.
 ## Compiler And Language
 
 Jolt uses `javac` until njavac, a separate Java compiler written in Rust,
-supports the Java that applications and Jolt's generated code need.
+supports the Java that applications need.
 
 - [ ] Define the contract between Jolt and a compiler: sources and dependencies as
   input, classes and diagnostics as output.

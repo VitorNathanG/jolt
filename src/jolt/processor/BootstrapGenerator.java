@@ -1,197 +1,226 @@
 package jolt.processor;
 
-import jolt.model.Dependency;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectModel;
+import jolt.spi.Dependencies;
+import jolt.spi.ModuleBootstrap;
+import jolt.spi.ModuleContext;
+import jolt.spi.ObjectFactory;
 
-import javax.annotation.processing.Filer;
-import javax.lang.model.element.Element;
-import javax.tools.JavaFileObject;
-import java.io.IOException;
-import java.io.Writer;
+import java.lang.classfile.ClassBuilder;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassSignature;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Signature;
+import java.lang.classfile.TypeKind;
+import java.lang.classfile.attribute.ExceptionsAttribute;
+import java.lang.classfile.attribute.SignatureAttribute;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.DirectMethodHandleDesc;
+import java.lang.constant.MethodHandleDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-/** Renders the validated application model as direct Java wiring code. */
+/** Generates the classes that create and connect the objects of a module with direct calls. */
 final class BootstrapGenerator {
-    private final Filer filer;
-    private final Wiring wiring;
+    private static final ClassDesc CONTEXT = Bytecode.typeOf(ModuleContext.class);
+    private static final ClassDesc DEPENDENCIES = Bytecode.typeOf(Dependencies.class);
+    private static final ClassDesc SUPPLIER = Bytecode.typeOf(Supplier.class);
+    private static final MethodTypeDesc INITIALIZE = MethodTypeDesc.of(ConstantDescs.CD_void, CONTEXT);
+    private static final MethodTypeDesc CREATE = MethodTypeDesc.of(ConstantDescs.CD_Object, DEPENDENCIES);
+    private static final MethodTypeDesc REFERENCE_CONSTRUCTOR = MethodTypeDesc.of(ConstantDescs.CD_void, SUPPLIER);
 
-    BootstrapGenerator(Filer filer, Wiring wiring) {
-        this.filer = filer;
-        this.wiring = wiring;
+    private final String name;
+    private final List<ControllerModel> controllers;
+    private final RouteGenerator routes;
+    private final List<ConstructedObject> objects;
+    private final ModuleModel model;
+    private final GeneratedClasses classes = new GeneratedClasses();
+    /** The generated class for each interface, by the text that selects the implementation. */
+    private final Map<String, ClassDesc> references = new LinkedHashMap<>();
+
+    BootstrapGenerator(String module, List<BeanModel> beans, List<ControllerModel> controllers) {
+        this.name = ModuleModel.bootstrapOf(module);
+        this.controllers = controllers;
+        this.routes = new RouteGenerator(module, controllers, classes);
+        this.objects = Stream.concat(beans.stream().map(BeanModel::object), routes.objects().stream()).toList();
+        this.model = new ModuleModel(module, objects.stream().map(ConstructedObject::model).toList());
     }
 
-    /** Returns the objects that the generated class declares or creates. */
-    ModuleModel generate(String module, List<BeanModel> beans, List<ControllerModel> controllers) throws IOException {
-        RouteGenerator routes = new RouteGenerator(module, controllers);
-        ModuleModel model = new ModuleModel(module,
-                Stream.concat(beans.stream().map(BeanModel::object), routes.objects().stream()).toList());
-        JavaFileObject source = filer.createSourceFile(
-                ModuleModel.bootstrapOf(module),
-                beans.stream().map(BeanModel::origin).toArray(Element[]::new));
-        try (Writer writer = source.openWriter()) {
-            writer.write(render(model, beans, controllers, routes));
-        }
-        return model;
-    }
+    /** The objects that the generated classes declare or create. */
+    ModuleModel model() { return model; }
 
-    private String render(ModuleModel model, List<BeanModel> beans, List<ControllerModel> controllers,
-                          RouteGenerator routes) {
-        StringBuilder source = new StringBuilder();
-        source.append("package ").append(model.module()).append(";\n\n")
-                .append("public final class ").append(ModuleModel.BOOTSTRAP).append(" {\n")
-                .append("  private ").append(ModuleModel.BOOTSTRAP).append("() {}\n");
-        switch (wiring) {
-            case DEVELOPMENT -> appendDeclarations(source, model, beans, controllers, routes);
-            case RELEASE -> appendFactories(source, beans, routes);
-        }
-        routes.appendClasses(source);
-        return source.append("}\n").toString();
-    }
-
-    private static void appendDeclarations(StringBuilder source, ModuleModel model, List<BeanModel> beans,
-                                           List<ControllerModel> controllers, RouteGenerator routes) {
-        source.append("  public static jolt.spi.ModuleBootstrap create() {\n")
-                .append("    return context -> {\n");
-
-        Map<ReferenceModel, String> references = referenceClasses(beans);
-        beans.forEach(bean -> appendBean(source, bean, references));
-        routes.appendDeclarations(source);
-
-        source.append("    };\n")
-                .append("  }\n")
-                .append("  public static void model_").append(modelHash(model, controllers)).append("() {}\n");
-        references.forEach((reference, name) -> appendReference(source, reference, name));
-    }
-
-    /** The methods have the order and the indexes of the model. */
-    private static void appendFactories(StringBuilder source, List<BeanModel> beans, RouteGenerator routes) {
-        for (int index = 0; index < beans.size(); index++) {
-            BeanModel bean = beans.get(index);
-            appendFactory(source, index, bean.typeName(),
-                    bean.dependencies().stream().map(BootstrapGenerator::factoryParameter).toList());
-        }
-        routes.appendFactories(source, beans.size());
-    }
-
-    private static FactoryParameter factoryParameter(DependencyModel dependency) {
-        return switch (dependency) {
-            case DependencyModel.OnClass(String type, var ignored) -> FactoryParameter.object(type);
-            case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
-                    FactoryParameter.object(reference.type());
-            case DependencyModel.OnDirect(Dependency direct) -> FactoryParameter.object(direct.type());
-            case DependencyModel.OnAll(ReferenceModel reference, var ignored) -> FactoryParameter.list(reference.type());
+    GeneratedClasses generate(Wiring wiring) {
+        Consumer<ClassBuilder> content = switch (wiring) {
+            case DEVELOPMENT -> {
+                objects.stream().flatMap(object -> object.dependencies().stream()).forEach(this::addReference);
+                yield this::addDeclarations;
+            }
+            case RELEASE -> this::addFactories;
         };
-    }
-
-    /** A parameter with a type that every package can use, and the type that the constructor needs. */
-    record FactoryParameter(String declared, String required) {
-        static FactoryParameter object(String type) { return new FactoryParameter("java.lang.Object", type); }
-
-        static FactoryParameter list(String element) {
-            return new FactoryParameter("java.util.List", "java.util.List<" + element + ">");
-        }
-    }
-
-    /** A constructor can declare any exception, also one that other packages cannot name. */
-    static void appendFactory(StringBuilder source, int index, String type, List<FactoryParameter> parameters) {
-        source.append("  public static java.lang.Object ").append(ModuleModel.factoryOf(index))
-                .append(IntStream.range(0, parameters.size()).mapToObj(i -> parameters.get(i).declared() + " p" + i)
-                        .collect(Collectors.joining(", ", "(", ")")))
-                .append(" throws java.lang.Throwable {\n    return new ").append(type)
-                .append(IntStream.range(0, parameters.size())
-                        .mapToObj(i -> "(" + parameters.get(i).required() + ") p" + i)
-                        .collect(Collectors.joining(", ", "(", ")")))
-                .append(";\n  }\n");
-    }
-
-    /** Names one generated class for each distinct interface to which the constructors need references. */
-    private static Map<ReferenceModel, String> referenceClasses(List<BeanModel> beans) {
-        Map<ReferenceModel, String> classes = new LinkedHashMap<>();
-        for (BeanModel bean : beans)
-            for (DependencyModel dependency : bean.dependencies())
-                switch (dependency) {
-                    case DependencyModel.OnClass ignored -> {}
-                    case DependencyModel.OnDirect ignored -> {}
-                    case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
-                            classes.putIfAbsent(reference, "JoltReference" + classes.size());
-                    case DependencyModel.OnAll(ReferenceModel reference, var ignored) ->
-                            classes.putIfAbsent(reference, "JoltReference" + classes.size());
-                }
+        classes.add(name, type -> content.accept(
+                type.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER)));
+        routes.addClasses();
         return classes;
     }
 
-    private static void appendBean(StringBuilder source, BeanModel bean, Map<ReferenceModel, String> references) {
-        String arguments = bean.dependencies().stream()
-                .map(dependency -> switch (dependency) {
-                    case DependencyModel.OnClass(String type, var ignored) ->
-                            "dependencies.require(" + type + ".class)";
-                    case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
-                            "new " + references.get(reference) + "(dependencies.reference(\"" + reference.type() + "\"))";
-                    case DependencyModel.OnDirect(Dependency direct) ->
-                            "dependencies.implementation(\"" + direct.type() + "\")";
-                    case DependencyModel.OnAll(ReferenceModel reference, var ignored) -> "dependencies.<" + reference.type()
-                            + ">references(\"" + reference.type() + "\", " + references.get(reference) + "::new)";
-                })
-                .collect(Collectors.joining(", "));
-        source.append("      context.declare(").append(bean.typeName())
-                .append(".class,\n          dependencies -> new ").append(bean.typeName())
-                .append('(').append(arguments).append("));\n");
+    private void addDeclarations(ClassBuilder type) {
+        type.withMethodBody("create", MethodTypeDesc.of(Bytecode.typeOf(ModuleBootstrap.class)),
+                        ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> {
+                            Bytecode.lambda(code, ModuleBootstrap.class, "initialize", INITIALIZE,
+                                    ownMethod("initialize", INITIALIZE), INITIALIZE);
+                            code.areturn();
+                        })
+                .withMethodBody("model_" + modelHash(), ConstantDescs.MTD_void,
+                        ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, CodeBuilder::return_)
+                .withMethodBody("initialize", INITIALIZE, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, this::declare);
+        for (int index = 0; index < objects.size(); index++)
+            addFactory(type, ClassFile.ACC_PRIVATE, index, CREATE,
+                    (code, _, dependency) -> loadDependency(code, dependency));
+    }
+
+    /** Local variable 0 has the context. */
+    private void declare(CodeBuilder code) {
+        for (int index = 0; index < objects.size(); index++) {
+            code.aload(0).loadConstant(objects.get(index).type());
+            Bytecode.lambda(code, ObjectFactory.class, "create", CREATE,
+                    ownMethod(ModuleModel.factoryOf(index), CREATE), CREATE);
+            code.invokeinterface(CONTEXT, "declare", MethodTypeDesc.of(
+                    ConstantDescs.CD_void, ConstantDescs.CD_Class, Bytecode.typeOf(ObjectFactory.class)));
+        }
+        code.return_();
+    }
+
+    /** Public methods, whose parameters have types that every package can use. */
+    private void addFactories(ClassBuilder type) {
+        for (int index = 0; index < objects.size(); index++) {
+            List<ClassDesc> parameters = objects.get(index).dependencies().stream()
+                    .map(dependency -> dependency instanceof DependencyModel.OnAll
+                            ? ConstantDescs.CD_List : ConstantDescs.CD_Object).toList();
+            addFactory(type, ClassFile.ACC_PUBLIC, index, MethodTypeDesc.of(ConstantDescs.CD_Object, parameters),
+                    (code, parameter, dependency) ->
+                            Bytecode.cast(code.aload(parameter), dependency.parameterType()));
+        }
+    }
+
+    /** Puts the argument for one parameter of a constructor on the stack, with the erased type of that parameter. */
+    private interface ArgumentLoader {
+        void load(CodeBuilder code, int parameter, DependencyModel dependency);
+    }
+
+    /** The index is that in the model. A constructor can declare any exception, also one that others cannot name. */
+    private void addFactory(ClassBuilder type, int access, int index, MethodTypeDesc descriptor, ArgumentLoader loader) {
+        ConstructedObject object = objects.get(index);
+        List<DependencyModel> dependencies = object.dependencies();
+        type.withMethod(ModuleModel.factoryOf(index), descriptor, access | ClassFile.ACC_STATIC, method -> method
+                .with(ExceptionsAttribute.ofSymbols(ConstantDescs.CD_Throwable))
+                .withCode(code -> {
+                    code.new_(object.type()).dup();
+                    for (int parameter = 0; parameter < dependencies.size(); parameter++)
+                        loader.load(code, parameter, dependencies.get(parameter));
+                    code.invokespecial(object.type(), ConstantDescs.INIT_NAME, MethodTypeDesc.of(ConstantDescs.CD_void,
+                            dependencies.stream().map(DependencyModel::parameterType).toList())).areturn();
+                }));
+    }
+
+    /** Local variable 0 has the dependencies. */
+    private void loadDependency(CodeBuilder code, DependencyModel dependency) {
+        switch (dependency) {
+            case DependencyModel.OnClass(ClassDesc type, var _) -> {
+                Bytecode.loadClass(code.aload(0), type);
+                code.invokeinterface(DEPENDENCIES, "require",
+                        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Class));
+                Bytecode.cast(code, type);
+            }
+            case DependencyModel.OnInterface(ReferenceModel reference, var _) -> {
+                ClassDesc type = references.get(reference.text());
+                code.new_(type).dup().aload(0).loadConstant(reference.text())
+                        .invokeinterface(DEPENDENCIES, "reference", MethodTypeDesc.of(SUPPLIER, ConstantDescs.CD_String))
+                        .invokespecial(type, ConstantDescs.INIT_NAME, REFERENCE_CONSTRUCTOR);
+            }
+            case DependencyModel.OnDirect(ClassDesc type, var selected) -> {
+                code.aload(0).loadConstant(selected.type()).invokeinterface(DEPENDENCIES, "implementation",
+                        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String));
+                Bytecode.cast(code, type);
+            }
+            case DependencyModel.OnAll(ReferenceModel reference, var _) -> {
+                ClassDesc type = references.get(reference.text());
+                code.aload(0).loadConstant(reference.text());
+                Bytecode.lambda(code, Function.class, "apply",
+                        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_Object),
+                        MethodHandleDesc.ofConstructor(type, SUPPLIER), MethodTypeDesc.of(type, SUPPLIER));
+                code.invokeinterface(DEPENDENCIES, "references", MethodTypeDesc.of(
+                        ConstantDescs.CD_List, ConstantDescs.CD_String, Bytecode.typeOf(Function.class)));
+            }
+        }
+    }
+
+    private void addReference(DependencyModel dependency) {
+        switch (dependency) {
+            case DependencyModel.OnClass _, DependencyModel.OnDirect _ -> {}
+            case DependencyModel.OnInterface(ReferenceModel reference, var _) -> addReference(reference);
+            case DependencyModel.OnAll(ReferenceModel reference, var _) -> addReference(reference);
+        }
     }
 
     /** A class that passes every call to the current implementation, which can change after a reload. */
-    private static void appendReference(StringBuilder source, ReferenceModel reference, String name) {
-        String supplier = "java.util.function.Supplier<" + reference.type() + ">";
-        source.append("  private static final class ").append(name).append(" implements ")
-                .append(reference.type()).append(" {\n")
-                .append("    private final ").append(supplier).append(" implementation;\n")
-                .append("    private ").append(name).append('(').append(supplier)
-                .append(" implementation) { this.implementation = implementation; }\n")
-                .append("    @java.lang.Override public java.lang.String toString() { return implementation.get().toString(); }\n");
-        reference.methods().forEach(method -> appendForwarding(source, method));
-        source.append("  }\n");
+    private void addReference(ReferenceModel reference) {
+        if (references.containsKey(reference.text())) return;
+        String generated = name + "$JoltReference" + references.size();
+        ClassDesc self = ClassDesc.of(generated);
+        references.put(reference.text(), self);
+        classes.add(generated, type -> {
+            type.withFlags(ClassFile.ACC_FINAL | ClassFile.ACC_SUPER)
+                    .withInterfaceSymbols(reference.type())
+                    .with(SignatureAttribute.of(ClassSignature.of(Signature.ClassTypeSig.of(ConstantDescs.CD_Object),
+                            reference.signature())))
+                    .withField("implementation", SUPPLIER, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL)
+                    .withMethodBody(ConstantDescs.INIT_NAME, REFERENCE_CONSTRUCTOR, 0, code -> code
+                            .aload(0).invokespecial(ConstantDescs.CD_Object, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void)
+                            .aload(0).aload(1).putfield(self, "implementation", SUPPLIER)
+                            .return_());
+            for (ForwardedMethod method : reference.methods())
+                type.withMethodBody(method.name(), method.descriptor(), ClassFile.ACC_PUBLIC,
+                        code -> forward(code, self, reference.type(), method));
+        });
     }
 
-    private static void appendForwarding(StringBuilder source, ForwardingMethod method) {
-        List<String> arguments = IntStream.range(0, method.parameterTypes().size()).mapToObj(i -> "p" + i).toList();
-        String parameters = IntStream.range(0, arguments.size())
-                .mapToObj(i -> method.parameterTypes().get(i) + " " + arguments.get(i))
-                .collect(Collectors.joining(", "));
-        source.append("    @java.lang.Override public ")
-                .append(typeList(method, type -> type.name() + " extends " + String.join(" & ", type.bounds())))
-                .append(' ').append(method.returnType()).append(' ').append(method.name()).append('(').append(parameters).append(')');
-        if (!method.exceptions().isEmpty())
-            source.append(" throws ").append(String.join(", ", method.exceptions()));
-        source.append(" { ").append(method.returnType().equals("void") ? "" : "return ")
-                .append("implementation.get().").append(typeList(method, TypeParameter::name)).append(method.name())
-                .append('(').append(String.join(", ", arguments)).append("); }\n");
+    private static void forward(CodeBuilder code, ClassDesc self, ClassDesc type, ForwardedMethod method) {
+        MethodTypeDesc descriptor = method.descriptor();
+        code.aload(0).getfield(self, "implementation", SUPPLIER)
+                .invokeinterface(SUPPLIER, "get", MethodTypeDesc.of(ConstantDescs.CD_Object))
+                .checkcast(type);
+        for (int parameter = 0; parameter < descriptor.parameterCount(); parameter++)
+            code.loadLocal(TypeKind.from(descriptor.parameterType(parameter)), code.parameterSlot(parameter));
+        code.invokeinterface(type, method.name(), descriptor).return_(TypeKind.from(descriptor.returnType()));
     }
 
-    private static String typeList(ForwardingMethod method, Function<TypeParameter, String> text) {
-        if (method.typeParameters().isEmpty()) return "";
-        return method.typeParameters().stream().map(text).collect(Collectors.joining(", ", "<", ">"));
+    private DirectMethodHandleDesc ownMethod(String method, MethodTypeDesc descriptor) {
+        return MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.STATIC, ClassDesc.of(name), method, descriptor);
     }
 
     /** The comparison of two versions ignores method code, so a method name carries what that code depends on. */
-    private static String modelHash(ModuleModel model, List<ControllerModel> controllers) {
+    private String modelHash() {
         String text = Stream.concat(
                         model.objects().stream().map(ObjectModel::wiring),
                         controllers.stream().map(ControllerModel::fingerprint))
                 .collect(Collectors.joining("\n"));
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest, 0, 8);
-        } catch (Exception e) {
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);
         }
     }

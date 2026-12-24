@@ -236,7 +236,8 @@ scanner.
 
 ### Generated code
 
-Every module compilation produces `<module>.JoltModuleBootstrap`. The generated
+Every module compilation produces the class `<module>.JoltModuleBootstrap`. Jolt writes
+it as a class file, without Java source. The examples show equivalent Java. The generated
 bootstrap for `state` declares how to create its service:
 
 ```java
@@ -254,7 +255,7 @@ return context -> {
 };
 ```
 
-The `web` bootstrap also contains a class with the routes of its controller, and
+For the routes of its controller, `web` also has a generated class. The bootstrap
 declares it as one more object, which receives the controller and its codecs:
 
 ```java
@@ -268,9 +269,8 @@ public void register(RouteRegistry routes) {
 }
 ```
 
-For a parameter that receives references to one or all implementations of an interface, the
-bootstrap also contains a class that forwards its methods to a current
-implementation.
+For a parameter that receives references to one or all implementations of an interface,
+there is also a class that forwards its methods to a current implementation.
 
 The compilation also returns a model of the module: its objects, the interfaces that
 they implement, and their dependencies with the place of each in the source. Jolt
@@ -291,8 +291,8 @@ In a release, the bootstrap instead has a method with a direct constructor call 
 each object, and a generated main class calls these methods in the right order. A
 parameter for an interface then receives the implementation itself.
 
-During development, the generated file is placed in that module's compilation output under
-`work/out/`. Jolt loads it through the module classloader and calls its
+During development, the generated files are placed in that module's compilation output under
+`work/out/`. Jolt loads the bootstrap through the module classloader and calls its
 fixed-signature factory with a `MethodHandle`. This is dynamic linking, but not
 reflective application discovery or invocation.
 

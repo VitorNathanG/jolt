@@ -29,18 +29,7 @@ class ModuleCompilerTest {
             sealed interface Closed permits Only {}
             record Only() implements Closed {}
             interface Finalized { void finalize(); }
-            interface Cloned { Object clone() throws Exception; }
-            interface Sink<T> { void put(T value); }
-            interface TextSink { void put(String value); }
-            interface ObjectSink { void put(Object value); }
-            interface Inherited extends Sink<String>, TextSink {}
-            interface Mixed<T> extends Sink<T>, ObjectSink {}
-            interface Overloaded<T> { void put(T value); void put(String value); }
-            interface Erased<T> { void put(T value); void put(java.util.List<Integer> value); }
-            interface Bounded<T> { <S extends T> void use(S item); }
             private interface Hidden {}
-            interface HiddenResult { Hidden use(); }
-            interface HiddenBound { <T extends Hidden> void use(); }
             }
             """;
 
@@ -96,20 +85,12 @@ class ModuleCompilerTest {
             "java.util.Comparator<V> | an injected interface must not contain unresolved type variables",
             "R                      | an injected interface must not be a type variable",
             "Finalized              | an interface that declares finalize() cannot be injected",
-            "Cloned                 | clone() of an injected interface can only throw CloneNotSupportedException",
-            "Overloaded<String>     | the type arguments make overloads of put conflict",
-            "Inherited              | the type arguments make overloads of put conflict",
-            "Mixed<String>          | the type arguments make overloads of put conflict",
-            "Erased<java.util.List<String>> | the type arguments make overloads of put conflict",
-            "Bounded<String[]>      | the type arguments make an array the bound of a type variable of use",
             "java.util.List         | an injected generic interface needs type arguments",
             "java.util.List<? extends Runnable> | a type argument of an injected interface must not be a wildcard",
             "java.util.List<String> | the element type of an injected list must be an interface",
             "java.util.List<Closed> | a sealed interface cannot be injected",
             "Hidden                 | an injected interface must be accessible",
             "java.util.Comparator<Hidden> | an injected interface must be accessible",
-            "HiddenResult           | the types of use must be accessible",
-            "HiddenBound            | the types of use must be accessible",
             "@jolt.api.Direct String | @Direct needs an interface",
             "@jolt.api.Direct int   | @Direct needs an interface",
             "@jolt.api.Direct V     | @Direct needs an interface",
@@ -130,8 +111,7 @@ class ModuleCompilerTest {
 
     @Test
     void interfaceWithoutPossibleReferenceCanBeDirect() throws URISyntaxException {
-        String parameters = "@jolt.api.Direct Closed closed, @jolt.api.Direct Finalized finalized,"
-                + " @jolt.api.Direct Overloaded<String> overloaded, @jolt.api.Direct HiddenResult hidden";
+        String parameters = "@jolt.api.Direct Closed closed, @jolt.api.Direct Finalized finalized";
 
         assertEquals(List.of(), compile(STORE.formatted(parameters), directory.resolve("out")));
     }
@@ -152,12 +132,14 @@ class ModuleCompilerTest {
         assertTrue(errors.getFirst().contains("cannot implement jolt.web.spi.RouteSource"), errors::toString);
     }
 
-    /** Generated code would repeat the error, or define the missing type and leave out the class that needs it. */
+    /** The first type is generated later, but no application class can use it. */
     @ParameterizedTest
-    @ValueSource(strings = {"JoltModuleBootstrap", "Missing", "java.util.Comparator<Missing>", "java.util.List<? extends Missing[]>"})
-    void unresolvedParameterIsReportedOnce(String type) throws URISyntaxException {
-        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public Store("
-                + type + " missing) {} }", directory.resolve("out"));
+    @ValueSource(strings = {"Store(JoltModuleBootstrap missing)", "Store(Missing missing)",
+            "Store(java.util.Comparator<Missing> missing)", "Store(java.util.List<? extends Missing[]> missing)",
+            "<T extends Thread & Missing> Store(T missing)"})
+    void unresolvedParameterIsReportedOnce(String constructor) throws URISyntaxException {
+        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public "
+                + constructor + " {} }", directory.resolve("out"));
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
@@ -172,6 +154,17 @@ class ModuleCompilerTest {
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Port<T> extends Missing", "Port<T> extends Missing<String>", "Port<T extends Missing>",
+            "Port<T extends Missing<String>>"})
+    void unresolvedTypeInTheHeaderOfAnInjectedInterfaceIsReportedOnce(String header) throws URISyntaxException {
+        List<String> errors = compile("package state;\n@jolt.api.Service public class Store {\npublic interface "
+                + header + " { T get(); }\npublic Store(Port<String> port) {} }", directory.resolve("out"));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains(source() + ":3:"), errors::toString);
     }
 
     /**

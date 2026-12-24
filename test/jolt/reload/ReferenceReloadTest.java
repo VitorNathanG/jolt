@@ -323,6 +323,7 @@ class ReferenceReloadTest extends EngineTest {
                     String join(int first, String... parts);
                     void remember(String text);
                     int count(List<? extends Object> items);
+                    double sum(long first, int second, double third, String last);
                     <X extends java.io.IOException> void failing() throws X;
                     private String hidden() { return "private"; }
                     static String helper() { return "static"; }
@@ -339,6 +340,9 @@ class ReferenceReloadTest extends EngineTest {
                     public <S extends String> List<S> repeat(S item) { return List.of(item, item); }
                     public String join(int first, String... parts) { return first + String.join("+", parts); }
                     public int count(List<? extends Object> items) { return items.size(); }
+                    public double sum(long first, int second, double third, String last) {
+                        return first * 1000 + second * 100 + third * 10 + last.length();
+                    }
                     public java.util.ArrayList raw() { return new java.util.ArrayList<>(List.of("raw")); }
                     public <X extends java.io.IOException> void failing() throws X {}
                     public void remember(String text) { remembered = text; }
@@ -364,12 +368,14 @@ class ReferenceReloadTest extends EngineTest {
                         return HttpResponse.text(200, String.join(" ", calls.shared(), thrown, calls.overridden(),
                                 calls.inherited(), calls.repeat("twice").toString(), calls.join(1, "a", "b"),
                                 "" + calls.count(java.util.List.of(1, 2)), calls.raw().toString(),
-                                Calls.helper(), calls.toString()));
+                                Calls.helper(), calls.toString(), ((Named) calls).shared(),
+                                ((Named) calls).raw().toString(), "" + calls.sum(1, 2, 3.5, "last")));
                     }
                 }
                 """);
         engine.reload();
 
-        assertEquals("shared thrown overridden private [twice, twice] 1a+b 2 [raw] static remembered", get("/calls"), log::toString);
+        assertEquals("shared thrown overridden private [twice, twice] 1a+b 2 [raw] static remembered"
+                + " shared [raw] 1239.0", get("/calls"), log::toString);
     }
 }
