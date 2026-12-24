@@ -45,6 +45,13 @@ final class RouteGenerator {
         }
     }
 
+    /** The indexes follow those of the application. */
+    void appendFactories(StringBuilder source, int firstIndex) {
+        for (int index = 0; index < controllers.size(); index++)
+            BootstrapGenerator.appendFactory(source, firstIndex + index, className(index),
+                    typesOf(controllers.get(index)).stream().map(BootstrapGenerator.FactoryParameter::object).toList());
+    }
+
     void appendClasses(StringBuilder source) {
         for (int index = 0; index < controllers.size(); index++)
             appendClass(source, controllers.get(index), className(index));

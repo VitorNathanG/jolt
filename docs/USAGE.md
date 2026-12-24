@@ -4,9 +4,10 @@
 > build an application with Jolt without describing compiler, classloader, or
 > reload-engine internals.
 
-Jolt is a development runtime for Java HTTP applications. It watches source
-files, recompiles changes, and preserves application state whenever the changed
-code remains compatible with the running application.
+Jolt runs Java applications during development. It watches source files, recompiles
+changes, and preserves application state whenever the changed code remains compatible
+with the running application. It also builds an application into one executable JAR,
+which contains none of this.
 
 Jolt is currently a proof of concept intended for local development and
 experimentation, not production deployment.
@@ -493,6 +494,55 @@ initializer, to compute it again.
 Watch the process output after saving a file to see which reload tier was used,
 which modules were replaced, and which modules were preserved.
 
+## Release An Application
+
+Build one executable JAR and start it:
+
+```bash
+make release SOURCE=/path/to/application-source RELEASE=/path/to/app.jar
+java -jar /path/to/app.jar
+```
+
+`java -cp work/jolt.jar jolt.Release <source root> <file.jar>` does the same without
+Make. The JAR needs JDK 25, but not Jolt. An error ends the build with status 1 and
+keeps a JAR that already exists. The build first reports sources that the
+compiler cannot parse at all and those with a missing or reserved package. Without any, it compiles all modules and reports
+their errors, except for modules that depend on one with errors. The JAR cannot be written
+into the source root. Two builds of the same sources with the same JDK and Jolt give identical files.
+
+At its start, the application creates all objects. It then serves its routes on the
+port in `JOLT_HTTP_PORT`, or 8080. If an object cannot be created, or two modules have the
+same route, the process prints the error and ends with status 1. The build does not detect
+either.
+
+A release differs from development:
+
+- Requests run concurrently. Development runs one at a time, so it does not show that a
+  service or controller is not safe for concurrent calls.
+- A parameter for an interface, and each element of a list, is the implementation itself.
+  Its identity, `equals`, `hashCode`, class and lock are those of the implementation. In
+  development they are those of a reference, unless the parameter has `@Direct`.
+- Without routes, no HTTP server is started, and the process ends when no thread of the
+  application is left, except daemon threads. In development, the HTTP server always runs.
+- A source root without modules is an error.
+- An application can use only the packages `jolt.api`, `jolt.http`, `jolt.launch`,
+  `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
+  is a compilation error.
+- All modules have the same classloader, so a module can find the classes of every other
+  by name. In development it finds only those of modules on which it depends. Exports are
+  enforced only by the compiler in both.
+- Classes are loaded when they are first used. A JDK module that was added on the
+  command line of the build must also be added at the start, or the code that uses it fails
+  when it runs.
+- A failed start does not run shutdown hooks.
+
+These limits apply to a release:
+
+- The HTTP server accepts connections only from its own machine, so other machines need a
+  proxy there. It does not limit the size of request bodies.
+- An application can have roughly 20,000 objects, and a module 10,000.
+- Only classes are packaged. Other files in the source root are ignored.
+
 ## Validate The Repository
 
 Build the Jolt runtime without starting the application:
@@ -526,7 +576,7 @@ make clean
 ```
 
 `make build` compiles the runtime only. Application sources are compiled when
-Jolt starts or while the integration suite runs.
+Jolt starts, when a release is built, or while the integration suite runs.
 
 ## Current Boundaries
 

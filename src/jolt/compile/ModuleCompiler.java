@@ -2,6 +2,7 @@ package jolt.compile;
 
 import jolt.model.ModuleModel;
 import jolt.processor.JoltProcessor;
+import jolt.processor.Wiring;
 import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
@@ -30,11 +31,23 @@ import java.util.stream.Stream;
 public final class ModuleCompiler {
     private final JavaCompiler compiler;
     private final Path frameworkJar;
+    private final Wiring wiring;
 
-    public ModuleCompiler(Path frameworkJar) {
+    /** Compiles modules whose objects a container creates and connects, so that a reload can replace them. */
+    public static ModuleCompiler forDevelopment(Path frameworkJar) {
+        return new ModuleCompiler(frameworkJar, Wiring.DEVELOPMENT);
+    }
+
+    /** Compiles modules with one method for each object, for a generated class that calls them. */
+    public static ModuleCompiler forRelease(Path frameworkJar) {
+        return new ModuleCompiler(frameworkJar, Wiring.RELEASE);
+    }
+
+    private ModuleCompiler(Path frameworkJar, Wiring wiring) {
         this.compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("Jolt requires a JDK with an in-process compiler");
         this.frameworkJar = frameworkJar;
+        this.wiring = wiring;
     }
 
     public CompilationResult compile(SourceModule module, Path outputDirectory,
@@ -55,7 +68,7 @@ public final class ModuleCompiler {
                 units.add(new SuppliedDeclaration(ModuleDeclarations.textFor(module.name(), dependencyOutputs)));
             module.sources().forEach(source -> units.add(source.toFileObject()));
             ClassRecorder recorder = new ClassRecorder(files);
-            JoltProcessor processor = new JoltProcessor(module.name());
+            JoltProcessor processor = new JoltProcessor(module.name(), wiring);
             JavaCompiler.CompilationTask task =
                     compiler.getTask(null, recorder, diagnostics, List.of("-nowarn"), null, units);
             task.setProcessors(List.of(processor));

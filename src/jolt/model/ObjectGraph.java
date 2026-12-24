@@ -51,6 +51,18 @@ public final class ObjectGraph {
     /** Types of all objects that implement an interface, in their order. */
     public List<String> implementationsOf(String type) { return implementations.getOrDefault(type, List.of()); }
 
+    /** The objects that one constructor parameter receives: exactly one, or a list of any number. */
+    public record Targets(boolean list, List<String> types) {
+        public Targets { types = List.copyOf(types); }
+    }
+
+    /** The objects for each constructor parameter of an object, in order. */
+    public List<Targets> targetsFor(String type) {
+        return objects.get(type).dependencies().stream()
+                .map(dependency -> new Targets(dependency.kind() == Dependency.Kind.ALL, targetsOf(dependency)))
+                .toList();
+    }
+
     /** For each module with direct parameters, the modules whose objects they receive. */
     public Map<String, Set<String>> directDependencies() {
         Map<String, Set<String>> direct = new HashMap<>();

@@ -2,8 +2,9 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 SOURCE ?= examples/visitors
+RELEASE ?= work/release/app.jar
 
-.PHONY: all build run demo unit test clean check-java compile check-boundaries
+.PHONY: all build run release demo unit test clean check-java compile check-boundaries
 
 JUNIT_VERSION := 6.1.3
 JUNIT_SHA256 := e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec
@@ -13,10 +14,13 @@ JUNIT_URL := https://repo1.maven.org/maven2/org/junit/platform/$(JUNIT_NAME)/$(J
 
 # Allowed dependencies between framework packages, as from:to.
 PACKAGE_EDGES := \
-  jolt:jolt.http jolt:jolt.reload jolt:jolt.source jolt:jolt.spi jolt:jolt.web jolt:jolt.web.runtime \
+  jolt:jolt.http jolt:jolt.release jolt:jolt.reload jolt:jolt.source jolt:jolt.spi jolt:jolt.web jolt:jolt.web.runtime \
   jolt.compile:jolt.model jolt.compile:jolt.processor jolt.compile:jolt.source \
   jolt.http:jolt.web \
+  jolt.launch:jolt.http jolt.launch:jolt.spi jolt.launch:jolt.web jolt.launch:jolt.web.runtime \
+  jolt.launch:jolt.web.spi \
   jolt.processor:jolt.api jolt.processor:jolt.model jolt.processor:jolt.web jolt.processor:jolt.web.spi \
+  jolt.release:jolt.compile jolt.release:jolt.launch jolt.release:jolt.model jolt.release:jolt.source \
   jolt.reload:jolt.compile jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
   jolt.reload:jolt.spi \
   jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \
@@ -61,6 +65,11 @@ build: check-boundaries
 # Watch SOURCE and reload it in the running JVM.
 run: build
 	@exec "$(JAVA_HOME)/bin/java" -javaagent:work/jolt.jar -cp work/jolt.jar jolt.DevLoop "$(SOURCE)"
+
+# Build SOURCE into the executable JAR RELEASE.
+release: build
+	@"$(JAVA_HOME)/bin/java" -cp work/jolt.jar jolt.Release "$(SOURCE)" "$(RELEASE)"
+	@echo "built $(RELEASE)"
 
 # Whether the log reports matching sources after the bootstrap failure. The first
 # signal at startup logs the same line, so the position matters.

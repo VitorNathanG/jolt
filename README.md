@@ -112,6 +112,19 @@ completes. Browsers may clamp the timer, but the frontend never overlaps its
 requests. This is a development demo, not a
 production polling pattern.
 
+## Release it
+
+```bash
+make release SOURCE=/path/to/application-source RELEASE=/path/to/app.jar
+java -jar /path/to/app.jar
+```
+
+The first command compiles all modules, connects their objects, and writes one
+executable JAR. By default it builds the demo into `work/release/app.jar`. The JAR
+has no compiler, watcher, agent, or reload code. It starts the HTTP server only if
+the application has routes. [Using Jolt](docs/USAGE.md#release-an-application)
+explains the differences from development, above all that requests run concurrently.
+
 ## HTTP API
 
 | Method and path | Purpose |
@@ -274,7 +287,11 @@ compile error [web] src/web/Web.java:7: error: no bean implements state.Notifier
 Then Jolt loads the modules and creates the objects. The web component builds its router
 from the objects that contain routes.
 
-The actual generated file is placed in that module's compilation output under
+In a release, the bootstrap instead has a method with a direct constructor call for
+each object, and a generated main class calls these methods in the right order. A
+parameter for an interface then receives the implementation itself.
+
+During development, the generated file is placed in that module's compilation output under
 `work/out/`. Jolt loads it through the module classloader and calls its
 fixed-signature factory with a `MethodHandle`. This is dynamic linking, but not
 reflective application discovery or invocation.
@@ -340,8 +357,8 @@ make test
 ```
 
 This runs the JUnit tests of the framework, then the integration suite. Run only
-the JUnit tests with `make unit`. JUnit is used only by tests and is not part of
-`work/jolt.jar`.
+the JUnit tests with `make unit`. They also build releases and start them. JUnit is
+used only by tests and is not part of `work/jolt.jar`.
 
 The integration suite verifies the stable listener, generated wiring, typed
 body codecs, all supported HTTP methods, aliases, negotiation failures, both
@@ -361,12 +378,15 @@ examples/visitors/
   web/DashboardController.java
   web/DemoJsonCodec.java
 src/jolt/
-  DevLoop.java                   process composition root
+  DevLoop.java                   development loop
+  Release.java                   command that builds a release
   source/                        discovery, module DAG, and change detection
   compile/                       in-process javac and class fingerprints
   model/                         objects of modules, resolution of their dependencies
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
+  release/                       release build: main class and JAR
+  launch/                        start of a released application
   web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
   processor/                     model validation and wiring generation
@@ -375,7 +395,7 @@ src/jolt/
 test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
 docs/                            architecture, usage, and roadmap
-Makefile                         build, run, demo, unit, test, and clean targets
+Makefile                         build, run, release, demo, unit, test, and clean targets
 ```
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.
@@ -400,8 +420,10 @@ Jolt is available under the [MIT License](LICENSE).
   keep the old result.
 - Edits are applied without the modules that do not compile, so the application
   can run half of a change that spans modules until the rest is fixed.
-- Requests serialize with the complete reload transaction through one runtime
-  lock, including compilation and activation.
+- During development, requests serialize with the complete reload transaction through
+  one runtime lock, including compilation and activation.
+- The HTTP server accepts connections only from its own machine, also in a release,
+  and does not limit the size of request bodies.
 - No graceful shutdown, production configuration, persistence, security,
   observability integration, or state migration is provided.
 

@@ -22,9 +22,11 @@ in this file are provisional.
   a `module-info.java` must have the name of its directory and read `jolt`, that
   every source is in the directory of a module and declares a package if it has code,
   and that a package belongs to one module and is not reserved for the JDK or Jolt.
-- Creation is eager. Every class is loaded and every object is created before the
-  application, or a reloaded version of it, is published. An error in the wiring
-  therefore appears at startup or rejects the reload, never on first use.
+- Creation is eager. Every object is created before the application, or a reloaded
+  version of it, is published. In development, every class is loaded before that too;
+  a release resolves the wiring during its build and lets the JVM load classes at
+  their first use. An error in the wiring therefore stops the build or the start, or
+  rejects the reload, and never appears on first use.
 - Constructor dependencies are mandatory.
 - Wiring is generated ahead of execution. It uses no reflection at run time.
 - A release build contains no reload infrastructure: no watcher, compiler, agent,
@@ -42,20 +44,17 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when a module can hide its internals and release its resources, and when a
-minimal application without HTTP runs from a release build.
+Done when a module can hide its internals and release its resources.
 
 ### Interfaces between modules
 
 A module can depend on an interface that any module implements. It receives a
 stable reference, which forwards each call to the current implementation and
 preserves the consumer when that is recreated. With `@Direct`, whose name is
-provisional, it receives the implementation itself and is recreated with it. The
-following design is agreed for the rest:
+provisional, it receives the implementation itself and is recreated with it. A
+release always passes the implementation itself. The following design is agreed for
+the rest:
 
-- Stable references exist only in development. A release passes the implementation
-  itself. Code that depends on its concrete type or identity must ask for it
-  directly.
 - Generated classes have reserved names. A clash with an application class is a
   compilation error that names both.
 
@@ -66,15 +65,9 @@ Outstanding work:
 
 ### Core and wiring
 
-- [ ] Separate the runtime that creates and connects objects from classloaders,
-  fingerprints, and the replacement of modules, so that a release build can contain
-  the first without the second. Decide together with the release build whether stable
-  references belong to it.
 - [ ] Make code generation independent of the compiler. Evaluate reading
   annotations from compiled classes and generating bytecode, against the current
   annotation processor. Diagnostics must still point to the source.
-- [ ] Produce a minimal release build with a generated entry point and a normal
-  classpath.
 - [ ] Add typed configuration: environment variables, system properties, and
   files are read at startup into ordinary Java types, with explicit precedence. A
   missing or invalid value stops the startup. Define what a changed value does in
@@ -248,7 +241,7 @@ the edited module.
 
 ## Not Planned
 
-- Lazy loading or lazy creation of objects.
+- Lazy creation of objects.
 - Optional constructor dependencies.
 - Annotation processors of libraries or applications.
 - Maven and Gradle plugins. Jolt has its own build command.

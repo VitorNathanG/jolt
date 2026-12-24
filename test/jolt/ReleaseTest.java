@@ -1,0 +1,364 @@
+package jolt;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.spi.ToolProvider;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Builds releases with the command and starts them, each in its own process. */
+class ReleaseTest {
+    private static final Path DEMO = Path.of("examples/visitors").toAbsolutePath();
+
+    /** The packages of the demo and the framework, and the generated main class. */
+    private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("greeting", "state", "web", "jolt/application",
+            "jolt/api", "jolt/http", "jolt/launch", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
+
+    /**
+     * The lower module uses objects of upper ones. By class name, the list has another order than the creation, and the
+     * module {@code Process} has the name of a class that Java imports everywhere.
+     */
+    private static final Map<String, String> WIRING = Map.of(
+            "base/Port.java", "package base; public interface Port { String name(); }",
+            "base/Task.java", "package base; public interface Task { String name(); }",
+            "base/Hidden.java", "package base; interface Hidden {}",
+            "base/First.java", """
+                    package base;
+                    @jolt.api.Service public class First implements Task {
+                        public First(Second second, Hidden hidden) throws java.io.IOException {
+                            System.out.println("created First with " + second.name());
+                        }
+                        public String name() { return "first"; }
+                    }
+                    """,
+            "base/Second.java", """
+                    package base;
+                    @jolt.api.Service public class Second implements Task {
+                        public Second() { System.out.println("created Second"); }
+                        public String name() { return "second"; }
+                    }
+                    """,
+            "base/Outer.java", """
+                    package base;
+                    class Outer {
+                        @jolt.api.Service public static class Nested implements Hidden {
+                            public Nested() { System.out.println("created Nested"); }
+                        }
+                    }
+                    """,
+            "base/User.java", """
+                    package base;
+                    import java.util.List;
+                    @jolt.api.Service public class User {
+                        public User(Port port, @jolt.api.Direct Port direct, List<Task> tasks) {
+                            System.out.println("created User with " + port.name() + " " + direct.name() + " "
+                                    + tasks.stream().map(Task::name).toList() + " " + tasks.contains(null)
+                                    + " " + tasks.indexOf(null));
+                            try {
+                                tasks.add(null);
+                                System.out.println("created a modifiable list");
+                            } catch (UnsupportedOperationException expected) {}
+                            System.out.println("same object: " + (port == direct));
+                        }
+                    }
+                    """,
+            "Process/Jobs.java", """
+                    package com.acme.jobs;
+                    @jolt.api.Service public class Jobs implements base.Port {
+                        public Jobs() { System.out.println("created Jobs"); }
+                        public String name() { return "jobs"; }
+                    }
+                    """,
+            "top/module-info.java", "module top { requires jolt; requires base; }",
+            "top/Top.java", """
+                    package top;
+                    @jolt.api.Service public class Top {
+                        public Top(base.User user) { System.out.println("created Top"); }
+                    }
+                    """);
+
+    private static final List<String> CREATED = List.of("created Nested", "created Second", "created Jobs",
+            "created First with second", "created User with jobs jobs [first, second] false -1", "created Top");
+
+    @TempDir
+    private Path directory;
+
+    @Test
+    void objectsAreConnectedAsInDevelopment() throws Exception {
+        Path source = write("source", WIRING);
+        Path jar = build(source, "app.jar");
+
+        try (JavaProcess release = JavaProcess.start(directory, "invalid", List.of("-jar", jar.toString()))) {
+            assertEquals(0, release.status(), release::log);
+            assertEquals(CREATED, linesWith("created ", release));
+            assertEquals(List.of("same object: true"), linesWith("same object", release));
+            assertEquals("", release.errors());
+        }
+        try (JavaProcess development = JavaProcess.start(directory, "0",
+                List.of("-cp", JavaProcess.framework().toString(), "jolt.DevLoop", source.toString()))) {
+            development.await("sources match the running application");
+            assertEquals(CREATED, linesWith("created ", development));
+            assertEquals(List.of("same object: false"), linesWith("same object", development));
+        }
+    }
+
+    @Test
+    void demoIsReproducibleAndCompleteAndServesItsRoutes() throws Exception {
+        Path first = copyOfTheDemo("first");
+        Path second = copyOfTheDemo("second/below");
+        runRelease(first, List.of("-Duser.timezone=Asia/Tokyo"), "source", "app.jar");
+        Path other = second.resolve("new/target/app.jar");
+        runRelease(directory, List.of("-Duser.timezone=America/New_York"), second.resolve("source").toString(),
+                other.toString());
+
+        Path jar = first.resolve("app.jar");
+        assertArrayEquals(Files.readAllBytes(jar), Files.readAllBytes(other));
+        assertEquals(Set.of("app.jar", "source"), filesIn(first));
+        assertEquals(Set.of("app.jar"), filesIn(other.getParent()));
+        assertEquals(Files.getPosixFilePermissions(Files.createFile(directory.resolve("ordinary"))),
+                Files.getPosixFilePermissions(jar));
+        assertContent(jar);
+        assertNoMissingClass(jar);
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
+             HttpClient client = HttpClient.newHttpClient()) {
+            process.await("[jolt] HTTP ready at ");
+            HttpResponse<String> response = client.send(process.request("/api/echo")
+                    .header("Content-Type", "application/json").header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"message\":\"Ada\"}")).build(), BodyHandlers.ofString());
+            assertEquals(201, response.statusCode());
+            assertEquals("[{\"method\":\"POST\",\"message\":\"Ada\",\"bytes\":17,\"calls\":1}]", response.body());
+            assertEquals(List.of("set", "add"), response.headers().allValues("X-Jolt-Echo"));
+            assertEquals(List.of("application/json; charset=utf-8"), response.headers().allValues("Content-Type"));
+        }
+    }
+
+    private static void assertContent(Path jar) throws IOException {
+        try (ZipFile content = new ZipFile(jar.toFile())) {
+            List<? extends ZipEntry> entries = content.stream().toList();
+            assertEquals("META-INF/MANIFEST.MF", entries.getFirst().getName());
+            assertEquals("Manifest-Version: 1.0\r\nMain-Class: jolt.application.Main\r\n\r\n",
+                    new String(content.getInputStream(entries.getFirst()).readAllBytes()));
+            List<String> classes = entries.stream().skip(1).map(ZipEntry::getName).toList();
+            assertEquals(classes.stream().sorted().toList(), classes);
+            assertTrue(classes.stream().allMatch(name -> name.endsWith(".class")), classes::toString);
+            assertEquals(PACKAGES_IN_THE_DEMO, classes.stream()
+                    .map(name -> name.substring(0, name.lastIndexOf('/'))).collect(Collectors.toSet()));
+            assertEquals(List.of("jolt/application/Main.class"),
+                    classes.stream().filter(name -> name.startsWith("jolt/application/")).toList());
+            assertEquals(Set.of(LocalDateTime.of(2000, 1, 1, 0, 0)),
+                    entries.stream().map(ZipEntry::getTimeLocal).collect(Collectors.toSet()));
+        }
+    }
+
+    private static void assertNoMissingClass(Path jar) {
+        StringWriter missing = new StringWriter();
+        PrintWriter output = new PrintWriter(missing);
+        int status = ToolProvider.findFirst("jdeps").orElseThrow().run(output, output, "--missing-deps", jar.toString());
+        assertEquals(0, status, missing::toString);
+        assertEquals("", missing.toString());
+    }
+
+    @Test
+    void requestsRunConcurrently() throws Exception {
+        Path jar = build(write("source", Map.of("web/Web.java", """
+                package web;
+                import java.util.concurrent.*;
+                import jolt.web.*;
+                @Controller public class Web {
+                    private final CyclicBarrier barrier = new CyclicBarrier(2);
+                    @Get("/") public HttpResponse<byte[]> meet() throws Exception {
+                        barrier.await(10, TimeUnit.SECONDS);
+                        return HttpResponse.text(200, "met");
+                    }
+                }
+                """)), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()));
+             HttpClient client = HttpClient.newHttpClient()) {
+            process.await("HTTP ready at ");
+            var first = client.sendAsync(process.request("/").build(), BodyHandlers.ofString());
+            var second = client.sendAsync(process.request("/").build(), BodyHandlers.ofString());
+            assertEquals("met", first.get().body(), process::log);
+            assertEquals("met", second.get().body(), process::log);
+        }
+    }
+
+    /** The thread and the hook would keep the process alive after an ordinary end or exit. */
+    @Test
+    void failedStartEndsTheProcess() throws Exception {
+        Path jar = build(write("source", Map.of(
+                "state/A.java", """
+                        package state;
+                        @jolt.api.Service public class A {
+                            public A() {
+                                new Thread(() -> { while (true) Thread.onSpinWait(); }).start();
+                                Runtime.getRuntime().addShutdownHook(new Thread(() -> { while (true) Thread.onSpinWait(); }));
+                            }
+                        }
+                        """,
+                "state/B.java", """
+                        package state;
+                        @jolt.api.Service public class B {
+                            static final int VALUE = Integer.parseInt("not a number");
+                            public B(A a) {}
+                        }
+                        """,
+                "state/C.java", """
+                        package state;
+                        @jolt.api.Service public class C {
+                            public C(B b) { System.out.println("created C"); }
+                        }
+                        """)), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.errors().contains("java.lang.ExceptionInInitializerError"), process::log);
+            assertTrue(process.errors().contains("java.lang.NumberFormatException: For input string: \"not a number\""),
+                    process::log);
+            assertEquals("", process.output());
+        }
+    }
+
+    @Test
+    void failureThatCannotDescribeItselfEndsTheProcess() throws Exception {
+        Path jar = build(write("source", Map.of("state/Store.java", """
+                package state;
+                @jolt.api.Service public class Store {
+                    public static class Broken extends RuntimeException {
+                        @Override public String toString() { throw this; }
+                    }
+                    public Store() { throw new Broken(); }
+                }
+                """)), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.errors().contains("state.Store$Broken"), process::log);
+        }
+    }
+
+    @Test
+    void duplicateRouteStopsTheStart() throws Exception {
+        String controller = """
+                package %1$s;
+                import jolt.web.*;
+                @Controller public class Page {
+                    @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "%1$s"); }
+                }
+                """;
+        Path jar = build(write("source", Map.of(
+                "one/Page.java", controller.formatted("one"), "two/Page.java", controller.formatted("two"))), "app.jar");
+
+        try (JavaProcess process = JavaProcess.start(directory, "0", List.of("-jar", jar.toString()))) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.errors().contains("duplicate route GET / in one and two"), process::log);
+            assertFalse(process.output().contains("HTTP ready"), process::log);
+        }
+    }
+
+    /** A release does not contain the package that the first module uses. */
+    @Test
+    void errorsOfAllIndependentModulesAreReported() throws Exception {
+        Path source = write("source", Map.of(
+                "alone/Page.java", "package alone;\nclass Page { jolt.model.ModuleModel model; }",
+                "lower/Store.java", "package lower;\npublic class Store { Missing missing; }",
+                "upper/User.java", "package upper;\nimport lower.Store;\nclass User { Absent absent; Store store; }"));
+        Path target = Files.createDirectory(directory.resolve("target"));
+        Files.writeString(target.resolve("app.jar"), "previous");
+
+        try (JavaProcess process = release(directory, List.of(), source.toString(), "target/app.jar")) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.errors().contains("compile error [alone] "), process::log);
+            assertTrue(process.errors().contains("alone/Page.java:2: error: "), process::log);
+            assertTrue(process.errors().contains("compile error [lower] "), process::log);
+            assertFalse(process.errors().contains("upper"), process::log);
+            assertFalse(process.errors().contains("\tat "), process::log);
+            assertEquals("", process.output());
+        }
+        assertEquals("previous", Files.readString(target.resolve("app.jar")));
+        assertEquals(Set.of("app.jar"), filesIn(target));
+    }
+
+    @Test
+    void wrongArgumentsShowTheUsage() throws Exception {
+        for (List<String> arguments : List.of(List.of("source"), List.of("", "app.jar"))) {
+            try (JavaProcess process = release(directory, List.of(), arguments.toArray(String[]::new))) {
+                assertEquals(1, process.status(), process::log);
+                assertEquals("usage: jolt.Release <source root> <file.jar>\n", process.errors());
+            }
+        }
+        assertEquals(Set.of(), filesIn(directory));
+    }
+
+    private Path write(String root, Map<String, String> files) throws IOException {
+        for (Map.Entry<String, String> file : files.entrySet()) {
+            Path path = directory.resolve(root).resolve(file.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, file.getValue());
+        }
+        return directory.resolve(root);
+    }
+
+    /** Copies the demo to the directory {@code source} below a new one. */
+    private Path copyOfTheDemo(String name) throws IOException {
+        Path copy = directory.resolve(name);
+        try (Stream<Path> files = Files.walk(DEMO)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                Path target = copy.resolve("source").resolve(DEMO.relativize(file).toString());
+                Files.createDirectories(target.getParent());
+                Files.copy(file, target);
+            }
+        }
+        return copy;
+    }
+
+    private Path build(Path source, String target) throws Exception {
+        runRelease(directory, List.of(), source.toString(), target);
+        return directory.resolve(target);
+    }
+
+    private static void runRelease(Path working, List<String> options, String... arguments) throws Exception {
+        try (JavaProcess process = release(working, options, arguments)) {
+            assertEquals(0, process.status(), process::log);
+        }
+    }
+
+    private static JavaProcess release(Path working, List<String> options, String... arguments) throws Exception {
+        List<String> command = new ArrayList<>(options);
+        command.addAll(List.of("-cp", JavaProcess.framework().toString(), "jolt.Release"));
+        command.addAll(List.of(arguments));
+        return JavaProcess.start(working, "0", command);
+    }
+
+    private static List<String> linesWith(String start, JavaProcess process) {
+        return process.output().lines().filter(line -> line.startsWith(start)).toList();
+    }
+
+    private static Set<String> filesIn(Path directory) throws IOException {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.map(file -> file.getFileName().toString()).collect(Collectors.toCollection(TreeSet::new));
+        }
+    }
+}

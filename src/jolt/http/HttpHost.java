@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Stable HTTP transport adapter around the reloadable application dispatcher. */
+/** HTTP transport adapter around the dispatcher of an application. */
 public final class HttpHost {
     /** Answers one request with an encoded response. */
     @FunctionalInterface

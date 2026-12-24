@@ -23,10 +23,14 @@ import java.util.stream.Stream;
 /** Renders the validated application model as direct Java wiring code. */
 final class BootstrapGenerator {
     private final Filer filer;
+    private final Wiring wiring;
 
-    BootstrapGenerator(Filer filer) { this.filer = filer; }
+    BootstrapGenerator(Filer filer, Wiring wiring) {
+        this.filer = filer;
+        this.wiring = wiring;
+    }
 
-    /** Returns the objects that the generated class declares. */
+    /** Returns the objects that the generated class declares or creates. */
     ModuleModel generate(String module, List<BeanModel> beans, List<ControllerModel> controllers) throws IOException {
         RouteGenerator routes = new RouteGenerator(module, controllers);
         ModuleModel model = new ModuleModel(module,
@@ -40,13 +44,23 @@ final class BootstrapGenerator {
         return model;
     }
 
-    private static String render(ModuleModel model, List<BeanModel> beans, List<ControllerModel> controllers,
-                                 RouteGenerator routes) {
+    private String render(ModuleModel model, List<BeanModel> beans, List<ControllerModel> controllers,
+                          RouteGenerator routes) {
         StringBuilder source = new StringBuilder();
         source.append("package ").append(model.module()).append(";\n\n")
                 .append("public final class ").append(ModuleModel.BOOTSTRAP).append(" {\n")
-                .append("  private ").append(ModuleModel.BOOTSTRAP).append("() {}\n")
-                .append("  public static jolt.spi.ModuleBootstrap create() {\n")
+                .append("  private ").append(ModuleModel.BOOTSTRAP).append("() {}\n");
+        switch (wiring) {
+            case DEVELOPMENT -> appendDeclarations(source, model, beans, controllers, routes);
+            case RELEASE -> appendFactories(source, beans, routes);
+        }
+        routes.appendClasses(source);
+        return source.append("}\n").toString();
+    }
+
+    private static void appendDeclarations(StringBuilder source, ModuleModel model, List<BeanModel> beans,
+                                           List<ControllerModel> controllers, RouteGenerator routes) {
+        source.append("  public static jolt.spi.ModuleBootstrap create() {\n")
                 .append("    return context -> {\n");
 
         Map<ReferenceModel, String> references = referenceClasses(beans);
@@ -57,8 +71,47 @@ final class BootstrapGenerator {
                 .append("  }\n")
                 .append("  public static void model_").append(modelHash(model, controllers)).append("() {}\n");
         references.forEach((reference, name) -> appendReference(source, reference, name));
-        routes.appendClasses(source);
-        return source.append("}\n").toString();
+    }
+
+    /** The methods have the order and the indexes of the model. */
+    private static void appendFactories(StringBuilder source, List<BeanModel> beans, RouteGenerator routes) {
+        for (int index = 0; index < beans.size(); index++) {
+            BeanModel bean = beans.get(index);
+            appendFactory(source, index, bean.typeName(),
+                    bean.dependencies().stream().map(BootstrapGenerator::factoryParameter).toList());
+        }
+        routes.appendFactories(source, beans.size());
+    }
+
+    private static FactoryParameter factoryParameter(DependencyModel dependency) {
+        return switch (dependency) {
+            case DependencyModel.OnClass(String type, var ignored) -> FactoryParameter.object(type);
+            case DependencyModel.OnInterface(ReferenceModel reference, var ignored) ->
+                    FactoryParameter.object(reference.type());
+            case DependencyModel.OnDirect(Dependency direct) -> FactoryParameter.object(direct.type());
+            case DependencyModel.OnAll(ReferenceModel reference, var ignored) -> FactoryParameter.list(reference.type());
+        };
+    }
+
+    /** A parameter with a type that every package can use, and the type that the constructor needs. */
+    record FactoryParameter(String declared, String required) {
+        static FactoryParameter object(String type) { return new FactoryParameter("java.lang.Object", type); }
+
+        static FactoryParameter list(String element) {
+            return new FactoryParameter("java.util.List", "java.util.List<" + element + ">");
+        }
+    }
+
+    /** A constructor can declare any exception, also one that other packages cannot name. */
+    static void appendFactory(StringBuilder source, int index, String type, List<FactoryParameter> parameters) {
+        source.append("  public static java.lang.Object ").append(ModuleModel.factoryOf(index))
+                .append(IntStream.range(0, parameters.size()).mapToObj(i -> parameters.get(i).declared() + " p" + i)
+                        .collect(Collectors.joining(", ", "(", ")")))
+                .append(" throws java.lang.Throwable {\n    return new ").append(type)
+                .append(IntStream.range(0, parameters.size())
+                        .mapToObj(i -> "(" + parameters.get(i).required() + ") p" + i)
+                        .collect(Collectors.joining(", ", "(", ")")))
+                .append(";\n  }\n");
     }
 
     /** Names one generated class for each distinct interface to which the constructors need references. */

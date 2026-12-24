@@ -20,12 +20,16 @@ import java.util.Set;
 /** Annotation-processing entry point for compile-time application wiring. Processes one compilation of one module. */
 public final class JoltProcessor extends AbstractProcessor {
     private final String module;
+    private final Wiring wiring;
     private ProcessorDiagnostics diagnostics;
     private BeanOrderer beanOrderer;
     private BootstrapGenerator generator;
     private ModuleModel model;
 
-    public JoltProcessor(String module) { this.module = module; }
+    public JoltProcessor(String module, Wiring wiring) {
+        this.module = module;
+        this.wiring = wiring;
+    }
 
     /** The objects of the module, after a compilation without errors. */
     public ModuleModel model() {
@@ -38,7 +42,7 @@ public final class JoltProcessor extends AbstractProcessor {
         super.init(environment);
         diagnostics = new ProcessorDiagnostics(environment.getMessager());
         beanOrderer = new BeanOrderer(diagnostics);
-        generator = new BootstrapGenerator(environment.getFiler());
+        generator = new BootstrapGenerator(environment.getFiler(), wiring);
     }
 
     /** Claims no annotation, because it receives those of the application too. */

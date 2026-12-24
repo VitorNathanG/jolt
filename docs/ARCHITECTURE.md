@@ -1,8 +1,9 @@
 # Jolt architecture
 
 This document dissects the HTTP proof of concept from application source to
-generated wiring, compilation, class loading, reload classification, and live
-request dispatch.
+generated wiring, compilation, class loading, reload classification, live
+request dispatch, and the release build. Unless a section says otherwise, it describes
+the development loop.
 
 ## 1. What Jolt is testing
 
@@ -302,6 +303,8 @@ The generated class exposes a fixed `create(): ModuleBootstrap` factory. Jolt
 loads the known class name and links that known signature through
 `MethodHandles.publicLookup().findStatic`. Dynamic class loading is unavoidable
 for hot replacement; reflective application discovery is not.
+
+A release has another form of the class (section 14).
 
 ### 4.4 Why generated model hashes exist
 
@@ -783,14 +786,78 @@ also asserts generated method routing, route aliases, typed codec input/output,
 content negotiation failures, identity transitions, profiles, cycle rejection,
 and zero health failures.
 
-## 14. Framework source responsibilities
+## 14. Release build
+
+[`Release`](../src/jolt/Release.java) is a command that builds one executable JAR.
+[`ReleaseBuild`](../src/jolt/release/ReleaseBuild.java) discovers, checks and compiles the
+modules with the code that development uses, and resolves the same `ObjectGraph`.
+
+### 14.1 Wiring
+
+A release has no container. The processor renders the bootstrap of a module in the form
+[`Wiring.RELEASE`](../src/jolt/processor/Wiring.java): one method for each object of the
+model, with its index in the name, instead of declarations.
+
+```java
+public static Object create0(Object p0, List p1) throws Throwable {
+    return new Orders((state.Notifier) p0, (List<state.Task>) p1);
+}
+```
+
+The parameters have types that every package can use, because the constructor can need a
+type that is visible only in its module. Models, diagnostics and classes for routes are the
+same in both forms. There are no reference classes and no model hash.
+
+[`ApplicationClass`](../src/jolt/release/ApplicationClass.java) generates
+`jolt.application.Main`, which calls these methods in the creation order of the graph. It
+passes the implementation itself for an interface, and an unmodifiable list for a list. The
+class is written as bytecode, because in Java source a module with the name of a class such
+as `Process` could not be named, and a module does not have to export its bootstrap. The
+calls are divided into several methods, because one can have at most 64 KB. The constant pool
+of the class still limits an application to roughly 20,000 objects, and that of a bootstrap
+a module to roughly 10,000.
+
+The alternatives were a small container that runs the bootstraps of development, and one
+generated class without bootstraps. The container would need the resolved graph at run time
+and be a second implementation of `Dependencies`. One class could not use types that are
+package-private.
+
+### 14.2 Compilation and JAR
+
+Modules are compiled against a JAR with only the framework packages of a release, so the use
+of any other package is an error in the source. After an error, the modules that do not
+depend on a failed one are still compiled.
+
+[`ReleaseJar`](../src/jolt/release/ReleaseJar.java) sorts the entries and gives them one
+fixed local time, so equal content gives equal bytes. It leaves out `module-info.class`,
+which has no meaning on a class path.
+
+The build works in a new directory beside the target and moves the finished JAR over the
+target in one step. An interrupted build can leave the directory `.jolt-release-*` behind.
+The compiler writes the sources of the bootstraps there, so a target inside the source root
+is an error: the development loop would read them as a module.
+
+### 14.3 Start
+
+[`Launcher`](../src/jolt/launch/Launcher.java) lets the main class create all objects, keeps
+them reachable, and starts the router and the HTTP host if an object is a `RouteSource`.
+After any failure it halts the process with status 1, without waiting for threads or shutdown
+hooks of the application.
+
+The JVM loads each class at its first use. An error in the wiring still cannot appear then,
+because the graph is resolved during the build and all objects exist before the first
+request. Loading every class at the start would find only missing supertypes in addition.
+
+## 15. Framework source responsibilities
 
 Compiled class references between framework packages follow only these
 directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `http`, `reload`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt` | `http`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt.release` | `compile`, `launch`, `model`, `source` |
+| `jolt.launch` | `http`, `spi`, `web`, `web.runtime`, `web.spi` |
 | `jolt.reload` | `compile`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `processor`, `source` |
@@ -802,17 +869,25 @@ directions:
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
 The processor reads objects and routes, but only `RouteReader` uses types of the web
-component.
+component. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
+`jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
-reference between them. Two links are strings that `jdeps` cannot see:
-`BootstrapGenerator` and `RouteGenerator`
-emit source that uses `jolt.spi`, `jolt.web` and `jolt.web.spi`, and `ModuleDeclarations` requires the module `jolt`,
-whose name the manifest of the JAR defines.
+reference between them. `jdeps` cannot see the links that are strings:
+
+- `BootstrapGenerator` and `RouteGenerator` emit source that uses `jolt.spi`, `jolt.web`
+  and `jolt.web.spi`.
+- `ModuleDeclarations` requires the module `jolt`. The manifest of the framework JAR defines
+  that name, and `ReleaseBuild` that of the reduced one.
+- `ReleaseJar` lists the framework packages of a release.
+- `ApplicationClass` names the methods of `Launcher` and `Application`.
 
 | Source | Responsibility |
 |---|---|
 | `DevLoop` | Composition root, process configuration, and exit after a fatal error |
+| `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
+| `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
+| `Launcher` / `Application` | Start of a released application, and the contract with its main class |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, and output snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
@@ -831,11 +906,11 @@ whose name the manifest of the JAR defines.
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Creation and ownership of the objects |
 | `Router` / `NegotiatedBodies` | Route lookup and dispatch, and conversion of typed bodies |
-| `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, where the source says so, and the name of the generated class |
+| `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, where the source says so, and the names of the generated class and its methods |
 | `ObjectGraph` / `CreationOrder` | Objects for each dependency, wiring errors, creation order and cycles |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |
-| `JoltProcessor` | Annotation-processing lifecycle coordination |
+| `JoltProcessor` / `Wiring` | Annotation-processing lifecycle coordination, and the form of the generated code |
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
@@ -854,9 +929,9 @@ state, staged compilation, versioned outputs, candidate layers, atomic
 `ActiveState` publication, profiling, and request locking without implementing
 those mechanisms itself.
 
-## 15. Invariants
+## 16. Invariants
 
-The implementation depends on these invariants:
+The development loop depends on these invariants:
 
 1. The imports and requirements between modules form a DAG, and each package has one
    owner.
@@ -877,7 +952,7 @@ The implementation depends on these invariants:
 Breaking any of these can cause stale references, linkage errors, incorrect
 state preservation, or listener downtime.
 
-## 16. Deliberate limitations and next steps
+## 17. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, lifecycle
 hooks, path parameters, middleware, exception mappers, a bundled general JSON

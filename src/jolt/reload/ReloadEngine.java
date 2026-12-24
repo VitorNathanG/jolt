@@ -71,7 +71,7 @@ public final class ReloadEngine<V> {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
-        this.compiler = new ModuleCompiler(frameworkJar);
+        this.compiler = ModuleCompiler.forDevelopment(frameworkJar);
         this.redefiner = new ClassRedefiner();
         this.component = component;
         this.log = log;

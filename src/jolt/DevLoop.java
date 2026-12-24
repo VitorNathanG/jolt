@@ -37,8 +37,7 @@ public final class DevLoop {
                 ? "enabled" : "UNAVAILABLE (run with -javaagent:jolt.jar)"));
 
         reloads.initialize();
-        if (reloads.moduleOrder().isEmpty())
-            log("no modules in " + sourceRoot + " — each directory with Java files is a module");
+        if (reloads.moduleOrder().isEmpty()) log(SourceRoot.withoutModules(sourceRoot));
         log("module DAG: " + reloads.graphDescription());
         log("initial build complete — layers (bottom→top): " + reloads.moduleOrder());
 

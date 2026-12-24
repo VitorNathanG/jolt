@@ -219,7 +219,7 @@ class ModuleCompilerTest {
     private static List<String> compile(Path output, SourceFile... sources) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         SourceModule module = new SourceModule("state", List.of(sources), Set.of());
-        return new ModuleCompiler(framework).compile(module, output, List.of()).errors();
+        return ModuleCompiler.forDevelopment(framework).compile(module, output, List.of()).errors();
     }
 
     private Path source() { return directory.resolve("state/Store.java"); }

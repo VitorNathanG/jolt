@@ -19,6 +19,11 @@ public final class SourceRoot {
         return root.toRealPath();
     }
 
+    /** The message about a root in which there is no module. */
+    public static String withoutModules(Path root) {
+        return "no modules in " + root + " — each directory with Java files is a module";
+    }
+
     /** Names the links to directories, which are not read as modules. */
     public static Optional<String> noteAboutLinks(Path root) throws IOException {
         try (Stream<Path> entries = Files.list(root)) {

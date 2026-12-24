@@ -3,20 +3,12 @@ package jolt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -74,20 +66,15 @@ class DevLoopTest {
         Files.createDirectories(store.getParent());
         Files.writeString(store, STORE.formatted(""));
         Path root = Files.createSymbolicLink(directory.resolve("source"), directory.resolve("target"));
-        Path log = directory.resolve("log.txt");
-        Process process = start(root, log, "-javaagent:" + framework());
-        try {
-            await(log, process, "sources match the running application");
+        try (JavaProcess process = start(root, "-javaagent:" + JavaProcess.framework())) {
+            process.await("sources match the running application");
             Files.writeString(store, STORE.formatted("int edited = 1;"));
-            await(log, process, "tier 2: changes in [state]");
+            process.await("tier 2: changes in [state]");
 
             Files.writeString(store, STORE.formatted(FATAL));
 
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), () -> "still running\n" + read(log));
-            assertEquals(1, process.exitValue(), () -> read(log));
-            assertTrue(read(log).contains("FATAL java.lang.OutOfMemoryError: fatal in constructor"), () -> read(log));
-        } finally {
-            process.destroyForcibly().waitFor();
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.log().contains("FATAL java.lang.OutOfMemoryError: fatal in constructor"), process::log);
         }
     }
 
@@ -99,21 +86,17 @@ class DevLoopTest {
         Files.createDirectories(root.resolve("web"));
         Files.writeString(root.resolve("state/Counter.java"), COUNTER);
         Files.writeString(root.resolve("web/Web.java"), WEB);
-        Path log = directory.resolve("log.txt");
-        Process process = start(root, log);
-        try (HttpClient client = HttpClient.newHttpClient()) {
-            await(log, process, "sources match the running application");
-            assertTrue(read(log).contains("tier-1 hot swap: UNAVAILABLE"), () -> read(log));
-            assertFalse(read(log).contains("ignored links"), () -> read(log));
-            assertFalse(read(log).contains("no modules"), () -> read(log));
-            assertEquals("first 1 1", get(client, log));
+        try (JavaProcess process = start(root); HttpClient client = HttpClient.newHttpClient()) {
+            process.await("sources match the running application");
+            assertTrue(process.log().contains("tier-1 hot swap: UNAVAILABLE"), process::log);
+            assertFalse(process.log().contains("ignored links"), process::log);
+            assertFalse(process.log().contains("no modules"), process::log);
+            assertEquals("first 1 1", process.get(client, "/"));
 
             Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
 
-            await(log, process, "tier 2: changes in [web]");
-            assertEquals("second 1 2", get(client, log));
-        } finally {
-            process.destroyForcibly().waitFor();
+            process.await("tier 2: changes in [web]");
+            assertEquals("second 1 2", process.get(client, "/"));
         }
     }
 
@@ -128,22 +111,14 @@ class DevLoopTest {
         Path other = directory.resolve("other");
         Files.createDirectories(other.resolve("state"));
         Files.writeString(other.resolve("state/Store.java"), STORE.formatted(""));
-        Path log = directory.resolve("log.txt");
-        Path otherLog = directory.resolve("other.txt");
-        Process process = start(root, log);
-        try {
-            await(log, process, "sources match the running application");
-            Process otherProcess = start(other, otherLog);
-            try {
-                await(otherLog, otherProcess, "sources match the running application");
+        try (JavaProcess process = start(root)) {
+            process.await("sources match the running application");
+            try (JavaProcess otherProcess = start(other)) {
+                otherProcess.await("sources match the running application");
                 Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
 
-                await(log, process, "profile: tier-2");
-            } finally {
-                otherProcess.destroyForcibly().waitFor();
+                process.await("profile: tier-2");
             }
-        } finally {
-            process.destroyForcibly().waitFor();
         }
     }
 
@@ -163,27 +138,20 @@ class DevLoopTest {
         Files.createDirectory(directory.resolve("source"));
         Files.createFile(directory.resolve("file"));
         Files.createSymbolicLink(directory.resolve("dangling"), directory.resolve("nothing"));
-        Path log = directory.resolve("log.txt");
-        Process process = run(log, List.of(), arguments);
-        try {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), () -> "still running\n" + read(log));
-            assertEquals(1, process.exitValue(), () -> read(log));
-            assertTrue(Pattern.compile(message + "$", Pattern.MULTILINE).matcher(read(log)).find(), () -> read(log));
+        try (JavaProcess process = run(List.of(), arguments)) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(Pattern.compile(message + "$", Pattern.MULTILINE).matcher(process.log()).find(), process::log);
             assertFalse(Files.exists(directory.resolve("work")));
-        } finally {
-            process.destroyForcibly().waitFor();
         }
     }
 
     @Test
     void firstModuleCanBeAddedToAnEmptyRoot() throws Exception {
         Path root = Files.createDirectory(directory.resolve("source"));
-        Path log = directory.resolve("log.txt");
-        Process process = start(root, log);
-        try (HttpClient client = HttpClient.newHttpClient()) {
-            await(log, process, "sources match the running application");
-            assertTrue(read(log).contains("no modules in " + root.toRealPath()
-                    + " — each directory with Java files is a module"), () -> read(log));
+        try (JavaProcess process = start(root); HttpClient client = HttpClient.newHttpClient()) {
+            process.await("sources match the running application");
+            assertTrue(process.log().contains("no modules in " + root.toRealPath()
+                    + " — each directory with Java files is a module"), process::log);
 
             Files.createDirectory(root.resolve("web"));
             Files.writeString(root.resolve("web/Web.java"), """
@@ -195,10 +163,8 @@ class DevLoopTest {
                     }
                     """);
 
-            await(log, process, "tier 2: changes in [web]");
-            assertEquals("added", get(client, log));
-        } finally {
-            process.destroyForcibly().waitFor();
+            process.await("tier 2: changes in [web]");
+            assertEquals("added", process.get(client, "/"));
         }
     }
 
@@ -211,59 +177,22 @@ class DevLoopTest {
         Files.writeString(directory.resolve("shared/Mail.java"), "package mail; public class Mail {}");
         Files.createSymbolicLink(root.resolve("mail"), directory.resolve("shared"));
         Files.createSymbolicLink(root.resolve("file"), directory.resolve("shared/Mail.java"));
-        Path log = directory.resolve("log.txt");
-        Process process = start(root, log);
-        try {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), () -> "still running\n" + read(log));
-            assertTrue(read(log).contains("ignored links to directories: [mail] — a module must be a directory itself"),
-                    () -> read(log));
-            assertTrue(read(log).contains("initial application compilation failed"), () -> read(log));
-        } finally {
-            process.destroyForcibly().waitFor();
+        try (JavaProcess process = start(root)) {
+            assertEquals(1, process.status(), process::log);
+            assertTrue(process.log().contains("ignored links to directories: [mail] — a module must be a directory itself"),
+                    process::log);
+            assertTrue(process.log().contains("initial application compilation failed"), process::log);
         }
     }
 
-    private Process start(Path root, Path log, String... options) throws Exception {
-        return run(log, List.of(options), List.of(root.toString()));
+    private JavaProcess start(Path root, String... options) throws Exception {
+        return run(List.of(options), List.of(root.toString()));
     }
 
-    private Process run(Path log, List<String> options, List<String> arguments) throws Exception {
-        List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-        command.addAll(options);
-        command.addAll(List.of("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
-                "-cp", framework().toString(), "jolt.DevLoop"));
+    private JavaProcess run(List<String> options, List<String> arguments) throws Exception {
+        List<String> command = new ArrayList<>(options);
+        command.addAll(List.of("-cp", JavaProcess.framework().toString(), "jolt.DevLoop"));
         command.addAll(arguments);
-        ProcessBuilder builder = new ProcessBuilder(command)
-                .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
-        builder.environment().put("JOLT_HTTP_PORT", "0");
-        return builder.start();
-    }
-
-    private static Path framework() throws URISyntaxException {
-        return Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-    }
-
-    private static String get(HttpClient client, Path log) throws Exception {
-        String address = read(log).lines().filter(line -> line.contains("HTTP ready at ")).findFirst().orElseThrow()
-                .replaceFirst(".*HTTP ready at ", "");
-        HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
-        return client.send(request, BodyHandlers.ofString()).body();
-    }
-
-    private static void await(Path log, Process process, String text) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!read(log).contains(text)) {
-            if (!process.isAlive() || System.nanoTime() > deadline) fail("no \"" + text + "\" in\n" + read(log));
-            Thread.sleep(10);
-        }
-    }
-
-    private static String read(Path log) {
-        try {
-            return Files.readString(log);
-        } catch (IOException e) {
-            throw new AssertionError(e);
-        }
+        return JavaProcess.start(directory, "0", command);
     }
 }
