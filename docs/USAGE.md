@@ -629,9 +629,11 @@ A component without any of them is an error, except an `Optional`, which is then
 
 ### Types
 
-- A component can be a `String`, `boolean`, `int`, `long`, `double`, `Duration`, `Path`, `URI`, an enum, or a
-  `List` or `Optional` of one of these. Other types and invalid defaults are compilation errors.
+- A component can be a `String`, `boolean`, `int`, `long`, `double`, `Duration`, `Path`, `URI`, `UUID`, an enum,
+  or a `List` or `Optional` of one of these. Other types and invalid defaults are compilation errors.
 - Durations have the form of `Duration.parse`, such as `PT10S`, and enums the exact name of a constant.
+- A `UUID` has the form of `UUID.toString`, such as `123e4567-e89b-12d3-a456-426614174000`, with letters in
+  either case.
 - Spaces around a value count only for a `String`. Empty text is valid only for a `String` and a `List`.
 - The elements of a list are separated by commas, so an element cannot contain one.
 - The canonical constructor can check the values and throw.

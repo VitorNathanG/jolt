@@ -40,7 +40,7 @@ class ConfigurationTest {
                     import java.util.*;
                     import jolt.api.*;
                     @Config("app.all") public record All(String text, boolean flag, int small, long large, double ratio,
-                            Duration wait0, Path file, URI address, base.Level level, @Default("B, A") List<Kind> kinds,
+                            Duration wait0, Path file, URI address, UUID id, base.Level level, @Default("B, A") List<Kind> kinds,
                             Optional<Integer> some, Optional<base.Level> none, @Default("1,2") List<Long> numbers) implements AutoCloseable {
                         public void close() {}
                     }
@@ -54,7 +54,8 @@ class ConfigurationTest {
                     """);
 
     private static final String CREATED = "created All[text= José , flag=true, small=-1, large=3000000000, ratio=0.5,"
-            + " wait0=PT1M, file=/tmp/x, address=http://a/b, level=high, kinds=[B, A], some=Optional[7],"
+            + " wait0=PT1M, file=/tmp/x, address=http://a/b, id=0000000a-000b-000c-000d-00000000000e,"
+            + " level=high, kinds=[B, A], some=Optional[7],"
             + " none=Optional.empty, numbers=[]]";
 
     /** The first record prints when it is constructed. The last one starts a thread that would keep the process alive. */
@@ -103,6 +104,7 @@ class ConfigurationTest {
                 app.all.wait0=PT60S
                 app.all.file=/tmp/x
                 app.all.address=http://a/b
+                app.all.id=0000000a-000b-000c-000d-00000000000e
                 app.all.level=LOW
                 """);
         Map<String, String> variables = Map.of("APP_ALL_SMALL", "-1", "APP_ALL_LEVEL", "LOW", "APP_ALL_SOME", "7",

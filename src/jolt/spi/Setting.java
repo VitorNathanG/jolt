@@ -15,7 +15,7 @@ public record Setting(String name, Type type, Shape shape, Optional<String> defa
 
     public enum Basic implements Type {
         STRING("String"), BOOLEAN("boolean", "Boolean"), INT("int", "Integer"), LONG("long", "Long"),
-        DOUBLE("double", "Double"), DURATION("Duration"), PATH("Path"), URI("URI");
+        DOUBLE("double", "Double"), DURATION("Duration"), PATH("Path"), URI("URI"), UUID("UUID");
 
         private final String name;
         private final String elementName;

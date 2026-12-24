@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 import javax.lang.model.SourceVersion;
 import jolt.api.Config;
@@ -38,7 +39,7 @@ final class ConfigurationReader {
     private static final ClassDesc OPTIONAL = Bytecode.typeOf(Optional.class);
     private static final Map<ClassDesc, Basic> OBJECTS = Map.of(ConstantDescs.CD_String, Basic.STRING,
             Bytecode.typeOf(Duration.class), Basic.DURATION, Bytecode.typeOf(Path.class), Basic.PATH,
-            Bytecode.typeOf(URI.class), Basic.URI);
+            Bytecode.typeOf(URI.class), Basic.URI, Bytecode.typeOf(UUID.class), Basic.UUID);
     private static final Map<ClassDesc, Basic> PRIMITIVES = Map.of(ConstantDescs.CD_boolean, Basic.BOOLEAN,
             ConstantDescs.CD_int, Basic.INT, ConstantDescs.CD_long, Basic.LONG, ConstantDescs.CD_double, Basic.DOUBLE);
     private static final Map<ClassDesc, Basic> WRAPPERS = Map.of(ConstantDescs.CD_Boolean, Basic.BOOLEAN,
@@ -111,8 +112,8 @@ final class ConfigurationReader {
         if (variable.startsWith(FRAMEWORK_VARIABLES)) return error(component, "the variable " + variable + " belongs to Jolt");
         Optional<ComponentType> found = typeOf(component);
         if (found.isEmpty())
-            return error(component, "a setting must be a String, boolean, int, long, double, Duration, Path, URI or enum,"
-                    + " or a List or Optional of one of these");
+            return error(component, "a setting must be a String, boolean, int, long, double, Duration, Path, URI, UUID or"
+                    + " enum, or a List or Optional of one of these");
         ComponentType type = found.get();
         Optional<CompiledClass> constants = type.constants();
         if (constants.isPresent() && !rules.isAccessible(constants.get()))

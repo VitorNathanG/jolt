@@ -21,8 +21,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Which records can receive the configuration, and what the model has about them. */
 class ConfigurationRecordTest {
-    private static final String TYPES = "a setting must be a String, boolean, int, long, double, Duration, Path, URI or"
-            + " enum, or a List or Optional of one of these";
+    private static final String TYPES = "a setting must be a String, boolean, int, long, double, Duration, Path, URI,"
+            + " UUID or enum, or a List or Optional of one of these";
 
     @TempDir
     private Path directory;

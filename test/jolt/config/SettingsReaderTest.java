@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 import jolt.spi.Setting;
 import jolt.spi.Setting.Basic;
@@ -47,6 +48,7 @@ class SettingsReaderTest {
                 Arguments.of(Basic.DURATION, "PT10S", Duration.ofSeconds(10)),
                 Arguments.of(Basic.PATH, " /a/b ", Path.of("/a/b")),
                 Arguments.of(Basic.URI, "http://a/b?c", URI.create("http://a/b?c")),
+                Arguments.of(Basic.UUID, " 0000000A-000b-000c-000d-00000000000E ", new UUID(0xA000B000CL, 0xD00000000000EL)),
                 Arguments.of(MODE, " SAFE ", Mode.SAFE));
     }
 
@@ -69,6 +71,8 @@ class SettingsReaderTest {
                 Arguments.of(Basic.DURATION, "10s", "Duration"),
                 Arguments.of(Basic.PATH, "a\0b", "Path"),
                 Arguments.of(Basic.URI, "http://a b", "URI"),
+                Arguments.of(Basic.UUID, "a", "UUID"),
+                Arguments.of(Basic.UUID, "000000a-0000b-000c-000d-00000000000e", "UUID"),
                 Arguments.of(MODE, "safe", "app.Mode"),
                 Arguments.of(MODE, " ", "app.Mode"));
     }

@@ -2,7 +2,6 @@ package jolt.config;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
@@ -10,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Stream;
 import jolt.spi.Setting;
 import jolt.spi.Setting.Basic;
@@ -102,8 +102,10 @@ public final class SettingConverter {
                 case DURATION -> Optional.of(Duration.parse(text));
                 case PATH -> Optional.of(Path.of(text));
                 case URI -> Optional.of(new URI(text));
+                // The parser also accepts groups of other lengths.
+                case UUID -> Optional.of(UUID.fromString(text)).filter(id -> id.toString().equalsIgnoreCase(text));
             };
-        } catch (NumberFormatException | DateTimeParseException | InvalidPathException | URISyntaxException e) {
+        } catch (IllegalArgumentException | DateTimeParseException | URISyntaxException e) {
             return Optional.empty();
         }
     }
