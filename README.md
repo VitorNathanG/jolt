@@ -362,7 +362,9 @@ lower layers untouched. Kept resources are objects of the JDK, so they belong to
 whose type arguments name application classes lives at most as long as their layers.
 
 Services, controllers and kept resources that implement `AutoCloseable` are closed when a reload has
-replaced them and no request uses them any more, and at the end of the process.
+replaced them and no request uses them any more, and at the end of the process. If several replaced versions of a
+module stay in memory, for example because of a thread that was not stopped, the log
+[names the module](docs/USAGE.md#replaced-modules-in-memory).
 
 ## Deterministic demonstration
 

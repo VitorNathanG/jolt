@@ -11,6 +11,7 @@ import jolt.spi.Settings;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
@@ -42,6 +43,14 @@ public final class ModuleLayers {
     public SequencedMap<String, Object> objectsInCreationOrder() { return application.objectsInCreationOrder(); }
     /** The same without the objects that the other layers have too. */
     public SequencedMap<String, Object> objectsWithout(ModuleLayers other) { return application.objectsWithout(other.application); }
+    /** The classloaders by their modules that the other layers do not have. */
+    public Map<String, WeakReference<ClassLoader>> loadersWithout(ModuleLayers other) {
+        Map<String, WeakReference<ClassLoader>> without = new HashMap<>();
+        loaders.forEach((module, loader) -> {
+            if (other.loaders.get(module) != loader) without.put(module, new WeakReference<>(loader));
+        });
+        return without;
+    }
     public Path initialOutputOf(String module) { return outputRoot.resolve(module); }
     public CompiledModule compiledOf(String module) { return compiled.get(module); }
     public Path outputOf(String module) { return compiled.get(module).output(); }

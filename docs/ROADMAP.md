@@ -55,12 +55,10 @@ preserves the consumer when that is recreated. With `@Direct`, whose name is
 provisional, it receives the implementation itself and is recreated with it. A
 release always passes the implementation itself.
 
-### Caches and classloaders
+### Caches
 
 - [ ] Add a cache with limits of size and age, which can be the result of a `@Kept`
   method. The maps of the JDK have no such limits.
-- [ ] Warn when the classloader of a replaced module is not freed, for example
-  because a kept resource holds a listener from it.
 
 ### Third-party libraries
 

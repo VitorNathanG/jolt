@@ -266,6 +266,7 @@ class ConcurrentRequestTest extends EngineTest {
         result(shortRequests);
         assertEquals(reloads, published.size(), log::toString);
         awaitClosings(reloads);
+        assertTrue(log.stream().noneMatch(line -> line.startsWith(ReplacedModuleInMemoryTest.PREFIX)), log::toString);
         assertEquals(List.of(reloads, reloads), application.use(view -> view.get("ports.Both").get()));
     }
 

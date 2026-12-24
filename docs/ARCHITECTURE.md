@@ -533,6 +533,26 @@ implementation and preserve its consumer, which is then older and still must be 
 group, earlier versions first. It waits up to 2 of the 4 seconds for groups that are already being closed, because their
 objects can use its own.
 
+#### Replaced classloaders
+
+Publication also notes the classloaders that the new version does not have, with weak references. They are released together with
+the objects of their version. [`ReplacedLoaders`](../src/jolt/reload/ReplacedLoaders.java) decides which modules to report:
+
+- A check is due when a module has three released classloaders in memory that no earlier check has noted. One without a result counts
+  as an earlier one. The closing thread runs it when no group waits, without the lock. If there is nothing to close, a thread is started only for a due check. If the
+  JVM cannot create it, the check stays due, and the next version without requests tries again.
+- It requests one collection. If the number of a module is at least three and higher than in the previous check, it waits 100 ms and requests
+  a second one. The first can still find a reload, request or closing that has just ended, and only starts the actions of
+  a `Cleaner`.
+- Before each collection, [`ClassUnloading`](../src/jolt/reload/ClassUnloading.java) creates an unreachable classloader with
+  a class. If the collection does not free it, the check has no result. Options of the JVM can keep all classes, or free
+  only other objects.
+- After the end of the engine has begun, no check starts. A running one tests this before the second collection and before it logs.
+
+Without the collection, a classloader in memory would prove nothing, because the JVM rarely frees them. A check for every
+reload would pause requests each time. The imports of a module do not tell whether it is the cause, because objects refer to others in both
+directions through references and lists.
+
 ### 5.3 Components
 
 A component turns the objects of an application into a view that others use. The web
@@ -714,7 +734,8 @@ a limit on its size or on the time that it takes to arrive.
 Requests do not wait for reloads. Each one takes a lock for a moment when it starts and when it ends, reads one snapshot from
 [`ReloadEngine`](../src/jolt/reload/ReloadEngine.java) and uses its router and its version of the
 objects until it ends, while reloads compile, create objects and publish. Of the steps of a reload, only
-the replacement of methods in place pauses them, for a moment.
+the replacement of methods in place pauses them, for a moment. The collections of a check for
+[replaced classloaders](#replaced-classloaders) pause them too.
 
 `HttpHost.stop` lets running requests finish within a limit. The server of the JDK then refuses new connections, but still accepts
 requests on open ones, which get `503`. `HttpHost` counts the requests itself, because the JDK waits for the whole limit
@@ -862,7 +883,8 @@ For any other change:
 8. Create the objects, configuration records first and then resources, and let the component build its view from them.
 9. Seal the candidate container. Keep the present targets of references and lists in the previous version for its requests,
    switch those of preserved objects to the new implementations, and atomically publish the complete snapshot.
-10. Close the replaced objects once no request can use them. The reload does not wait for that.
+10. Release the replaced classloaders and close the replaced objects once no request can use them. The reload waits neither for that
+    nor for a [check of the classloaders](#replaced-classloaders).
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
@@ -1086,6 +1108,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ApplicationVersions` | Publication, requests of each version, and when to close replaced objects |
+| `ReplacedLoaders` / `ClassUnloading` | Report of modules whose replaced classloaders stay in memory, and the collection for it |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
 | `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
 | `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
@@ -1223,7 +1246,8 @@ Change detection and reloads have these limits:
   the same reload, the dependents of all of them, and the modules that use one of
   their objects, or a resource that is opened again, directly, with their own dependents.
 - Objects that a removed module registered inside a preserved module stay
-  reachable through it, also after they are closed.
+  reachable through it, also after they are closed. A report needs three versions of one module in memory and cannot name the
+  cause. Classloaders of rejected reloads are not counted.
 - Only requests delay the closing of replaced objects, not other threads that use them. A request that never ends
   delays all later closing and keeps the replaced closeable objects in memory.
 - A file written slowly in several nonempty parts can be read midway, and an

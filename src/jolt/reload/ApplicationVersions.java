@@ -2,10 +2,12 @@ package jolt.reload;
 
 import jolt.lifecycle.ClosingGroup;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.SequencedMap;
@@ -13,15 +15,17 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Publishes the states of an application and closes the objects that no version uses any more. The lock is only held for
- * short steps, never while application code runs.
+ * Publishes the states of an application, closes the objects that no version uses any more, and reports modules whose
+ * classloaders stay in memory then. The lock is only held for short steps, never while application code runs.
  */
 final class ApplicationVersions<V> {
     /** The requests of one set of objects, which several states can share. */
     static final class Version {
         private int requests;
-        /** What the next version does not contain, once there is one. */
+        /** The objects that the next version does not contain, once there is one. */
         private ClosingGroup replaced;
+        /** The classloaders that it does not contain, by their modules. */
+        private Map<String, WeakReference<ClassLoader>> replacedLoaders;
     }
 
     private final Consumer<String> log;
@@ -33,13 +37,16 @@ final class ApplicationVersions<V> {
     private final Queue<ClosingGroup> free = new ArrayDeque<>();
     /** Groups that have started and are within their limit. */
     private final Set<ClosingGroup> started = new LinkedHashSet<>();
-    /** Whether a thread closes the free groups. */
+    /** The classloaders that no request uses. */
+    private final ReplacedLoaders loaders;
+    /** Whether a thread closes the free groups and checks the classloaders. */
     private boolean closing;
     private volatile boolean ended;
 
     ApplicationVersions(ActiveState<V> initial, Consumer<String> log) {
         this.current = initial;
         this.log = log;
+        this.loaders = new ReplacedLoaders(ClassUnloading::request, this::ended, log);
     }
 
     ActiveState<V> current() { return current; }
@@ -78,12 +85,14 @@ final class ApplicationVersions<V> {
     void replace(ActiveState<V> state) {
         ActiveState<V> previous = current;
         ClosingGroup replaced = ClosingGroup.of(previous.layers().objectsWithout(state.layers()), log);
+        Map<String, WeakReference<ClassLoader>> replacedLoaders = previous.layers().loadersWithout(state.layers());
         boolean startClosing;
         synchronized (lock) {
             requireNotEnded();
             state.layers().replace(previous.layers());
             current = state;
             previous.version().replaced = replaced;
+            previous.version().replacedLoaders = replacedLoaders;
             retired.add(previous.version());
             startClosing = collectFree();
         }
@@ -130,14 +139,17 @@ final class ApplicationVersions<V> {
 
     /**
      * An object can belong to several versions, so a version waits for all earlier ones, also if they have nothing to close.
-     * Returns whether a thread must be started that closes the free groups.
+     * Returns whether a thread must be started that closes the free groups or checks the classloaders.
      */
     private boolean collectFree() {
+        boolean released = false;
         while (!retired.isEmpty() && retired.element().requests == 0) {
-            ClosingGroup group = retired.remove().replaced;
-            if (!group.isEmpty()) free.add(group);
+            Version version = retired.remove();
+            if (!version.replaced.isEmpty()) free.add(version.replaced);
+            loaders.release(version.replacedLoaders);
+            released = true;
         }
-        if (closing || free.isEmpty()) return false;
+        if (closing || free.isEmpty() && !(released && loaders.isDue())) return false;
         closing = true;
         return true;
     }
@@ -147,32 +159,55 @@ final class ApplicationVersions<V> {
             Thread.ofPlatform().daemon().name("jolt-close-replaced").inheritInheritableThreadLocals(false)
                     .start(this::closeFree);
         } catch (Throwable failure) {
-            allowClosing();
-            throw failure;
+            // Without a check, only a report is missing.
+            if (allowClosing()) throw failure;
         }
     }
 
     private void closeFree() {
         try {
-            for (Optional<ClosingGroup> group = startFree(); group.isPresent(); group = startFree()) close(group.get());
+            do closeGroups(); while (checkLoaders());
         } catch (Throwable failure) {
             allowClosing();
             throw failure;
         }
     }
 
-    /** Marks the next free group as started. Without one, the calling thread must end. */
+    /** A separate method, because its local variables could keep replaced objects reachable during a check. */
+    private void closeGroups() {
+        for (Optional<ClosingGroup> group = startFree(); group.isPresent(); group = startFree()) close(group.get());
+    }
+
+    /** Checks the classloaders if that is due and no group waits. If nothing was left to do, the calling thread must end. */
+    private boolean checkLoaders() {
+        synchronized (lock) {
+            if (!free.isEmpty()) return true;
+            closing = !ended && loaders.isDue();
+            if (!closing) return false;
+            loaders.note();
+        }
+        loaders.check();
+        return true;
+    }
+
+    /** Marks the next free group as started. */
     private Optional<ClosingGroup> startFree() {
         synchronized (lock) {
             Optional<ClosingGroup> group = Optional.ofNullable(free.poll());
-            group.ifPresentOrElse(started::add, () -> closing = false);
+            group.ifPresent(started::add);
             return group;
         }
     }
 
-    /** Lets the next free group start another thread. This one failed, for example because the JVM can create no more. */
-    private void allowClosing() {
-        synchronized (lock) { closing = false; }
+    /**
+     * Lets the next free group start another thread. This one failed, for example because the JVM can create no more. Returns
+     * whether groups wait.
+     */
+    private boolean allowClosing() {
+        synchronized (lock) {
+            closing = false;
+            return !free.isEmpty();
+        }
     }
 
     /** Closes a group that is marked as started. After the end of the application, only that reports it. */

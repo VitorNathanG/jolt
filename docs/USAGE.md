@@ -351,6 +351,8 @@ These rules apply to reloads:
   before it. A reload and other requests do not wait for that. A request that never ends delays all later closing.
 - Only requests delay the closing. A thread, executor or `CompletableFuture` that a request or an object started can still
   call a closed object. End such work in `close`.
+- An object that anything still refers to stays in memory after `close`, with all classes of its module. Jolt [reports](#replaced-modules-in-memory)
+  that if it repeats.
 - If a reload is rejected, it waits for `close`, so that the next attempt can open the same resources.
 - The new object is created before the old one is closed. If both need the same port or file lock, the new
   constructor fails, and every reload that recreates the object is rejected.
@@ -453,7 +455,8 @@ such as one of the file with its method, replace a map of either kind.
 - Every application object that can be reached from an entry must have a class in a module that the type names, or in one
   below it. `Object`, types without their type arguments, unbounded wildcards, and interfaces or superclasses can hide a class of
   another module, as type arguments and as types of fields. If that module is recreated, the map keeps the old objects: they run
-  old code, a cast to the new class fails, and `instanceof` is false. Jolt does not detect this. Prefer records whose fields have JDK types, records or enums.
+  old code, a cast to the new class fails, and `instanceof` is false. Jolt does not reject this, but
+  [reports](#replaced-modules-in-memory) it if several versions of the module stay in memory. Prefer records whose fields have JDK types, records or enums.
 - The same applies to a comparator, a lambda or a subclass inside of the resource, such as the usual
   `Collections.synchronizedMap(new LinkedHashMap<>() { ... })` that removes its eldest entry. Jolt checks only the class of the
   outer object.
@@ -467,7 +470,8 @@ such as one of the file with its method, replace a map of either kind.
 ### Tasks and listeners
 
 A kept resource outlives the services that use it. A service that gives it a task, a listener or a callback must
-remove that in `close`. Otherwise old code continues beside the new one:
+remove that in `close`. Otherwise old code continues beside the new one, and its module
+[stays in memory](#replaced-modules-in-memory):
 
 ```java
 public final class SchedulerResource {
@@ -835,6 +839,49 @@ the implementations behind the references and lists of its objects, stay the sam
 - The constructors of a reload run at the same time as requests. An object that a constructor registers in a surviving
   one can be called before the new version is published, and also if the reload is then rejected, when it is
   [closed](#release-resources).
+
+### Replaced modules in memory
+
+The classes and objects of a replaced module are freed only if nothing refers to them any more. If several versions of a
+module stay in memory, Jolt logs:
+
+```text
+ERROR replaced versions of modules are still in memory: mail (3 versions), pool (6 versions). Something still refers to them, not necessarily in these modules: for example a running thread, or a listener or an entry in a kept resource or in a module that was not recreated. End or remove it in close, or do not store it there. Then restart Jolt to free them
+```
+
+Not every module in the line has a mistake: an old object also keeps the old objects of other modules that it uses, and
+an old class those of lower modules.
+
+To find the cause:
+
+- Look at `close` in the services of these modules. Frequent causes are threads that a service does not stop, listeners and tasks
+  that it does not remove, entries in an object or a static field of a module that was not recreated, or in a
+  [kept cache](#caches) whose type does not name their class, thread locals
+  in the threads of a kept executor, and registrations in the JDK, such as shutdown hooks.
+- `jcmd <pid> Thread.dump_to_file <file>` writes all threads to a file. Look for those that a service did not stop. Idle threads of
+  an executor show no class of the application there. `Thread.print` lacks the virtual threads.
+- `jcmd <pid> GC.heap_dump <file>` writes the memory to a file for a tool such as VisualVM. Look for the objects of the class
+  `jolt.runtime.ModuleLoader` whose name is `jolt-` and the module. Jolt itself refers to the running one. For an old one, the path to a root of the garbage
+  collection without weak and soft references shows the cause. The file contains all values in memory, also passwords.
+- Give `jcmd` an absolute file name that does not exist yet.
+
+To confirm a fix, first find steps that cause the line after a restart. Recreate the modules of the line at least six times, for example
+by changing the initial value of a field that is not static, and use the application in between as before. The log names
+recreated modules after `dropped=`. Then apply the fix, restart Jolt and repeat the same steps. The line must stay away, also some
+seconds after the last request and the last `closed:` line. If the steps did not cause it before the fix, its absence proves nothing.
+
+Costs and limits of this report:
+
+- When three more replaced versions of a module are not freed yet, Jolt asks the JVM for a garbage collection, and for a second one if there
+  seems to be something to report. Each one pauses all requests: for about 5 to 30 ms with up to 200 MB of objects and up to 270 ms with 1.8 GB, measured on a computer with 10
+  processors. It takes longer with fewer.
+- Usually the line appears when three to five versions of a module are in memory, and again when the number rises. It appears later after a long request,
+  slow closing or a collection that freed no classes, or if an earlier check counted versions that have been freed since then. A request that never ends prevents it for all later versions.
+- One or two versions are not reported. Neither are threads that refer to nothing of the module, such as idle ones of an executor.
+- Work that has not ended yet, cleanup that needs more than two collections, a soft reference of the JVM, or an attached debugger can cause
+  the line too.
+- Jolt does not count the versions of rejected reloads. One that stays in memory also keeps the lower modules that it used.
+- With `-XX:+DisableExplicitGC`, `-XX:+ExplicitGCInvokesConcurrent` or `-Xnoclassgc`, Jolt reports nothing.
 
 ## End Of The Process
 
