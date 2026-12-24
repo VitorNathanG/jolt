@@ -23,6 +23,7 @@ final class PositionReader {
             case CompiledMethod method -> placeIn(method, MethodPlaces::name);
             case CompiledParameter parameter ->
                     placeIn(parameter.method(), method -> method.parameterName(parameter.index()));
+            case CompiledComponent component -> placesOf(component.owner()).component(component.name());
         });
     }
 

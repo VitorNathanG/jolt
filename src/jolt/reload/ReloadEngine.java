@@ -5,6 +5,10 @@ import jolt.compile.CompiledModule;
 import jolt.compile.Directories;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
+import jolt.config.ConfigurationException;
+import jolt.config.SettingSources;
+import jolt.config.SettingsReader;
+import jolt.config.UnreadableFileException;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.model.WiringException;
@@ -34,6 +38,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Coordinates initial activation and atomic DAG-scoped reload transactions.
@@ -57,28 +62,33 @@ public final class ReloadEngine<V> {
     private final ModuleCompiler compiler;
     private final ClassRedefiner redefiner;
     private final Function<ApplicationObjects, V> component;
+    private final Consumer<SettingSources> published;
     private final Consumer<String> log;
+    private final UnreadKeys unreadKeys;
     /** Also contains edits that were not applied. */
     private ApplicationSources lastRead = ApplicationSources.none();
     private final AtomicReference<ActiveState<V>> active;
 
     /**
      * The component builds a view for each version whose objects are recreated. It must not call methods of the
-     * application: their references still lead to the previous version, and a replacement in place keeps the view.
+     * application: their references still lead to the previous version, and a replacement in place keeps the view. The
+     * other consumer gets the settings that a reload publishes.
      */
-    public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
-                        Function<ApplicationObjects, V> component, Consumer<String> log) {
+    public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar, SettingSources settings,
+                        Function<ApplicationObjects, V> component, Consumer<SettingSources> published, Consumer<String> log) {
         this.sourceRoot = sourceRoot;
         this.outputRoot = outputRoot;
         this.stagingRoot = stagingRoot;
         this.compiler = ModuleCompiler.forDevelopment(frameworkJar);
         this.redefiner = new ClassRedefiner();
         this.component = component;
+        this.published = published;
         this.log = log;
+        this.unreadKeys = new UnreadKeys(log);
         ModuleLayers emptyLayers = new ModuleLayers(outputRoot);
         emptyLayers.seal();
         this.active = new AtomicReference<>(
-                new ActiveState<>(ApplicationGraph.empty(), emptyLayers, Optional.empty()));
+                new ActiveState<>(ApplicationGraph.empty(), emptyLayers, settings, Optional.empty()));
     }
 
     public boolean hotSwapAvailable() { return redefiner.available(); }
@@ -99,14 +109,17 @@ public final class ReloadEngine<V> {
             requireNone(result.errors());
             initialLayers.record(moduleName, new CompiledModule(output, ModuleFingerprint.of(output), modelIn(result)));
         }
-        ObjectGraph objects = resolveInitial(
-                discovered.order().stream().map(module -> initialLayers.compiledOf(module).model()).toList());
+        List<ModuleModel> models =
+                discovered.order().stream().map(module -> initialLayers.compiledOf(module).model()).toList();
+        ObjectGraph objects = resolveInitial(models);
         for (String moduleName : discovered.order())
             initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
-        initialLayers.createObjects(objects);
+        SettingSources settings = active.get().settings();
+        unreadKeys.check(settings, models, Set.of());
+        initialLayers.createObjects(objects, new SettingsReader(settings, _ -> {}));
         V view = component.apply(initialLayers.objects());
         initialLayers.seal();
-        active.set(new ActiveState<>(discovered, initialLayers, Optional.of(view)));
+        active.set(new ActiveState<>(discovered, initialLayers, settings, Optional.of(view)));
     }
 
     /** Calls with the view of the running application, which no reload replaces during the call. */
@@ -118,16 +131,18 @@ public final class ReloadEngine<V> {
     }
 
     /**
-     * Applies the differences between the sources on disk and the running application, except edits to modules that do
-     * not compile, cannot be parsed, or whose packages are missing or reserved, or changes nothing. Fails when the
-     * sources cannot be read, in which case the caller can try again.
+     * Applies the differences between the sources and the configuration file on disk and the running application, except
+     * edits to modules that do not compile, cannot be parsed, or whose packages are missing or reserved, or changes nothing.
+     * Fails when a file cannot be read, in which case the caller can try again.
      */
     public void reload() throws IOException {
         ReloadProfile profile = new ReloadProfile();
         synchronized (lock) {
-            Optional<ApplicationSources> sources = readSources(profile);
+            Optional<SettingSources> settings = readSettings(profile);
+            Optional<ApplicationSources> sources = settings.isPresent() ? readSources(profile) : Optional.empty();
             try {
-                if (sources.isPresent()) apply(sources.get(), profile);
+                if (sources.isPresent()) apply(sources.get(), settings.get(), profile);
+                if (settings.isPresent() && active.get().settings() == settings.get()) published.accept(settings.get());
             } catch (SourceGraph.RootException e) {
                 rejectGraph(e, "root-rejected", profile);
             } catch (SourceGraph.ConflictException e) {
@@ -138,6 +153,8 @@ public final class ReloadEngine<V> {
                 profile.outcome("wiring-rejected");
                 logErrors(e);
                 log.accept(ABORTED);
+            } catch (RejectedSettingsException e) {
+                rejectSettings(e.lines, profile);
             } catch (VirtualMachineError e) {
                 if (!(e instanceof StackOverflowError)) throw e;
                 reject(e, profile);
@@ -147,6 +164,29 @@ public final class ReloadEngine<V> {
                 log.accept(profile.summary());
             }
         }
+    }
+
+    /** The settings of a candidate are not valid. */
+    private static final class RejectedSettingsException extends Exception {
+        private static final long serialVersionUID = 1;
+        private final transient List<String> lines;
+
+        private RejectedSettingsException(List<String> lines) { this.lines = lines; }
+    }
+
+    /** The caller logs the description of this exception. */
+    private static final class UnreadableSettingsException extends IOException {
+        private static final long serialVersionUID = 1;
+
+        private UnreadableSettingsException(UnreadableFileException cause) { super(cause.lines().getFirst()); }
+
+        @Override public String toString() { return getMessage(); }
+    }
+
+    private void rejectSettings(List<String> errors, ReloadProfile profile) {
+        profile.outcome("configuration-rejected");
+        errors.forEach(log);
+        log.accept(ABORTED);
     }
 
     private void rejectGraph(RuntimeException reason, String outcome, ReloadProfile profile) {
@@ -168,6 +208,21 @@ public final class ReloadEngine<V> {
         }
     }
 
+    /** Returns nothing when the configuration file cannot be used. */
+    private Optional<SettingSources> readSettings(ReloadProfile profile) throws IOException {
+        long phase = System.nanoTime();
+        try {
+            return Optional.of(active.get().settings().readAgain());
+        } catch (UnreadableFileException e) {
+            throw new UnreadableSettingsException(e);
+        } catch (ConfigurationException e) {
+            rejectSettings(e.lines(), profile);
+            return Optional.empty();
+        } finally {
+            profile.scannedSince(phase);
+        }
+    }
+
     /** Returns nothing when a source is not valid text. */
     private Optional<ApplicationSources> readSources(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
@@ -183,40 +238,41 @@ public final class ReloadEngine<V> {
         }
     }
 
-    private void apply(ApplicationSources sources, ReloadProfile profile) throws Throwable {
+    private void apply(ApplicationSources sources, SettingSources settings, ReloadProfile profile) throws Throwable {
         sources.requireOnlyModules();
         ActiveState<V> current = active.get();
+        boolean settingsChanged = settings.fileDiffersFrom(current.settings());
         Map<String, List<String>> sourceErrors = timedScan(sources::sourceErrors, profile);
         Set<String> pending = new TreeSet<>(sourceErrors.keySet());
         if (!pending.isEmpty()) {
-            logChanges(sources.filesChangedFrom(current.graph()));
+            logChanges(sources.filesChangedFrom(current.graph()), settings, settingsChanged);
             sourceErrors.values().forEach(errors -> errors.forEach(log));
         }
         ApplicationGraph candidate = timedScan(sources.withoutEditsTo(pending, current.graph())::graph, profile);
         SourceChanges changes = current.graph().changesTo(candidate);
         if (pending.isEmpty()) {
-            if (changes.isEmpty()) {
+            if (changes.isEmpty() && !settingsChanged) {
                 profile.outcome("no-change");
                 log.accept("sources match the running application");
                 return;
             }
-            logChanges(changes.files());
+            logChanges(changes.files(), settings, settingsChanged);
         }
 
         Map<String, CompiledModule> staged = new HashMap<>();
         while (!changes.isEmpty()) {
-            Optional<String> uncompilable = tryApply(current, candidate, changes, staged, profile);
+            Optional<String> uncompilable =
+                    tryApply(new Candidate<>(current, candidate, changes, settings, pending), staged, profile);
             if (uncompilable.isEmpty()) {
-                if (!pending.isEmpty())
-                    log.accept("pending: " + pending + " did not compile — other edits were applied without "
-                            + (pending.size() == 1 ? "it" : "them"));
+                logPending(pending);
                 return;
             }
             String module = uncompilable.get();
             if (!candidate.edits(module, current.graph())) {
                 if (pending.contains(module))
                     log.accept("the running version of [" + module + "] does not compile with the other edits");
-                break;
+                abortCompilation(profile);
+                return;
             }
             pending.add(module);
             ApplicationGraph remaining = candidate.withoutEditsTo(module, current.graph());
@@ -224,8 +280,37 @@ public final class ReloadEngine<V> {
             candidate = remaining;
             changes = current.graph().changesTo(candidate);
         }
+        applySettings(new Candidate<>(current, candidate, changes, settings, pending), profile);
+    }
+
+    /** Applies the settings to the running sources, because no edit of a source can be applied. */
+    private void applySettings(Candidate<V> candidate, ReloadProfile profile) throws Throwable {
+        ActiveState<V> current = candidate.current();
+        List<ModuleModel> models = candidate.models(Map.of());
+        if (!candidate.changedSettings(models).isEmpty()) {
+            applyTierTwo(candidate, List.of(), Map.of(), profile);
+            logPending(candidate.held());
+            return;
+        }
+        unreadKeys.check(candidate.settings(), models, candidate.held());
+        active.set(new ActiveState<>(current.graph(), current.layers(), candidate.settings(), current.view()));
+        if (candidate.held().isEmpty()) {
+            profile.outcome("no-change");
+            log.accept("no record of the running application has a changed value");
+        } else {
+            abortCompilation(profile);
+        }
+    }
+
+    private void abortCompilation(ReloadProfile profile) {
         profile.outcome("compile-error");
         log.accept(ABORTED);
+    }
+
+    private void logPending(Set<String> pending) {
+        if (!pending.isEmpty())
+            log.accept("pending: " + pending + " did not compile — other edits were applied without "
+                    + (pending.size() == 1 ? "it" : "them"));
     }
 
     /**
@@ -250,13 +335,17 @@ public final class ReloadEngine<V> {
         }
     }
 
-    private void logChanges(Set<Path> files) {
-        log.accept("change detected: " + files.stream().sorted().map(sourceRoot::relativize).toList());
+    private void logChanges(Set<Path> files, SettingSources settings, boolean settingsChanged) {
+        log.accept("change detected: " + Stream.concat(files.stream().sorted().map(sourceRoot::relativize),
+                settingsChanged ? Stream.of(settings.file().toAbsolutePath()) : Stream.empty()).toList());
     }
 
     /** Applies the changes, or changes nothing and returns the first module that does not compile. */
-    private Optional<String> tryApply(ActiveState<V> current, ApplicationGraph candidate, SourceChanges changes,
-                                      Map<String, CompiledModule> staged, ReloadProfile profile) throws Throwable {
+    private Optional<String> tryApply(Candidate<V> attempt, Map<String, CompiledModule> staged, ReloadProfile profile)
+            throws Throwable {
+        ActiveState<V> current = attempt.current();
+        ApplicationGraph candidate = attempt.graph();
+        SourceChanges changes = attempt.changes();
         List<String> changed = candidate.order().stream().filter(changes.changed()::contains).toList();
         boolean compatible = redefiner.available() && candidate.sameStructureAs(current.graph());
         for (String module : changed) {
@@ -264,8 +353,9 @@ public final class ReloadEngine<V> {
             if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
             compatible = staged.get(module).fingerprint().equals(current.layers().compiledOf(module).fingerprint());
         }
-        if (compatible) {
-            applyTierOne(current, candidate, changed, staged, profile);
+        if (compatible && attempt.changedSettings(attempt.models(staged)).isEmpty()) {
+            unreadKeys.check(attempt.settings(), attempt.models(staged), attempt.held());
+            applyTierOne(attempt, changed, staged, profile);
             return Optional.empty();
         }
 
@@ -274,7 +364,8 @@ public final class ReloadEngine<V> {
         List<String> rebuildOrder = candidate.order().stream().filter(affected::contains).toList();
         for (String module : rebuildOrder)
             if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
-        applyTierTwo(current, candidate, changes, rebuildOrder, staged, profile);
+        staged.keySet().retainAll(rebuildOrder);
+        applyTierTwo(attempt, rebuildOrder, staged, profile);
         return Optional.empty();
     }
 
@@ -303,8 +394,9 @@ public final class ReloadEngine<V> {
         return true;
     }
 
-    private void applyTierOne(ActiveState<V> current, ApplicationGraph candidate, List<String> changed,
-                              Map<String, CompiledModule> staged, ReloadProfile profile) throws Exception {
+    private void applyTierOne(Candidate<V> attempt, List<String> changed, Map<String, CompiledModule> staged,
+                              ReloadProfile profile) throws Exception {
+        ActiveState<V> current = attempt.current();
         long phase = System.nanoTime();
         Map<String, CompiledModule> promoted = new LinkedHashMap<>();
         List<String> redefined;
@@ -312,7 +404,8 @@ public final class ReloadEngine<V> {
         try {
             for (String module : changed) promoted.put(module, promote(staged.get(module), module));
             ModuleLayers updatedLayers = current.layers().withCompiled(promoted);
-            ActiveState<V> updated = new ActiveState<>(candidate, updatedLayers, current.view());
+            ActiveState<V> updated =
+                    new ActiveState<>(attempt.graph(), updatedLayers, attempt.settings(), current.view());
             redefined = redefiner.redefine(promoted.keySet(), current.layers(), updatedLayers);
             active.set(updated);
             committed = true;
@@ -325,24 +418,31 @@ public final class ReloadEngine<V> {
                 + " in-place (compatible change) — nothing dropped, all instances and state survive");
     }
 
-    private void applyTierTwo(ActiveState<V> current, ApplicationGraph candidate, SourceChanges changes,
-                              List<String> rebuildOrder, Map<String, CompiledModule> staged, ReloadProfile profile)
-            throws Throwable {
+    /** The staged modules are those of the rebuild order. */
+    private void applyTierTwo(Candidate<V> attempt, List<String> rebuildOrder, Map<String, CompiledModule> staged,
+                              ReloadProfile profile) throws Throwable {
         long phase = System.nanoTime();
+        ActiveState<V> current = attempt.current();
+        ApplicationGraph candidate = attempt.graph();
         Map<String, CompiledModule> promoted = new HashMap<>();
-        Set<String> recreated = new TreeSet<>(rebuildOrder);
-        ObjectGraph objects = new ObjectGraph(candidate.order().stream()
-                .map(module -> recreated.contains(module) ? staged.get(module) : current.layers().compiledOf(module))
-                .map(CompiledModule::model).toList());
+        List<ModuleModel> models = attempt.models(staged);
+        ObjectGraph objects = new ObjectGraph(models);
+        unreadKeys.check(attempt.settings(), models, attempt.held());
+        ChangedSettings changedSettings = attempt.changedSettings(models);
+        Set<String> selected = new HashSet<>(rebuildOrder);
+        selected.addAll(changedSettings.modules());
+        selected.addAll(candidate.dependentsOf(changedSettings.modules()));
+        Set<String> recreated = new TreeSet<>(selected);
         addDirectConsumers(recreated, objects.directDependencies(), candidate);
         boolean committed = false;
         try {
             for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));
             ModuleLayers candidateLayers = load(recreated, current, candidate, promoted);
-            candidateLayers.createObjects(objects);
+            createObjects(candidateLayers, objects, attempt, models);
             V view = component.apply(candidateLayers.objects());
             candidateLayers.seal();
-            ActiveState<V> updated = new ActiveState<>(candidate, candidateLayers, Optional.of(view));
+            ActiveState<V> updated =
+                    new ActiveState<>(candidate, candidateLayers, attempt.settings(), Optional.of(view));
             candidateLayers.switchReferences();
             active.set(updated);
             committed = true;
@@ -355,13 +455,24 @@ public final class ReloadEngine<V> {
         profile.outcome("tier-2");
         List<String> dropped = candidate.order().stream().filter(recreated::contains).toList();
         List<String> preserved = candidate.order().stream().filter(module -> !recreated.contains(module)).toList();
-        log.accept("tier 2: changes in " + changes.changed() + " — dropped=" + dropped
+        log.accept("tier 2: changes in " + attempt.changes().changed() + " — dropped=" + dropped
                 + " (loaders, instances, state), preserved=" + preserved
                 + (preserved.isEmpty() ? "" : " (their state survives untouched)")
-                + (changes.removed().isEmpty() ? "" : ", removed=" + changes.removed()));
+                + (attempt.changes().removed().isEmpty() ? "" : ", removed=" + attempt.changes().removed()));
+        if (!changedSettings.isEmpty()) log.accept("recreated for changed settings: " + changedSettings);
         Set<String> added = new TreeSet<>(recreated);
-        rebuildOrder.forEach(added::remove);
+        added.removeAll(selected);
         if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);
+    }
+
+    private static void createObjects(ModuleLayers layers, ObjectGraph objects, Candidate<?> attempt,
+                                      List<ModuleModel> models) throws Throwable {
+        try {
+            layers.createObjects(objects, new SettingsReader(attempt.settings(), _ -> {}));
+        } catch (ConfigurationException e) {
+            throw new RejectedSettingsException(e.errors().stream()
+                    .map(error -> error.line() + attempt.heldOwnerOf(error.record(), models)).toList());
+        }
     }
 
     /** Loads the recreated modules above the preserved ones. Those that were not compiled use their running outputs. */

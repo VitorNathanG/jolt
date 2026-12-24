@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /** A Java process, which ends at the latest when it is closed. */
 final class JavaProcess implements AutoCloseable {
@@ -32,6 +34,11 @@ final class JavaProcess implements AutoCloseable {
 
     /** Starts java in a directory, with a value for JOLT_HTTP_PORT. */
     static JavaProcess start(Path directory, String port, List<String> arguments) throws IOException {
+        return start(directory, Map.of("JOLT_HTTP_PORT", port), arguments);
+    }
+
+    /** Starts java in a directory, with the variables of this process except the settings of Jolt, and the given ones. */
+    static JavaProcess start(Path directory, Map<String, String> variables, List<String> arguments) throws IOException {
         Path logs = Files.createTempDirectory("jolt-process-");
         Path output = Files.createFile(logs.resolve("output.txt"));
         Path errors = Files.createFile(logs.resolve("errors.txt"));
@@ -41,9 +48,12 @@ final class JavaProcess implements AutoCloseable {
         command.addAll(arguments);
         ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(directory.toFile()).redirectOutput(output.toFile()).redirectError(errors.toFile());
-        builder.environment().put("JOLT_HTTP_PORT", port);
+        builder.environment().keySet().removeIf(name -> name.startsWith("JOLT_"));
         // Java reports the use of these on the error output.
         builder.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"));
+        // The JVM decodes variables and arguments with the encoding of the locale.
+        builder.environment().put("LC_ALL", System.getProperty("os.name").startsWith("Mac") ? "en_US.UTF-8" : "C.UTF-8");
+        builder.environment().putAll(variables);
         return new JavaProcess(builder.start(), output, errors);
     }
 
@@ -51,9 +61,11 @@ final class JavaProcess implements AutoCloseable {
         return Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     }
 
-    void await(String text) throws InterruptedException {
+    void await(String text) throws InterruptedException { awaitCount(text, 1); }
+
+    void awaitCount(String text, int count) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
-        while (!log().contains(text)) {
+        while (log().split(Pattern.quote(text), -1).length <= count) {
             if (!process.isAlive() || System.nanoTime() > deadline) fail("no \"" + text + "\" in\n" + log());
             Thread.sleep(10);
         }

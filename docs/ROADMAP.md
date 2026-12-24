@@ -60,13 +60,6 @@ Outstanding work:
 - [ ] Define when the target of a reference changes for requests that are running
   during a reload.
 
-### Core and wiring
-
-- [ ] Add typed configuration: environment variables, system properties, and
-  files are read at startup into ordinary Java types, with explicit precedence. A
-  missing or invalid value stops the startup. Define what a changed value does in
-  development.
-
 ### Lifecycle and kept resources
 
 - [ ] Design how objects release threads, connections, and other resources when

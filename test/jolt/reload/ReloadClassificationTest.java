@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import jolt.config.SettingSources;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.runtime.Router;
@@ -94,7 +95,8 @@ class ReloadClassificationTest {
         write("web/Web.java", WEB);
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         engine = new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, Router::of, log::add);
+                framework, SettingSources.read(Map.of(), Map.of(), directory.resolve("application.properties")),
+                Router::of, _ -> {}, log::add);
         engine.initialize();
         assertEquals(INITIAL_VALUES, get("/values"));
         assertEquals("1 1 1", get("/counts"));

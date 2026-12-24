@@ -18,8 +18,8 @@ public final class ObjectGraph {
     private final List<String> creationOrder;
 
     /**
-     * Fails with a {@link WiringException} that has every dependency on one object for which there is none or several,
-     * or else the first cycle.
+     * Fails with a {@link WiringException} that has every dependency on one object for which there is none or several and
+     * every setting that cannot be distinguished from another one, or else the first cycle.
      */
     public ObjectGraph(List<ModuleModel> modules) {
         for (ModuleModel module : modules) module.objects().forEach(object -> add(object, module.module()));
@@ -28,6 +28,7 @@ public final class ObjectGraph {
         List<WiringException.Error> errors = new ArrayList<>();
         for (ObjectModel object : objects.values())
             for (Dependency dependency : object.dependencies()) requireTargets(dependency, object, errors);
+        requireDistinctVariables(errors);
         if (!errors.isEmpty()) throw new WiringException(errors);
 
         CreationOrder order = new CreationOrder(objects.values(), this::targetsOf);
@@ -36,13 +37,18 @@ public final class ObjectGraph {
             throw new WiringException(List.of(
                     errorAt(first.dependencies().get(cycle.dependency()), first, cycle.toString())));
         });
-        creationOrder = order.types();
+        creationOrder = order.types().stream().filter(type -> !objects.get(type).isConfiguration()).toList();
     }
 
     /** The types of all objects in the order of the modules and their declarations. */
     public List<String> types() { return List.copyOf(objects.keySet()); }
 
-    /** The types of all objects, each after its dependencies, and otherwise in the order of {@link #types}. */
+    /** The types of the configuration records in the order of {@link #types}. They are created before all other objects. */
+    public List<String> configurations() {
+        return objects.values().stream().filter(ObjectModel::isConfiguration).map(ObjectModel::type).toList();
+    }
+
+    /** The types of all other objects, each after its dependencies, and otherwise in the order of {@link #types}. */
     public List<String> creationOrder() { return creationOrder; }
 
     /** Type of the only object that implements an interface on which some object depends. */
@@ -80,6 +86,20 @@ public final class ObjectGraph {
         owners.put(object.type(), module);
         for (String type : object.interfaces())
             implementations.computeIfAbsent(type, ignored -> new ArrayList<>()).add(object.type());
+    }
+
+    /** One variable must not have the text of two settings. */
+    private void requireDistinctVariables(List<WiringException.Error> errors) {
+        record Use(SettingModel setting, String type) {}
+        Map<String, Use> uses = new HashMap<>();
+        for (ObjectModel object : objects.values())
+            for (SettingModel setting : object.settings()) {
+                Use first = uses.putIfAbsent(setting.variable(), new Use(setting, object.type()));
+                if (first != null && !first.setting().key().equals(setting.key()))
+                    errors.add(new WiringException.Error(owners.get(object.type()), "the settings " + first.setting().key()
+                            + " of " + first.type() + " and " + setting.key() + " of " + object.type()
+                            + " have the same variable " + setting.variable(), setting.position()));
+            }
     }
 
     private void requireTargets(Dependency dependency, ObjectModel consumer, List<WiringException.Error> errors) {

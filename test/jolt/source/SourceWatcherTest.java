@@ -27,6 +27,7 @@ class SourceWatcherTest {
     @TempDir
     private Path directory;
     private Path root;
+    private Path settings;
     private Path store;
     private Path page;
     private SourceWatcher watcher;
@@ -37,9 +38,10 @@ class SourceWatcherTest {
     @BeforeEach
     void acceptInitialSources() throws IOException {
         root = directory.resolve("source");
+        settings = directory.resolve("application.properties");
         store = write("state/Store.java", "class Store {}");
         page = write("web/Page.java", "class Page {}");
-        watcher = new SourceWatcher(root, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(0));
     }
@@ -48,7 +50,7 @@ class SourceWatcherTest {
     void firstPollSignalsWithoutSources() throws IOException {
         Files.delete(store);
         Files.delete(page);
-        watcher = new SourceWatcher(root, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
 
         assertTrue(signalsAt(0));
         assertFalse(signalsAt(1));
@@ -57,7 +59,7 @@ class SourceWatcherTest {
     @Test
     void emptyFileHoldsTheFirstSignal() throws IOException {
         Files.writeString(store, "");
-        watcher = new SourceWatcher(root, 5, this::signal, log::add);
+        watcher = new SourceWatcher(root, settings, 5, this::signal, log::add);
 
         assertSignalsOnlyAfterSettling();
     }
@@ -68,6 +70,19 @@ class SourceWatcherTest {
 
         assertTrue(signalsAt(1));
         assertFalse(signalsAt(2));
+    }
+
+    @Test
+    void configurationFileOutsideTheSourcesIsObserved() throws IOException {
+        Files.writeString(settings, "a.x=1");
+        assertTrue(signalsAt(1));
+        assertFalse(signalsAt(2));
+
+        Files.writeString(settings, "a.x=10");
+        assertTrue(signalsAt(3));
+
+        Files.delete(settings);
+        assertSignalsOnlyAfterSettling();
     }
 
     @Test
@@ -287,7 +302,7 @@ class SourceWatcherTest {
             Files.writeString(store, "class Store { int edited; }");
         };
         signals = 0;
-        watcher = new SourceWatcher(root, 1, this::signal, log::add);
+        watcher = new SourceWatcher(root, settings, 1, this::signal, log::add);
 
         assertTimeoutPreemptively(Duration.ofSeconds(20),
                 () -> assertThrows(OutOfMemoryError.class, watcher::watch));

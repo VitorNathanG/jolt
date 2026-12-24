@@ -1,6 +1,9 @@
 package jolt;
 
+import jolt.config.ConfigurationException;
+import jolt.config.SettingSources;
 import jolt.http.HttpHost;
+import jolt.http.ListenerSettings;
 import jolt.reload.ReloadEngine;
 import jolt.source.SourceRoot;
 import jolt.source.SourceWatcher;
@@ -15,24 +18,39 @@ public final class DevLoop {
     private static final long WATCH_INTERVAL_MILLIS = 5;
 
     public static void main(String[] arguments) throws Throwable {
+        try {
+            run(arguments);
+        } catch (ConfigurationException invalid) {
+            invalid.lines().forEach(DevLoop::log);
+            // An ordinary end would wait for the threads of the application, although nothing serves requests.
+            Runtime.getRuntime().halt(1);
+        }
+    }
+
+    private static void run(String[] arguments) throws Throwable {
         if (arguments.length != 1 || arguments[0].isEmpty())
             throw new IllegalArgumentException("usage: jolt.DevLoop <source root>");
         Path sourceRoot = SourceRoot.of(arguments[0]);
         Path workRoot = Path.of("work").toAbsolutePath();
         Path frameworkJar = Path.of(DevLoop.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
+        SettingSources settings = SettingSources.ofProcess();
+        ListenerSettings listener = ListenerSettings.in(settings);
         ReloadEngine<Router> reloads = new ReloadEngine<>(
                 sourceRoot,
                 ownDirectory(workRoot.resolve("out")),
                 ownDirectory(workRoot.resolve("tmp")),
                 frameworkJar,
+                settings,
                 Router::of,
+                new ListenerChanges(listener)::report,
                 DevLoop::log);
 
         log("jolt dev loop — Java " + System.getProperty("java.version")
                 + " (" + System.getProperty("java.vm.name") + ")");
         log("watching " + sourceRoot);
         SourceRoot.noteAboutLinks(sourceRoot).ifPresent(DevLoop::log);
+        log("configuration file: " + settings.fileDescription());
         log("tier-1 hot swap: " + (reloads.hotSwapAvailable()
                 ? "enabled" : "UNAVAILABLE (run with -javaagent:jolt.jar)"));
 
@@ -41,17 +59,34 @@ public final class DevLoop {
         log("module DAG: " + reloads.graphDescription());
         log("initial build complete — layers (bottom→top): " + reloads.moduleOrder());
 
-        HttpHost http = new HttpHost(HttpHost.configuredPort(),
+        HttpHost http = new HttpHost(listener,
                 request -> reloads.use(router -> router.dispatch(request)), DevLoop::log);
         http.start();
 
         try {
-            new SourceWatcher(sourceRoot, WATCH_INTERVAL_MILLIS, reloads::reload, DevLoop::log).watch();
+            new SourceWatcher(sourceRoot, settings.file(), WATCH_INTERVAL_MILLIS, reloads::reload, DevLoop::log).watch();
         } catch (Throwable fatal) {
             log("FATAL " + fatal + " — stopping");
         } finally {
             // An ordinary exit waits for the application's shutdown hooks, which may never finish after a fatal error.
             Runtime.getRuntime().halt(1);
+        }
+    }
+
+    /** Tells that the running server does not use a changed setting. */
+    private static final class ListenerChanges {
+        private final ListenerSettings start;
+        private ListenerSettings previous;
+
+        private ListenerChanges(ListenerSettings start) {
+            this.start = start;
+            this.previous = start;
+        }
+
+        private void report(SettingSources settings) {
+            ListenerSettings current = ListenerSettings.in(settings);
+            current.changesSince(start, previous).forEach(key -> log(key + " changed; restart to apply it"));
+            previous = current;
         }
     }
 

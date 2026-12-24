@@ -2,11 +2,14 @@ package jolt.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import jolt.config.ConfigurationException;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 
 import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.util.ArrayList;
@@ -27,27 +30,35 @@ public final class HttpHost {
     private final Dispatcher dispatcher;
     private final Consumer<String> log;
 
-    public HttpHost(int port, Dispatcher dispatcher, Consumer<String> log) throws IOException {
+    /** Fails with a {@link ConfigurationException} if it cannot listen as the settings say. */
+    public HttpHost(ListenerSettings settings, Dispatcher dispatcher, Consumer<String> log) {
         this.dispatcher = dispatcher;
         this.log = log;
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server = listen(settings);
         server.createContext("/", this::handle);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
     }
 
-    /** The port in the environment variable {@code JOLT_HTTP_PORT}, or 8080 without it. */
-    public static int configuredPort() {
-        String configured = System.getenv().getOrDefault("JOLT_HTTP_PORT", "8080");
+    private static HttpServer listen(ListenerSettings settings) {
+        InetSocketAddress address = settings.toSocketAddress();
         try {
-            return Integer.parseInt(configured);
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("invalid JOLT_HTTP_PORT: " + configured, e);
+            return HttpServer.create(address, 0);
+        } catch (IOException e) {
+            throw new ConfigurationException("cannot listen on " + settings.description() + ": " + e.getMessage());
         }
     }
 
     public void start() {
         server.start();
-        log.accept("HTTP ready at http://127.0.0.1:" + server.getAddress().getPort());
+        log.accept("HTTP ready at http://" + hostIn(address().getAddress()) + ":" + address().getPort());
+    }
+
+    InetSocketAddress address() { return server.getAddress(); }
+
+    /** The JDK reports the IPv6 address for all interfaces, also if it was given the other one. */
+    private static String hostIn(InetAddress address) {
+        if (address.isAnyLocalAddress()) return "0.0.0.0";
+        return address instanceof Inet6Address ? "[" + address.getHostAddress() + "]" : address.getHostAddress();
     }
 
     void stop() { server.stop(0); }

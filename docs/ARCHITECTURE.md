@@ -80,6 +80,7 @@ and body formats are described by annotations:
 - `@Body` marks a typed request-body parameter.
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 - `@Direct` asks for the implementation of an interface instead of a reference.
+- `@Config` marks a record that receives settings, and `@Default` gives one of them a default.
 
 Dependencies are public constructor parameters. `ModuleWiring`
 orders same-module construction, generates typed access to dependencies from
@@ -224,7 +225,8 @@ in the modules below it, in the JDK, or in the framework. No class is loaded. Re
   compiler copies annotations to bridges.
 
 [`DeclarationReader`](../src/jolt/wiring/DeclarationReader.java),
-[`ApplicationModelReader`](../src/jolt/wiring/ApplicationModelReader.java) and
+[`ApplicationModelReader`](../src/jolt/wiring/ApplicationModelReader.java),
+[`ConfigurationReader`](../src/jolt/wiring/ConfigurationReader.java) and
 [`RouteReader`](../src/jolt/wiring/RouteReader.java) verify at compile time that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
@@ -235,13 +237,14 @@ in the modules below it, in the JDK, or in the framework. No class is loaded. Re
 - constructor dependencies on classes inside a module are acyclic;
 - the class of a constructor parameter satisfies all bounds of its type variable, which the
   descriptor of the constructor does not show;
-- the supertypes of a bean do not name an inner class with a type variable that another one
+- the supertypes of a bean or configuration record do not name an inner class with a type variable that another one
   hides, because class files do not show which is meant;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
   implementation can be selected;
-- no service or controller implements `RouteSource`, which only generated classes do;
+- no service, controller or configuration record implements `RouteSource`, which only generated classes do;
+- configuration records have a valid prefix, supported types, and defaults that can be converted;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -263,7 +266,7 @@ modules of the application, the compiler checks each name in a source.
 Class files have no positions of declarations. When one is needed, for a dependency or an error,
 [`DeclarationPlaces`](../src/jolt/source/DeclarationPlaces.java) parses the source and finds the
 declaration by its names, and an overloaded method by its place among those with its name. The
-sources of all services and controllers of a module are parsed in one task, because the start of
+sources of all services, controllers and configuration records of a module are parsed in one task, because the start of
 the parser takes longer than a small source. A method that the compiler added, such as an accessor
 of a record, has the position of its class, and so do all methods with its name. An annotation of
 another package with the simple name of `@Consumes` or `@Produces` can take the position of that one.
@@ -273,7 +276,7 @@ another package with the simple name of `@Consumes` or `@Produces` can take the 
 For each module,
 [`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service or controller. It and its companions are written with the class-file API of the JDK.
+service, controller or configuration record. It and its companions are written with the class-file API of the JDK.
 Class files name every type completely, so types of the application cannot hide others, and
 neither conflicting overloads nor the types in methods limit the interfaces that can be
 forwarded. The examples in this
@@ -330,6 +333,14 @@ invocation. The body is decoded inside the call that `encode` makes, so after th
 accepted the format of the response. For each parameterized payload type there is a subclass of
 `TypeRef`, `JoltModuleBootstrap$JoltType0`, whose signature reflection reads.
 
+A configuration record is declared with its settings. `Settings` reads them, and calls the
+constructor only if all are valid, so generated code needs no branches:
+
+```java
+context.declare(MailSettings.class, dependencies -> dependencies.settings().create("mail", "mail.MailSettings",
+        new Setting[] {Setting.of("host", ...), Setting.of("port", ...)}, JoltModuleBootstrap::construct0));
+```
+
 The generated classes are not nestmates, so what they use of each other is package-private.
 If one exceeds a limit of class files, that is a compilation error of the module.
 
@@ -364,10 +375,11 @@ With the bootstrap, `ModuleWiring` creates a
 objects in the order of their declarations. Each has:
 
 - its class, and the class that errors name, which differs for generated routes;
-- all interfaces that a service or controller implements, as source text with their type
+- all interfaces that a service, controller or configuration record implements, as source text with their type
   arguments. Generated routes list none;
 - its dependencies in the order of the constructor parameters. Each has a kind, a type,
-  and a position in the source.
+  and a position in the source;
+- the settings of a configuration record, each with its key, the name of its variable, and a position.
 
 Classes have the names that `Class.getName` returns, such as `state.Stores$Memory`, so
 that they match the loaded ones. A position contains the text of its line, because the
@@ -379,7 +391,7 @@ on the compiler nor on loaded classes.
 
 [`ObjectGraph`](../src/jolt/model/ObjectGraph.java) resolves the models of all modules
 before any of their classes is loaded. It rejects the application if a dependency on one
-object has none or several, or if objects form a cycle. A list accepts any number of
+object has none or several, if two different settings have the same variable, or if objects form a cycle. A list accepts any number of
 implementations. All missing and ambiguous dependencies are reported together, and a
 cycle only if there are none. [`CompileErrors`](../src/jolt/compile/CompileErrors.java)
 gives them the form of compiler errors.
@@ -387,6 +399,25 @@ gives them the form of compiler errors.
 [`CreationOrder`](../src/jolt/model/CreationOrder.java) puts each object after its
 dependencies, which can differ from the order of the modules, and finds cycles.
 `BeanOrderer` uses the same search for a cycle inside a module.
+
+### 4.6 Configuration
+
+[`SettingSources`](../src/jolt/config/SettingSources.java) is a snapshot of the system properties, the
+environment variables and the configuration file. It is taken once at the start, so an application
+that sets a property does not change its settings. A reload replaces only the content of the file.
+
+[`SettingsReader`](../src/jolt/config/SettingsReader.java) is the implementation of `Settings` for both forms
+of the wiring. All records are created before any other object. It collects the errors of all of them, and the
+start or the reload fails after the last record.
+[`SettingConverter`](../src/jolt/config/SettingConverter.java) converts the texts, and checks defaults during the
+compilation of a module. The build and the process therefore accept the same defaults, except those for a
+`Path`, which can depend on the locale of the process.
+
+Errors never contain the value of a record. Exceptions of conversions and constructors are therefore not kept as
+causes, and only the class and place of the latter are reported.
+
+`jolt.config` can read the file again, but knows neither versions nor modules. `jolt.reload` compares the texts of
+two snapshots.
 
 ## 5. Objects and components
 
@@ -582,9 +613,10 @@ search.
 
 ## 9. HTTP host
 
-[`HttpHost`](../src/jolt/http/HttpHost.java) creates one JDK `HttpServer` bound to
-`127.0.0.1`. The port defaults to 8080 and can be set with `JOLT_HTTP_PORT`.
-The server uses a virtual-thread executor and owns exchange/request/response
+[`HttpHost`](../src/jolt/http/HttpHost.java) creates one JDK `HttpServer`.
+[`ListenerSettings`](../src/jolt/http/ListenerSettings.java) takes its address and port from the
+configuration when the server starts. By default they are `127.0.0.1` and 8080. A reload only
+reports that a changed one needs a restart. The server uses a virtual-thread executor and owns exchange/request/response
 adaptation.
 
 The socket belongs to the stable layer, never to `DashboardController`. An
@@ -616,7 +648,7 @@ activation run.
 ## 10. Change detection
 
 [`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
-every 5 ms. A stamp contains the size, the modification time, and the change
+every 5 ms, and that of the configuration file, which can be absent. A stamp contains the size, the modification time, and the change
 time, which programs cannot set. When the current map differs from the last
 accepted snapshot, it signals a reload.
 
@@ -707,6 +739,12 @@ compile, including the running version of a held one, the whole reload is reject
 The published graph contains the running sources of held modules. The next
 reload therefore still finds their edits on disk and tries them again.
 
+A reload reads the configuration file before the sources. A module of both versions is affected if one of
+its records in the candidate gets another text than in the running version. The source of a text does not
+matter. An affected module forces Tier 2, for the changed modules too, and is recreated with its
+dependents from the running outputs. If no source changed, or all edits are held back, the new values are applied to
+the running sources. A changed default is an edit of a source.
+
 ### 11.1 Tier 1
 
 For compatible changes in one or more modules:
@@ -735,20 +773,21 @@ For any other change:
 3. If a compilation fails, hold the module back or abort without mutation.
 4. Resolve all dependencies from the models of the staged and the preserved modules. An
    error rejects the reload.
-5. Add every module with a direct parameter whose implementation belongs to an
-   affected module, and its transitive dependents, until none is missing.
+5. Add the modules with changed settings and their transitive dependents. Then add every module
+   with a direct parameter whose implementation belongs to a recreated
+   module, and its transitive dependents, until none is missing.
 6. Move staged outputs to unique versioned output directories.
 7. Copy preserved loaders, instances, fingerprints, models, and outputs into a
    candidate snapshot, then create candidate loaders and collect the generated
    declarations, bottom-up.
-8. Create the objects, and let the component build its view from them.
+8. Create the objects, configuration records first, and let the component build its view from them.
 9. Seal the candidate container. Switch the references and lists of preserved
    objects to the new implementations and atomically publish the complete snapshot.
 
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
-The modules added for direct parameters are not compiled. The candidate contains
+The modules added for settings and direct parameters are not compiled. The candidate contains
 their running sources and those of their dependencies, so new loaders read their
 running outputs. The graph of the candidate decides which modules are added, because an
 edit can move an implementation to another module. All are known before the first loader
@@ -760,6 +799,10 @@ version of a module only once in one reload, unless holding another module back
 changes its imports or those of its dependencies.
 
 ### 11.3 Rejected reloads
+
+An error in the format of the configuration file ends a reload before the sources are read. An invalid value
+is found when the records of the candidate are created. In both cases the running version keeps its
+snapshot, so the change stays pending.
 
 Java files outside of a module, graph cycles, packages with several owners and
 sources that are not valid UTF-8 are detected before Jolt adopts the new graph. A cycle or a second owner can also appear
@@ -873,8 +916,8 @@ again.
 
 ### 14.3 Start
 
-[`Launcher`](../src/jolt/launch/Launcher.java) lets the main class create all objects, keeps
-them reachable, and starts the router and the HTTP host if an object is a `RouteSource`.
+[`Launcher`](../src/jolt/launch/Launcher.java) reads the configuration, lets the main class create all
+objects, keeps them reachable, and starts the router and the HTTP host if an object is a `RouteSource`.
 After any failure it halts the process with status 1, without waiting for threads or shutdown
 hooks of the application.
 
@@ -889,21 +932,22 @@ directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `http`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
-| `jolt.release` | `compile`, `launch`, `model`, `source` |
-| `jolt.launch` | `http`, `spi`, `web`, `web.runtime`, `web.spi` |
-| `jolt.reload` | `compile`, `model`, `runtime`, `source`, `spi` |
+| `jolt` | `config`, `http`, `release`, `reload`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt.release` | `compile`, `launch`, `model`, `source`, `spi` |
+| `jolt.launch` | `config`, `http`, `spi`, `web`, `web.runtime`, `web.spi` |
+| `jolt.reload` | `compile`, `config`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
-| `jolt.wiring` | `api`, `model`, `source`, `spi`, `web`, `web.spi` |
-| `jolt.http` | `web` |
+| `jolt.wiring` | `api`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
+| `jolt.http` | `config`, `web` |
+| `jolt.config` | `spi` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
 | `jolt.api`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
 `jolt.wiring` reads objects and routes. Of the web component, only `RouteReader` and `RouteGenerator`
-use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
+use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
@@ -922,7 +966,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
 | `Launcher` / `Application` | Start of a released application, and the contract with its main class |
-| `ActiveState` | One atomically published graph, layer, container, view, fingerprint, and output snapshot |
+| `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
 | `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
@@ -930,8 +974,11 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
-| `HttpHost` | Stable HTTP transport, its port, and value adaptation |
-| `SourceWatcher` | Low-latency signal that source metadata changed |
+| `HttpHost` / `ListenerSettings` | Stable HTTP transport and value adaptation, and its address and port |
+| `SettingSources` / `SettingsFile` / `VariableName` | Snapshot of properties, variables and the configuration file, and the names of variables |
+| `SettingsReader` / `SettingConverter` / `ConfigurationException` | Values of configuration records, and their errors |
+| `Candidate` / `ChangedSettings` / `UnreadKeys` | Version that a reload tries to apply, the modules whose settings it changes, and warnings about keys |
+| `SourceWatcher` | Low-latency signal that the metadata of sources or the configuration file changed |
 | `SourceRoot` | Validation of the source root, and links in it that are not modules |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
@@ -951,12 +998,13 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
+| `ConfigurationReader` | Validation of configuration records |
 | `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types generated code can use, their names in sources and class files, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
-| `jolt.api` | Annotations for objects of all kinds of applications |
+| `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
 | `jolt.web.spi` | Contracts of the router with generated routes |
@@ -994,12 +1042,12 @@ state preservation, or listener downtime.
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, lifecycle
 hooks, path parameters, middleware, exception mappers, a bundled general JSON
-or XML codec, configuration binding, persistence, production shutdown, or
+or XML codec, configuration profiles, persistence, production shutdown, or
 security. Optional constructor dependencies are intentionally excluded.
 
 Change detection and reloads have these limits:
 
-- While a source cannot be read, no edit is applied, and Jolt scans again every
+- While a source or the configuration file cannot be read, no edit is applied, and Jolt scans again every
   5 ms. Requests wait during each scan.
 - Pointing a linked source root to another directory, or replacing the root with a
   link, needs a restart.
@@ -1010,8 +1058,8 @@ Change detection and reloads have these limits:
   class unusable until Jolt is restarted.
 - A module that cannot be activated, an unedited module that does not compile, a
   missing or ambiguous dependency between objects, a package with several owners, a
-  cycle, or a Java file directly in the source root blocks every edit until it is fixed. The last rule keeps the state of a module
-  whose file was moved there by mistake.
+  cycle, an invalid setting, a configuration file with a mistake in its format, or a Java file directly in the source root
+  blocks every edit until it is fixed. The last rule keeps the state of a module whose file was moved there by mistake.
 - If an edit leaves a package without a source, or a file changes its name or package
   while others use its type by a qualified name or import its nested types or static
   members, these can lose their edge to the module. They can then be compiled first, and their error can reject the reload
@@ -1028,7 +1076,7 @@ Change detection and reloads have these limits:
 - A thread of the application can see several references and lists change one after
   the other when a reload is published. Requests cannot.
 - A rejected reload can have run constructors of modules that nobody edited, because
-  they are dependents of an edited one or were added for direct parameters. Changes
+  they are dependents of an edited one or were added for changed settings or direct parameters. Changes
   that these constructors made to preserved objects remain.
 - Objects that a preserved consumer obtained from a replaced implementation, or
   results that it stored, are not updated.
@@ -1039,7 +1087,7 @@ Change detection and reloads have these limits:
   process.
 - If the JVM refuses a change whose fingerprints are equal, the whole reload is
   rejected.
-- An incompatible edit in one module also recreates every other module changed in
+- An incompatible edit in one module, or a changed setting, also recreates every other module changed in
   the same reload, the dependents of all of them, and the modules that use one of
   their objects directly, with their own dependents.
 - Objects that a removed module registered inside a preserved module stay

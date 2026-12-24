@@ -6,6 +6,9 @@ import java.util.function.Supplier;
 
 /** Gives a factory the declared dependencies of the object that it creates. */
 public interface Dependencies {
+    /** What the factory of a configuration record needs, which has no other dependencies. */
+    Settings settings();
+
     <T> T require(Class<T> type);
 
     /**

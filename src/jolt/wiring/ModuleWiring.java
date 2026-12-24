@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import jolt.api.Config;
 import jolt.api.Service;
 import jolt.model.ModuleModel;
 import jolt.model.Position;
@@ -63,19 +64,21 @@ public final class ModuleWiring {
     private Result read(SourceModule module, ClassFinder classes) {
         List<CompiledClass> ownClasses = classes.ownClasses();
         Set<String> sourcesOfObjects = ownClasses.stream()
-                .filter(type -> type.has(Service.class) || type.has(Controller.class))
+                .filter(type -> type.has(Service.class) || type.has(Controller.class) || type.has(Config.class))
                 .map(CompiledClass::sourceFile).collect(Collectors.toSet());
         PositionReader positions = new PositionReader(new DeclarationPlaces(module, sourcesOfObjects));
         ModuleErrors errors = new ModuleErrors(positions);
         TypeRules rules = new TypeRules(module.name(), classes);
         rejectReservedNames(module.name(), ownClasses, errors);
+        List<ConfigurationModel> configurations =
+                new ConfigurationReader(classes, rules, positions, errors).read(ownClasses);
         Map<String, BeanModel> beans = new ApplicationModelReader(rules, new ReferenceReader(classes, rules, errors),
                 positions, errors).read(ownClasses);
         List<ControllerModel> controllers =
                 new RouteReader(classes, rules, positions, errors).read(ownClasses, beans.values());
         List<BeanModel> orderedBeans = new BeanOrderer(errors).order(beans);
         if (!errors.isEmpty()) return new Result.Rejected(errors.all());
-        BootstrapGenerator generator = new BootstrapGenerator(module.name(), orderedBeans, controllers);
+        BootstrapGenerator generator = new BootstrapGenerator(module.name(), configurations, orderedBeans, controllers);
         return new Result.Generated(generator.model(), generator.generate(wiring).byName());
     }
 

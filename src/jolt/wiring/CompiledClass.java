@@ -10,6 +10,7 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.MethodSignature;
 import java.lang.classfile.Signature;
 import java.lang.classfile.attribute.InnerClassInfo;
+import java.lang.classfile.attribute.RecordComponentInfo;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.util.ArrayList;
@@ -98,7 +99,22 @@ final class CompiledClass implements Declaration {
 
     /** Whether it is neither an interface nor an enum nor a record. */
     boolean isOrdinary() {
-        return !isInterface() && !has(ClassFile.ACC_ENUM) && file.findAttribute(Attributes.record()).isEmpty();
+        return !isInterface() && !isEnum() && !isRecord();
+    }
+
+    boolean isEnum() { return has(ClassFile.ACC_ENUM); }
+    boolean isRecord() { return file.findAttribute(Attributes.record()).isPresent(); }
+
+    /** The names of the constants of an enum. */
+    List<String> enumConstants() {
+        return file.fields().stream().filter(field -> (field.flags().flagsMask() & ClassFile.ACC_ENUM) != 0)
+                .map(field -> field.fieldName().stringValue()).toList();
+    }
+
+    /** The components of a record in order, or nothing for another class. */
+    List<CompiledComponent> components() {
+        return file.findAttribute(Attributes.record()).stream().flatMap(attribute -> attribute.components().stream())
+                .map(component -> new CompiledComponent(this, component)).toList();
     }
 
     boolean isSealed() { return file.findAttribute(Attributes.permittedSubclasses()).isPresent(); }
@@ -206,3 +222,21 @@ record CompiledMethod(CompiledClass owner, MethodModel file, int index, int coun
 /** A parameter by its index, with its type and the erasure of this type. */
 record CompiledParameter(CompiledMethod method, int index, Signature type, ClassDesc erasure,
                          List<java.lang.classfile.Annotation> annotations) implements Declaration {}
+
+/** A component of a record. */
+record CompiledComponent(CompiledClass owner, RecordComponentInfo file) implements Declaration {
+    String name() { return file.name().stringValue(); }
+
+    ClassDesc erasure() { return file.descriptorSymbol(); }
+
+    Signature type() {
+        return file.findAttribute(Attributes.signature()).map(attribute -> attribute.asTypeSignature())
+                .orElseGet(() -> Signature.of(erasure()));
+    }
+
+    @Override
+    public List<java.lang.classfile.Annotation> annotations() {
+        return file.findAttribute(Attributes.runtimeInvisibleAnnotations())
+                .map(attribute -> attribute.annotations()).orElse(List.of());
+    }
+}

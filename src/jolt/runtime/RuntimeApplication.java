@@ -8,6 +8,7 @@ import jolt.spi.Dependencies;
 import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
 import jolt.spi.ObjectFactory;
+import jolt.spi.Settings;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -52,16 +53,20 @@ final class RuntimeApplication implements ApplicationObjects {
     }
 
     /**
-     * Creates the declared objects, each after its dependencies. The graph contains them and the preserved ones, which
-     * keep their references to the running application until {@link #switchReferences}.
+     * Creates the declared objects, first the configuration records and then each after its dependencies. If a record is
+     * not valid, no other object is created. The graph contains them and the preserved ones, which keep their references to
+     * the running application until {@link #switchReferences}.
      */
-    void createObjects(ObjectGraph graph) throws Throwable {
+    void createObjects(ObjectGraph graph, Settings settings) throws Throwable {
         requireMutable();
         List<RegisteredBean> preserved = List.copyOf(beans.values());
         Map<String, BeanDeclaration<?>> declarations = new HashMap<>();
         declaredBeans.forEach(bean -> declarations.put(bean.type(), bean));
+        for (String type : graph.configurations())
+            if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph, settings));
+        settings.failIfInvalid();
         for (String type : graph.creationOrder())
-            if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph));
+            if (declarations.containsKey(type)) beans.put(type, create(declarations.get(type), graph, settings));
         for (String type : graph.types()) beans.putLast(type, beans.get(type));
 
         for (RegisteredBean bean : preserved) prepareSwitches(bean, graph);
@@ -84,10 +89,13 @@ final class RuntimeApplication implements ApplicationObjects {
             referenceSwitches.add(list.prepareSwitch(implementationsOf(list.type(), graph)));
     }
 
-    private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph) throws Throwable {
+    private RegisteredBean create(BeanDeclaration<?> bean, ObjectGraph graph, Settings settings) throws Throwable {
         List<ImplementationReference> references = new ArrayList<>();
         List<ImplementationList<?>> lists = new ArrayList<>();
         Object instance = bean.factory().create(new Dependencies() {
+            @Override
+            public Settings settings() { return settings; }
+
             @Override
             public <T> T require(Class<T> type) { return beanOf(type); }
 

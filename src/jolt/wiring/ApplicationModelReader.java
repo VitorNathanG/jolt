@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import jolt.api.Config;
 import jolt.api.Direct;
 import jolt.api.Service;
 import jolt.model.Dependency;
@@ -34,8 +35,10 @@ final class ApplicationModelReader {
     /** Models by the run-time names of their classes, first of all services and then of all controllers. */
     Map<String, BeanModel> read(List<CompiledClass> classes) {
         Map<String, BeanModel> beans = new LinkedHashMap<>();
-        collect(classes.stream().filter(type -> type.has(Service.class)).toList(), beans);
-        collect(classes.stream().filter(type -> type.has(Controller.class)).toList(), beans);
+        // A configuration with a second role is already reported.
+        List<CompiledClass> others = classes.stream().filter(type -> !type.has(Config.class)).toList();
+        collect(others.stream().filter(type -> type.has(Service.class)).toList(), beans);
+        collect(others.stream().filter(type -> type.has(Controller.class)).toList(), beans);
         return Collections.unmodifiableMap(beans);
     }
 
@@ -50,10 +53,9 @@ final class ApplicationModelReader {
                 errors.add(type, "a class cannot be both @Service and @Controller");
                 continue;
             }
-            Optional<CompiledClass> unclear = rules.withUnclearSupertype(type);
+            Optional<String> unclear = rules.problemWithSupertypes(type);
             if (unclear.isPresent()) {
-                errors.add(type, "the supertypes of " + unclear.get().qualifiedName() + " name an inner class of a generic"
-                        + " one, so its type variables must not have the names of those of the classes around it");
+                errors.add(type, unclear.get());
                 continue;
             }
             List<DependencyModel> dependencies = constructorDependencies(type);

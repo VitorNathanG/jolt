@@ -6,6 +6,7 @@ import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.spi.ApplicationObjects;
 import jolt.spi.ModuleBootstrap;
+import jolt.spi.Settings;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -88,9 +89,9 @@ public final class ModuleLayers {
     }
 
     /** Creates the objects of all modules loaded into these layers. The graph has those of all modules. */
-    public void createObjects(ObjectGraph graph) throws Throwable {
+    public void createObjects(ObjectGraph graph, Settings settings) throws Throwable {
         requireMutable();
-        application.createObjects(graph);
+        application.createObjects(graph, settings);
     }
 
     /** Makes the objects shared with the previous layers use the implementations of these. It cannot fail. */

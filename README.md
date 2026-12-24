@@ -202,6 +202,20 @@ state whenever that object is recreated.
 A `List<Notifier>` parameter receives all implementations, ordered by class name.
 The list can be empty, and it follows reloads that add or remove implementations.
 
+### Configuration
+
+A record with `@Config` receives settings from system properties, environment variables, and a
+file, and is injected like any object:
+
+```java
+@Config("mail")
+public record MailSettings(String host, @Default("25") int port) {}
+```
+
+`mail.host` comes from the property of that name, `MAIL_HOST`, or `application.properties`. All missing
+and invalid values stop the start together. In development, a changed value in the file
+recreates only the modules that use it. [Using Jolt](docs/USAGE.md#configuration) has the details.
+
 ### Controllers and routes
 
 Annotate a public concrete class with `@Controller`. It follows the same
@@ -306,6 +320,8 @@ reflective application discovery or invocation.
 | Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, a source that cannot be parsed, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
+| Changed value in the configuration file | Tier 2 for the modules whose records read it, their dependents, and those that use their objects through `@Direct` | All other modules survive, and nothing is compiled for it |
+| Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
 | Bootstrap or activation error | Discard candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
 
@@ -383,6 +399,7 @@ src/jolt/
   source/                        discovery, module DAG, change detection, places of declarations
   compile/                       in-process javac and class fingerprints
   model/                         objects of modules, resolution of their dependencies
+  config/                        settings from properties, variables and a file
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
   release/                       release build: main class and JAR
@@ -422,9 +439,9 @@ Jolt is available under the [MIT License](LICENSE).
   can run half of a change that spans modules until the rest is fixed.
 - During development, requests serialize with the complete reload transaction through
   one runtime lock, including compilation and activation.
-- The HTTP server accepts connections only from its own machine, also in a release,
-  and does not limit the size of request bodies.
-- No graceful shutdown, production configuration, persistence, security,
+- The HTTP server has no TLS and does not limit the size of request bodies. By default it
+  accepts connections only from its own machine.
+- No graceful shutdown, configuration profiles, persistence, security,
   observability integration, or state migration is provided.
 
 Those constraints keep the repository centered on its experiment: whether a

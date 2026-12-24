@@ -1,6 +1,7 @@
 package jolt.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
@@ -12,10 +13,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import jolt.config.ConfigurationException;
+import jolt.config.SettingSources;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Serves real connections, one dispatch at a time, as the reload engine does. */
@@ -36,7 +42,7 @@ class HttpHostTest {
 
     @BeforeEach
     void start() throws Exception {
-        host = new HttpHost(0, this::dispatch, log::add);
+        host = new HttpHost(settings(Map.of("jolt.http.port", " 0 ")), this::dispatch, log::add);
         host.start();
         address = URI.create(log.take().replace("HTTP ready at ", ""));
     }
@@ -45,6 +51,50 @@ class HttpHostTest {
     void stop() {
         host.stop();
         client.close();
+    }
+
+    private static ListenerSettings settings(Map<String, String> properties) {
+        return ListenerSettings.in(SettingSources.read(properties, Map.of(), Path.of("absent.properties")));
+    }
+
+    @Test
+    void onlyThisMachineCanConnectByDefault() {
+        assertEquals("127.0.0.1", host.address().getAddress().getHostAddress());
+        assertEquals("127.0.0.1", address.getHost());
+    }
+
+    @Test
+    void addressForAllInterfacesIsUsedAndReported() {
+        HttpHost open = new HttpHost(settings(Map.of("jolt.http.port", "0", "jolt.http.address", "0.0.0.0")),
+                this::dispatch, log::add);
+        try {
+            open.start();
+            assertTrue(open.address().getAddress().isAnyLocalAddress());
+            assertEquals(List.of("HTTP ready at http://0.0.0.0:" + open.address().getPort()), List.copyOf(log));
+        } finally {
+            open.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "text  | 127.0.0.1 | jolt.http.port in property jolt.http.port is not a port from 0 to 65535",
+            "-1    | 127.0.0.1 | jolt.http.port in property jolt.http.port is not a port from 0 to 65535",
+            "65536 | ''        | jolt.http.port in property jolt.http.port is not a port from 0 to 65535",
+            "0\uFFFD | ''     | jolt.http.port in property jolt.http.port contains a character that the JVM could not decode;"
+                    + " use a UTF-8 locale or the file",
+            "0     | ' '       | jolt.http.address in property jolt.http.address cannot be resolved"})
+    void invalidSettingIsOneError(String port, String address, String reason) {
+        ListenerSettings settings = settings(Map.of("jolt.http.port", port, "jolt.http.address", address));
+
+        assertEquals(List.of("configuration error: " + reason), assertThrows(ConfigurationException.class,
+                () -> new HttpHost(settings, this::dispatch, log::add)).lines());
+    }
+
+    @Test
+    void addressIsDescribedWithItsSources() {
+        assertEquals("[::1]:8080 (address from property jolt.http.address, port from its default)",
+                settings(Map.of("jolt.http.address", " ::1 ")).description());
     }
 
     private synchronized HttpResponse<byte[]> dispatch(HttpRequest request) throws Throwable {

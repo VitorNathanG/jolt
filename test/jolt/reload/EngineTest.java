@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import jolt.config.SettingSources;
 import jolt.spi.ApplicationObjects;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
@@ -26,16 +27,25 @@ abstract class EngineTest {
     @TempDir
     private Path directory;
     final List<String> log = new ArrayList<>();
+    /** The settings that reloads published. */
+    final List<SettingSources> published = new ArrayList<>();
     ReloadEngine<Router> engine;
 
     @BeforeEach
     void createEngine() throws URISyntaxException { engine = newEngine(Router::of); }
 
     <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component) throws URISyntaxException {
+        return newEngine(component, SettingSources.read(Map.of(), Map.of(), settingsFile()));
+    }
+
+    <V> ReloadEngine<V> newEngine(Function<ApplicationObjects, V> component, SettingSources settings)
+            throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, component, log::add);
+                framework, settings, component, published::add, log::add);
     }
+
+    Path settingsFile() { return directory.resolve("application.properties"); }
 
     Path source(String file) { return directory.resolve("source").resolve(file); }
 

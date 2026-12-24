@@ -161,6 +161,13 @@ public final class DeclarationPlaces {
         /** Finds an annotation by its qualified name, or else the first one written with its simple name. */
         public Place annotation(String name) { return source.startOf(tree.getModifiers(), name); }
 
+        /** The name of a component of a record. */
+        public Place component(String name) {
+            return source.nameOf(tree.getMembers().stream()
+                    .filter(VariableTree.class::isInstance).map(VariableTree.class::cast)
+                    .filter(member -> member.getName().contentEquals(name)).findFirst().orElseThrow());
+        }
+
         /**
          * One of the methods with a name, in the order of their declarations. A constructor has the name that it has in
          * class files. Nothing if the source has another number of them, because the compiler added one.

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import jolt.config.SettingSources;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
@@ -726,7 +727,8 @@ class ContentReloadTest {
     private ReloadEngine<Router> newEngine() throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, Router::of, log::add);
+                framework, SettingSources.read(Map.of(), Map.of(), directory.resolve("application.properties")),
+                Router::of, _ -> {}, log::add);
     }
 
     private void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }

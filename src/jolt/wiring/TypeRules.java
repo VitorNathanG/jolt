@@ -174,7 +174,7 @@ final class TypeRules {
      * name an inner class without the class around it, whose variables a nested class can hide. The class file then has the
      * name of the hidden variable, as if the source had named the other one.
      */
-    Optional<CompiledClass> withUnclearSupertype(CompiledClass type) {
+    private Optional<CompiledClass> withUnclearSupertype(CompiledClass type) {
         boolean clear = type.supertypes().stream().allMatch(supertype -> consistsOf(supertype, part ->
                 !(part instanceof ClassTypeSig named) || named.outerType().stream().allMatch(outer -> isClear(outer, type))));
         if (!clear) return Optional.of(type);
@@ -192,6 +192,13 @@ final class TypeRules {
     private static long declarationsOf(String variable, CompiledClass type) {
         long own = type.signature().typeParameters().stream().filter(found -> found.identifier().equals(variable)).count();
         return own + type.enclosing().map(outer -> declarationsOf(variable, outer)).orElse(0L);
+    }
+
+    /** Why the class file does not show which interfaces a class implements. */
+    Optional<String> problemWithSupertypes(CompiledClass type) {
+        return withUnclearSupertype(type).map(unclear -> "the supertypes of " + unclear.qualifiedName()
+                + " name an inner class of a generic one, so its type variables must not have the names of those of the"
+                + " classes around it");
     }
 
     /** Names of all interfaces that a class implements, directly or through its supertypes. */

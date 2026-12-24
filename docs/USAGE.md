@@ -185,8 +185,8 @@ not start, or the reload is rejected.
 ### Interfaces
 
 A parameter whose type is an interface other than `java.util.List` receives the
-only service or controller that implements it. The implementation can be in any
-module, also in one that imports the module of the consumer:
+only service, controller or [configuration record](#configuration) that implements it. The
+implementation can be in any module, also in one that imports the module of the consumer:
 
 ```java
 package state;
@@ -269,8 +269,8 @@ public final class Orders {
 
 ### Lists of implementations
 
-A parameter of type `java.util.List` receives all services and controllers that
-implement its element type, from any module:
+A parameter of type `java.util.List` receives all services, controllers and configuration
+records that implement its element type, from any module:
 
 ```java
 @Service
@@ -290,20 +290,108 @@ public final class Broadcast {
 - If the supertypes of a class name an inner class of a generic class with a type
   variable, no other variable of the class or of one around it can have the same name.
   Class files do not show which of them is meant, so Jolt reports a compilation error for
-  a service or controller with such a class in its hierarchy. Rename one of the variables.
+  a service, controller or configuration record with such a class in its hierarchy. Rename one of the variables.
 - An implementation cannot ask for the list that contains it, because objects
   would need each other in a cycle.
 - The list cannot be modified. It equals any list with the same elements, so its
   hash code can change after a reload.
 - Reloads that add, remove, or recreate implementations change the list and
   preserve the consumer. An element stays the same object while its class remains
-  a service or controller that implements the interface.
+  a service, controller or configuration record that implements the interface.
 - Keep the received list and read it when needed. A copy, or a map built from it in
   the constructor, does not receive implementations that are added later, and an
   element that left the list still calls the old object.
 - In a thread of your own, iterate over the list instead of combining `size` and
   `get`, because a reload can change it between two calls. An iterator or stream
   keeps the elements with which it started.
+
+## Configuration
+
+A record with `@Config` receives settings. Jolt creates it before all other objects, and any
+constructor can ask for it:
+
+```java
+@Config("mail")
+public record MailSettings(String host, @Default("25") int port, Optional<String> user,
+                           @Default("PT10S") Duration timeout) {}
+```
+
+The key of a component is the prefix, a dot, and its name, such as `mail.host`. The first
+source that has the key wins, also with empty text:
+
+- the system property `mail.host`
+- the environment variable `MAIL_HOST`. Dots become underscores, and an upper-case letter after a
+  lower-case one or a digit gets an underscore before it, so `mail.maxSize` is `MAIL_MAX_SIZE`
+- the configuration file
+- `@Default`
+
+A component without any of them is an error, except an `Optional`, which is then empty.
+
+### Types
+
+- A component can be a `String`, `boolean`, `int`, `long`, `double`, `Duration`, `Path`, `URI`, an enum, or a
+  `List` or `Optional` of one of these. Other types and invalid defaults are compilation errors.
+- Durations have the form of `Duration.parse`, such as `PT10S`, and enums the exact name of a constant.
+- Spaces around a value count only for a `String`. Empty text is valid only for a `String` and a `List`.
+- The elements of a list are separated by commas, so an element cannot contain one.
+- The canonical constructor can check the values and throw.
+- The first word of a prefix cannot be one with which the JVM sets properties itself, such as `user` or
+  `http`, because these would win over the variable and the file. Variables that begin with `JOLT_`
+  belong to Jolt.
+
+### The file
+
+The file is `application.properties` in the working directory and can be absent. The property
+`jolt.config` or the variable `JOLT_CONFIG` names another one, which must exist. A file with a
+mistake in its format stops every application that is started in that directory. To run an
+application with its own file:
+
+```bash
+JOLT_CONFIG=/path/to/app/application.properties make run SOURCE=/path/to/app
+```
+
+It has the format of `java.util.Properties` in UTF-8. A backslash must be written twice. Spaces at the
+end of a line and a `#` after a value belong to the value. A key with the prefix of a record that
+no record reads gives a warning.
+
+### Things to know
+
+- All missing and invalid values are reported together, and the process ends with status 1 before any
+  other object is created. Errors name the key and the source, never the value of a record.
+- If the constructor of a record throws, Jolt reports the class of the exception and its line, but not its
+  message, which can contain a value. The `toString` of a record contains all of them.
+- Every variable of the process counts, also those that a platform adds. Kubernetes sets
+  `MAIL_PORT` for a service named `mail`.
+- The JVM decodes variables and options with the encoding of the locale. Text that is not ASCII needs a
+  UTF-8 locale or belongs in the file. A working directory with such a name always needs the locale. Jolt
+  reports characters that could not be decoded, but cannot detect wrong ones from another 8-bit locale.
+- Options with system properties stand before `-jar`. `make run` receives them through the variable
+  `JDK_JAVA_OPTIONS`.
+
+### Changes during development
+
+Jolt watches the file. A changed value recreates the modules whose records read it, the modules that
+depend on them, and those that use one of their objects through `@Direct`, without compiling them.
+Other changes of the file recreate nothing. An invalid value is reported, and the
+application continues with the previous ones. Variables and properties need a restart.
+
+If sources were edited in the same reload as a changed value, the edited modules and those that depend on
+them are recreated too, also after an edit that would otherwise keep their objects.
+
+A service that asks for a record by an interface without `@Direct` survives. Its reference leads to the
+new record, but what its constructor stored remains.
+
+A program that removes or empties the file for longer than Jolt waits, or while a reload reads
+it, can cause one reload without its values.
+
+### Address and port
+
+`jolt.http.port` is 8080 by default, and 0 selects a free port. `jolt.http.address` is `127.0.0.1`,
+so only the same machine can connect. Both come from the same sources, for example from
+`JOLT_HTTP_PORT` and `JOLT_HTTP_ADDRESS`. A change needs a restart.
+
+The address `0.0.0.0` accepts connections from other machines, without TLS and without a limit on the
+size of requests.
 
 ## Controllers
 
@@ -466,20 +554,21 @@ Jolt chooses the smallest safe reload for each source change.
   one. A list lacks the implementations of an edit that is pending.
   A source without a package, with a reserved one, or that the compiler cannot
   parse at all counts as such an error.
-- Jolt checks services, controllers and routes only after the compiler accepts the
+- Jolt checks services, controllers, configuration records and routes only after the compiler accepts the
   module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
   cycle, a package in more than one module, a Java file outside of a module, a
-  missing or ambiguous dependency between objects of different modules, or a
-  failure while the new application starts. Every edit then waits for the fix.
+  missing or ambiguous dependency between objects of different modules, an invalid
+  setting, a mistake in the format of the configuration file, or a failure while the new
+  application starts. Every edit then waits for the fix.
 - A package can move to another module in one edit. If only its old module does
   not compile, both modules have the package, and the reload is rejected.
 - When you rename a module that no other module uses and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
   until the new version compiles. If the old one had the only implementation for a
   parameter that asks for a single one, the reload is rejected instead.
-- If sources cannot be read, Jolt reports it once and tries again until they can.
+- If sources or the configuration file cannot be read, Jolt reports it once and tries again until they can.
   A source that is not valid UTF-8 rejects the reload instead.
 - Saving a file without changing its content reloads nothing.
 
@@ -521,10 +610,10 @@ it compiles all modules and reports their errors, except for modules that depend
 with errors. Two builds of the same sources with the same JDK and Jolt give identical
 files. The name of the JAR must not end with `.java`.
 
-At its start, the application creates all objects. It then serves its routes on the
-port in `JOLT_HTTP_PORT`, or 8080. If an object cannot be created, or two modules have the
-same route, the process prints the error and ends with status 1. The build does not detect
-either.
+At its start, the application reads its [configuration](#configuration) and creates all objects. It
+then serves its routes on the configured address and port. If a value is invalid, an object
+cannot be created, or two modules have the same route, the process prints the error and ends
+with status 1. The build does not detect any of these.
 
 A release differs from development:
 
@@ -536,7 +625,7 @@ A release differs from development:
 - Without routes, no HTTP server is started, and the process ends when no thread of the
   application is left, except daemon threads. In development, the HTTP server always runs.
 - A source root without modules is an error.
-- An application can use only the packages `jolt.api`, `jolt.http`, `jolt.launch`,
+- An application can use only the packages `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`,
   `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
   is a compilation error.
 - All modules have the same classloader, so a module can find the classes of every other
@@ -549,8 +638,8 @@ A release differs from development:
 
 These limits apply to a release:
 
-- The HTTP server accepts connections only from its own machine, so other machines need a
-  proxy there. It does not limit the size of request bodies.
+- The HTTP server has no TLS and does not limit the size of request bodies. By default it accepts
+  connections only from its own machine.
 - An application can have roughly 20,000 objects, and a module 10,000.
 - Only classes are packaged. Other files in the source root are ignored.
 
@@ -598,5 +687,5 @@ Jolt starts, when a release is built, or while the integration suite runs.
 - Routing uses exact paths and has no path-parameter binding.
 - The web component has an interface for codecs but no bundled general-purpose
   serializer.
-- Jolt has no production configuration, persistence, security, graceful
-  shutdown, or state migration facilities.
+- Jolt has no configuration profiles, persistence, security, graceful shutdown, or state
+  migration facilities.

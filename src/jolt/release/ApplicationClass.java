@@ -4,6 +4,7 @@ import jolt.launch.Application;
 import jolt.launch.Launcher;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
+import jolt.spi.Settings;
 
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
@@ -29,6 +30,9 @@ final class ApplicationClass {
 
     private static final ClassDesc MAIN = ClassDesc.of(NAME);
     private static final ClassDesc OBJECTS = ConstantDescs.CD_Object.arrayType();
+    private static final ClassDesc SETTINGS = descriptorOf(Settings.class);
+    /** Creates a part of the objects and writes them to the array. */
+    private static final MethodTypeDesc CREATE = MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, SETTINGS);
     /** A method can have at most 64 KB, and each value that it passes takes up to 10 bytes. */
     private static final int VALUES_PER_METHOD = 2_000;
 
@@ -73,32 +77,41 @@ final class ApplicationClass {
                                 .invokestatic(descriptorOf(Launcher.class), "start",
                                         MethodTypeDesc.of(ConstantDescs.CD_void, descriptorOf(Application.class)))
                                 .return_());
-        List<List<String>> parts = parts();
+        List<List<String>> parts = parts(graph.configurations());
+        int configurations = parts.size();
+        parts.addAll(parts(graph.creationOrder()));
         for (int part = 0; part < parts.size(); part++) {
             List<String> objects = parts.get(part);
-            withStaticMethod("create" + part, MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS),
-                    code -> objects.forEach(object -> create(object, code)));
+            boolean configuration = part < configurations;
+            withStaticMethod("create" + part, CREATE,
+                    code -> objects.forEach(object -> create(object, configuration, code)));
         }
         for (int chunk = 0; chunk < chunks.size(); chunk++) {
             Chunk content = chunks.get(chunk);
             withStaticMethod("fill" + chunk, MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS, OBJECTS),
                     code -> fill(content, code));
         }
-        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS), ClassFile.ACC_PUBLIC, method -> method
+        type.withMethod("createObjects", MethodTypeDesc.of(OBJECTS, SETTINGS), ClassFile.ACC_PUBLIC, method -> method
                 .with(ExceptionsAttribute.ofSymbols(ConstantDescs.CD_Throwable))
                 .withCode(code -> {
-                    code.loadConstant(factories.size()).anewarray(ConstantDescs.CD_Object).astore(1);
-                    for (int part = 0; part < parts.size(); part++)
-                        code.aload(1).invokestatic(MAIN, "create" + part, MethodTypeDesc.of(ConstantDescs.CD_void, OBJECTS));
-                    code.aload(1).areturn();
+                    code.loadConstant(factories.size()).anewarray(ConstantDescs.CD_Object).astore(2);
+                    for (int part = 0; part < configurations; part++) callPart(part, code);
+                    code.aload(1).invokeinterface(SETTINGS, "failIfInvalid", ConstantDescs.MTD_void);
+                    for (int part = configurations; part < parts.size(); part++) callPart(part, code);
+                    code.aload(2).areturn();
                 }));
     }
 
-    /** Divides the creation order into the content of the methods. */
-    private List<List<String>> parts() {
+    /** Local variable 1 has the settings, and 2 the array of all objects. */
+    private static void callPart(int part, CodeBuilder code) {
+        code.aload(2).aload(1).invokestatic(MAIN, "create" + part, CREATE);
+    }
+
+    /** Divides objects in their creation order into the content of the methods. */
+    private List<List<String>> parts(List<String> objects) {
         List<List<String>> parts = new ArrayList<>();
         int values = VALUES_PER_METHOD;
-        for (String object : graph.creationOrder()) {
+        for (String object : objects) {
             if (values >= VALUES_PER_METHOD) {
                 parts.add(new ArrayList<>());
                 values = 0;
@@ -111,11 +124,15 @@ final class ApplicationClass {
         return parts;
     }
 
-    /** Local variable 0 has the array of all objects. */
-    private void create(String object, CodeBuilder code) {
+    /** Local variable 0 has the array of all objects, and 1 the settings, which only a configuration record needs. */
+    private void create(String object, boolean configuration, CodeBuilder code) {
         Factory factory = factories.get(object);
         List<ClassDesc> parameters = new ArrayList<>();
         code.aload(0).loadConstant(factory.index());
+        if (configuration) {
+            parameters.add(SETTINGS);
+            code.aload(1);
+        }
         for (ObjectGraph.Targets targets : graph.targetsFor(object)) {
             parameters.add(targets.list() ? ConstantDescs.CD_List : ConstantDescs.CD_Object);
             if (targets.list()) loadList(targets.types(), code);

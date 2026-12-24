@@ -3,6 +3,8 @@ package jolt.wiring;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
+import jolt.model.SettingModel;
+import jolt.spi.Setting;
 
 import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
@@ -34,16 +36,45 @@ record BeanModel(CompiledClass origin, List<String> interfaces, List<DependencyM
     ConstructedObject object() { return ConstructedObject.of(binaryName(), binaryName(), interfaces, dependencies); }
 }
 
-/** An object that generated code creates, with one dependency for each parameter of its constructor. */
-record ConstructedObject(ObjectModel model, List<DependencyModel> dependencies) {
+/** An object that generated code creates. */
+sealed interface GeneratedObject {
+    ObjectModel model();
+
+    default ClassDesc type() { return ClassDesc.of(model().type()); }
+}
+
+/** A record that is created from the configuration. */
+record ConfigurationModel(CompiledClass origin, String prefix, List<String> interfaces, List<ComponentModel> components)
+        implements GeneratedObject {
+    ConfigurationModel {
+        interfaces = List.copyOf(interfaces);
+        components = List.copyOf(components);
+    }
+
+    @Override
+    public ObjectModel model() {
+        return new ObjectModel(origin.binaryName(), origin.binaryName(), interfaces, List.of(),
+                components.stream().map(ComponentModel::setting).toList());
+    }
+}
+
+/** A component with the erasure of its type. */
+record ComponentModel(String name, ComponentType type, ClassDesc erasure, Optional<String> defaultText,
+                      SettingModel setting) {}
+
+/** The type of the values of a component. An enum has the class with its constants. */
+record ComponentType(Setting.Type type, Optional<CompiledClass> constants, Setting.Shape shape) {
+    Setting settingOf(String name) { return new Setting(name, type, shape, Optional.empty()); }
+}
+
+/** An object with one dependency for each parameter of its constructor. */
+record ConstructedObject(ObjectModel model, List<DependencyModel> dependencies) implements GeneratedObject {
     ConstructedObject { dependencies = List.copyOf(dependencies); }
 
     static ConstructedObject of(String type, String origin, List<String> interfaces, List<DependencyModel> dependencies) {
         return new ConstructedObject(new ObjectModel(type, origin, interfaces,
-                dependencies.stream().map(DependencyModel::dependency).toList()), dependencies);
+                dependencies.stream().map(DependencyModel::dependency).toList(), List.of()), dependencies);
     }
-
-    ClassDesc type() { return ClassDesc.of(model.type()); }
 }
 
 /** What one constructor parameter asks for, with what the generated code for it needs. */

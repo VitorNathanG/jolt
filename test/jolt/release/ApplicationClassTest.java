@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import jolt.launch.Application;
@@ -19,6 +20,8 @@ import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
+import jolt.spi.Setting;
+import jolt.spi.Settings;
 import org.junit.jupiter.api.Test;
 
 /** Public, because a generated class in another package calls it. */
@@ -31,6 +34,14 @@ public class ApplicationClassTest {
     public record Created(int index, List<Object> arguments) {}
 
     private static final List<Integer> CREATED = new ArrayList<>();
+    private static final Settings NO_SETTINGS = new Settings() {
+        @Override
+        public Object create(String prefix, String type, Setting[] settings, Function<Object[], Object> constructor) {
+            throw new AssertionError("no object has settings");
+        }
+
+        @Override public void failIfInvalid() {}
+    };
 
     /** Called by the bootstrap of the test. */
     public static Object create(int index, Object[] arguments) {
@@ -49,7 +60,7 @@ public class ApplicationClassTest {
         ObjectGraph graph = new ObjectGraph(modules);
         CREATED.clear();
 
-        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects();
+        Object[] created = load(ApplicationClass.generate(modules, graph)).createObjects(NO_SETTINGS);
 
         assertEquals(graph.creationOrder(), CREATED.stream().map(ApplicationClassTest::name).toList());
         assertEquals(IntStream.range(0, OBJECTS).boxed().toList(),
@@ -73,7 +84,7 @@ public class ApplicationClassTest {
         List<Dependency> dependencies = index == LIST_OWNER ? List.of(new Dependency(Dependency.Kind.ALL, TASK, position))
                 : index % 2 == 1 ? List.of(new Dependency(Dependency.Kind.CLASS, name(index + 1), position)) : List.of();
         return new ObjectModel(name(index), name(index),
-                index == LIST_OWNER ? List.of() : List.of(TASK), dependencies);
+                index == LIST_OWNER ? List.of() : List.of(TASK), dependencies, List.of());
     }
 
     /** Sorted by name as by index. */
