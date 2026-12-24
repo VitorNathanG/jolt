@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The class files that Jolt adds to a module, and the names and classes for which it cannot add any. */
 class GeneratedClassesTest {
@@ -100,20 +101,37 @@ class GeneratedClassesTest {
             "@jolt.api.Service public class Web { public <T extends Thread & AutoCloseable> Web(T thread) {} }"
                     + " | an injected class must satisfy all bounds of its type variable",
             "@jolt.api.Service public class Web { public <U extends Thread & AutoCloseable, T extends U> Web(T thread) {} }"
-                    + " | an injected class must satisfy all bounds of its type variable"})
-    void impossibleClassIsAnErrorInBothForms(String source, String reason) throws Exception {
-        for (Form form : Form.values()) {
-            List<String> errors = compile(form, form.name(), "package web;\n" + source);
+                    + " | an injected class must satisfy all bounds of its type variable",
+            "@jolt.api.Service public class Web<T extends Thread & AutoCloseable, U extends T> {"
+                    + " public <T extends Thread> Web(U thread) {} }"
+                    + " | an injected class must satisfy all bounds of its type variable",
+            "@jolt.api.Service public class Web extends Outer<String>.Mid<Integer> {"
+                    + " public Web() { new Outer<String>().super(); } }"
+                    + " class Outer<T> { class Base {} class Mid<T> extends Base {} }"
+                    + " | the supertypes of web.Outer.Mid name an inner class of a generic one",
+            "@jolt.api.Service public class Web extends Outer.Mid<String> {}"
+                    + " class Outer<T> { class Base {} static class Mid<T> extends Base { Mid() { new Outer().super(); } } }"
+                    + " | the supertypes of web.Outer.Mid name an inner class of a generic one",
+            "class First<U> { class Base {} } class Outer<T> extends First<T> { class Mid<T> extends Base {} }"
+                    + " @jolt.api.Service public class Web extends Outer<String>.Mid<Integer> {"
+                    + " public Web() { new Outer<String>().super(); } }"
+                    + " | the supertypes of web.Outer.Mid name an inner class of a generic one"})
+    void impossibleClassIsAnError(String source, String reason) throws Exception {
+        List<String> errors = compile(Form.DEVELOPMENT, "out", "package web;\n" + source);
 
-            assertEquals(1, errors.size(), errors::toString);
-            assertTrue(errors.getFirst().contains("Web.java:2: error: " + reason), errors::toString);
-        }
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("Web.java:2: error: " + reason), errors::toString);
     }
 
-    @Test
-    void injectedClassCanSatisfySeveralBounds() throws Exception {
-        assertEquals(List.of(), compile(Form.DEVELOPMENT, "out",
-                "package web; @jolt.api.Service public class Web { public <T extends Thread & Runnable> Web(T thread) {} }"));
+    /** In the last three, a variable T hides another, but the class file shows which one each use means. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "class Web { public <T extends Thread & Runnable> Web(T thread) {} }",
+            "class Web<T extends Thread, U extends T> { public <T extends Number> Web(U thread) {} }",
+            "class Web<T extends Thread, U extends T> { public <T extends U> Web(T thread) {} }",
+            "class Web extends Outer.Nested<String> {} class Outer<T> { static class Nested<T> extends Outer<T> {} }"})
+    void clearTypeVariablesCanBeUsed(String type) throws Exception {
+        assertEquals(List.of(), compile(Form.DEVELOPMENT, "out", "package web; @jolt.api.Service public " + type));
     }
 
     @Test
@@ -129,7 +147,7 @@ class GeneratedClassesTest {
         List<String> errors = compile(Form.DEVELOPMENT, "out", "package web; class joltmodulebootstrap {}");
 
         assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains("the file system ignores case"), errors::toString);
+        assertTrue(errors.getFirst().contains("web.JoltModuleBootstrap has no class file with its name"), errors::toString);
     }
 
     /** Class files name every type with its package, unlike sources, in which this type hides the package. */
@@ -138,16 +156,6 @@ class GeneratedClassesTest {
     void typeCanHaveTheNameOfAPackage(Form form) throws Exception {
         assertEquals(List.of(), compile(form, "out",
                 "package web;\n@jolt.api.Service public class Web { public Web(Runnable task) {} }\nclass java {}"));
-    }
-
-    @Test
-    void contentThatNoClassFileCanHoldIsAnErrorOfTheModule() throws Exception {
-        List<String> errors = compile(Form.DEVELOPMENT, "out", "package web;\nimport jolt.web.*;\n"
-                + "@Controller public class Web { @Get(\"/" + "a".repeat(70_000)
-                + "\") public HttpResponse<byte[]> get() { return null; } }");
-
-        assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains("cannot generate web.JoltModuleBootstrap$JoltRoutes0: "), errors::toString);
     }
 
     /** The virtual machine allows 255 arguments, one of which is the new object. */

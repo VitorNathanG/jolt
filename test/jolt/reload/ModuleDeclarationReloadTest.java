@@ -52,6 +52,31 @@ class ModuleDeclarationReloadTest extends EngineTest {
         assertEquals("2 edited /send 2", get("/send"), log::toString);
     }
 
+    /** The compiler allows the name, and no package is hidden from the generated classes at run time. */
+    @Test
+    void inheritedTypeOfAHiddenPackageCanBeInjected() throws Throwable {
+        write("state/module-info.java", STATE);
+        write("state/Base.java", "package state; public class Base extends state.internal.Hidden {}");
+        write("state/internal/Hidden.java", """
+                package state.internal;
+                public class Hidden {
+                    @jolt.api.Service public static class Rows { @Override public String toString() { return "3 rows"; } }
+                }
+                """);
+        write("web/Web.java", """
+                package web;
+                import jolt.web.*;
+                @Controller public class Web extends state.Base {
+                    private final Rows rows;
+                    public Web(Rows rows) { this.rows = rows; }
+                    @Get("/rows") public HttpResponse<byte[]> rows() { return HttpResponse.text(200, "" + rows); }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("3 rows", get("/rows"), log::toString);
+    }
+
     @Test
     void removedExportInUseRejectsTheReload() throws Throwable {
         start();

@@ -15,17 +15,18 @@ JUNIT_URL := https://repo1.maven.org/maven2/org/junit/platform/$(JUNIT_NAME)/$(J
 # Allowed dependencies between framework packages, as from:to.
 PACKAGE_EDGES := \
   jolt:jolt.http jolt:jolt.release jolt:jolt.reload jolt:jolt.source jolt:jolt.spi jolt:jolt.web jolt:jolt.web.runtime \
-  jolt.compile:jolt.model jolt.compile:jolt.processor jolt.compile:jolt.source \
+  jolt.compile:jolt.model jolt.compile:jolt.source jolt.compile:jolt.wiring \
   jolt.http:jolt.web \
   jolt.launch:jolt.http jolt.launch:jolt.spi jolt.launch:jolt.web jolt.launch:jolt.web.runtime \
   jolt.launch:jolt.web.spi \
-  jolt.processor:jolt.api jolt.processor:jolt.model jolt.processor:jolt.spi jolt.processor:jolt.web jolt.processor:jolt.web.spi \
   jolt.release:jolt.compile jolt.release:jolt.launch jolt.release:jolt.model jolt.release:jolt.source \
   jolt.reload:jolt.compile jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
   jolt.reload:jolt.spi \
   jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \
   jolt.web.runtime:jolt.spi jolt.web.runtime:jolt.web jolt.web.runtime:jolt.web.spi \
-  jolt.web.spi:jolt.web
+  jolt.web.spi:jolt.web \
+  jolt.wiring:jolt.api jolt.wiring:jolt.model jolt.wiring:jolt.source jolt.wiring:jolt.spi jolt.wiring:jolt.web \
+  jolt.wiring:jolt.web.spi
 
 all: build
 

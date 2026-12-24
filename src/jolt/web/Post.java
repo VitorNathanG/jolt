@@ -8,12 +8,12 @@ import java.lang.annotation.Target;
 
 /** Maps a controller method to an HTTP POST path. */
 @Target(ElementType.METHOD)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Repeatable(Post.Routes.class)
 public @interface Post {
     String value();
 
     @Target(ElementType.METHOD)
-    @Retention(RetentionPolicy.SOURCE)
+    @Retention(RetentionPolicy.CLASS)
     @interface Routes { Post[] value(); }
 }

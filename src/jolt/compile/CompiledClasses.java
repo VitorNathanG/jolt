@@ -5,7 +5,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -27,6 +29,18 @@ public final class CompiledClasses {
         try (Stream<Path> files = Files.walk(outputDirectory)) {
             return files.filter(path -> path.toString().endsWith(SUFFIX)).sorted().toList();
         }
+    }
+
+    /** The files of the classes and of the module declaration, by the binary names of their classes. */
+    static Map<String, Path> byName(Path outputDirectory) throws IOException {
+        Map<String, Path> files = new TreeMap<>();
+        for (Path file : withDeclaration(outputDirectory)) files.put(binaryName(outputDirectory, file), file);
+        return files;
+    }
+
+    /** The file for a class. */
+    static Path fileOf(String binaryName, Path outputDirectory) {
+        return outputDirectory.resolve(binaryName.replace('.', File.separatorChar) + SUFFIX);
     }
 
     static Path declarationIn(Path outputDirectory) { return outputDirectory.resolve(DECLARATION); }

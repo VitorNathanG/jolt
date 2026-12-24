@@ -92,7 +92,7 @@ public class ApplicationClassTest {
         return (Application) loader.loadClass(ApplicationClass.NAME).getConstructor().newInstance();
     }
 
-    /** A class with the methods that the processor would generate, which pass their arguments on. */
+    /** A class with the methods that would be generated, which pass their arguments on. */
     private static byte[] bootstrap() {
         ClassDesc test = ApplicationClassTest.class.describeConstable().orElseThrow();
         ClassDesc array = ConstantDescs.CD_Object.arrayType();

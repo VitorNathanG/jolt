@@ -1,11 +1,9 @@
-package jolt.processor;
+package jolt.wiring;
 
 import jolt.model.CreationOrder;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 
-import javax.lang.model.element.VariableElement;
-import javax.lang.model.util.ElementFilter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -14,9 +12,9 @@ import java.util.Set;
 
 /** Orders same-module beans by constructor dependencies and rejects cycles. */
 final class BeanOrderer {
-    private final ProcessorDiagnostics diagnostics;
+    private final ModuleErrors errors;
 
-    BeanOrderer(ProcessorDiagnostics diagnostics) { this.diagnostics = diagnostics; }
+    BeanOrderer(ModuleErrors errors) { this.errors = errors; }
 
     List<BeanModel> order(Map<String, BeanModel> beans) {
         List<BeanModel> ordered = new ArrayList<>();
@@ -38,9 +36,7 @@ final class BeanOrderer {
                 dependency.kind() == Dependency.Kind.CLASS && beans.containsKey(dependency.type())
                         ? List.of(dependency.type()) : List.of()).cycle().orElseThrow();
         BeanModel first = beans.get(cycle.types().getFirst());
-        VariableElement parameter = ElementFilter.constructorsIn(first.origin().getEnclosedElements())
-                .getFirst().getParameters().get(cycle.dependency());
-        diagnostics.error(parameter, cycle.toString());
+        errors.add(first.origin().constructor().parameters().get(cycle.dependency()), cycle.toString());
     }
 
     private static boolean appendReadyBeans(Map<String, BeanModel> beans, Set<String> completed,

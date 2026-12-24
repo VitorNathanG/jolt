@@ -8,12 +8,12 @@ import java.lang.annotation.Target;
 
 /** Maps a controller method to an HTTP GET path. */
 @Target(ElementType.METHOD)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Repeatable(Get.Routes.class)
 public @interface Get {
     String value();
 
     @Target(ElementType.METHOD)
-    @Retention(RetentionPolicy.SOURCE)
+    @Retention(RetentionPolicy.CLASS)
     @interface Routes { Get[] value(); }
 }

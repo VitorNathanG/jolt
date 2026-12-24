@@ -33,9 +33,9 @@ public final class DashboardController {
 }
 ```
 
-Application classes are ordinary named Java types. Source-retained annotations
+Application classes are ordinary named Java types. Annotations
 describe singleton roles and HTTP routes, while public constructors describe
-dependencies. During Jolt's in-process `javac` task, an annotation processor
+dependencies. After Jolt's in-process `javac` task, Jolt reads them from the class files and
 generates direct `new` calls, typed dependency lookups, and direct route calls.
 Runtime request dispatch is a route-table lookup followed by an `HttpHandler`
 interface call.
@@ -230,7 +230,7 @@ arguments. Content negotiation failures produce `415` or `406`, and a
 `HttpResponse<T>` is immutable and fluent. Existing `text`, `json`, `html`, and
 raw-byte helpers remain available when the application has already encoded the
 body. `HttpRequest` exposes case-insensitive multi-value headers and the
-complete raw body bytes. The processor turns routes and conversion into a direct
+complete raw body bytes. Jolt turns routes and conversion into a direct
 `HttpHandler`; requests do not pass through `Method.invoke` or an annotation
 scanner.
 
@@ -313,7 +313,7 @@ A rejected edit stays pending: the next reload compares the sources with the
 running application again, so fixing the cause applies both changes. Saving the
 same content changes nothing.
 
-Generated wiring includes a model hash in the bootstrap ABI. Consequently,
+Annotations and constructors are part of the compared class files. Consequently,
 changing a route or constructor cannot be misclassified as a body-only edit.
 
 The governing rule is:
@@ -380,16 +380,16 @@ examples/visitors/
 src/jolt/
   DevLoop.java                   development loop
   Release.java                   command that builds a release
-  source/                        discovery, module DAG, and change detection
+  source/                        discovery, module DAG, change detection, places of declarations
   compile/                       in-process javac and class fingerprints
   model/                         objects of modules, resolution of their dependencies
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
   release/                       release build: main class and JAR
   launch/                        start of a released application
+  wiring/                        objects and routes from class files, and generated classes
   web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
-  processor/                     model validation and wiring generation
   api/                           annotations for objects of all applications
   spi/                           generated-code/runtime contracts
 test/jolt/                       framework unit tests

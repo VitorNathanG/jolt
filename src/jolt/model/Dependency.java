@@ -23,6 +23,4 @@ public record Dependency(Kind kind, String type, Position position) {
         Objects.requireNonNull(type);
         Objects.requireNonNull(position);
     }
-
-    String wiring() { return WiringText.part(kind.name()) + WiringText.part(type); }
 }

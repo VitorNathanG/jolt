@@ -7,5 +7,5 @@ import java.lang.annotation.Target;
 
 /** Marks a controller parameter populated from the HTTP request body. */
 @Target(ElementType.PARAMETER)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 public @interface Body {}

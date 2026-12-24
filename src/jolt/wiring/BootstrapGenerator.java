@@ -1,7 +1,6 @@
-package jolt.processor;
+package jolt.wiring;
 
 import jolt.model.ModuleModel;
-import jolt.model.ObjectModel;
 import jolt.spi.Dependencies;
 import jolt.spi.ModuleBootstrap;
 import jolt.spi.ModuleContext;
@@ -20,17 +19,12 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.constant.MethodHandleDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Generates the classes that create and connect the objects of a module with direct calls. */
@@ -43,7 +37,6 @@ final class BootstrapGenerator {
     private static final MethodTypeDesc REFERENCE_CONSTRUCTOR = MethodTypeDesc.of(ConstantDescs.CD_void, SUPPLIER);
 
     private final String name;
-    private final List<ControllerModel> controllers;
     private final RouteGenerator routes;
     private final List<ConstructedObject> objects;
     private final ModuleModel model;
@@ -53,7 +46,6 @@ final class BootstrapGenerator {
 
     BootstrapGenerator(String module, List<BeanModel> beans, List<ControllerModel> controllers) {
         this.name = ModuleModel.bootstrapOf(module);
-        this.controllers = controllers;
         this.routes = new RouteGenerator(module, controllers, classes);
         this.objects = Stream.concat(beans.stream().map(BeanModel::object), routes.objects().stream()).toList();
         this.model = new ModuleModel(module, objects.stream().map(ConstructedObject::model).toList());
@@ -83,8 +75,6 @@ final class BootstrapGenerator {
                                     ownMethod("initialize", INITIALIZE), INITIALIZE);
                             code.areturn();
                         })
-                .withMethodBody("model_" + modelHash(), ConstantDescs.MTD_void,
-                        ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, CodeBuilder::return_)
                 .withMethodBody("initialize", INITIALIZE, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, this::declare);
         for (int index = 0; index < objects.size(); index++)
             addFactory(type, ClassFile.ACC_PRIVATE, index, CREATE,
@@ -209,19 +199,5 @@ final class BootstrapGenerator {
 
     private DirectMethodHandleDesc ownMethod(String method, MethodTypeDesc descriptor) {
         return MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.STATIC, ClassDesc.of(name), method, descriptor);
-    }
-
-    /** The comparison of two versions ignores method code, so a method name carries what that code depends on. */
-    private String modelHash() {
-        String text = Stream.concat(
-                        model.objects().stream().map(ObjectModel::wiring),
-                        controllers.stream().map(ControllerModel::fingerprint))
-                .collect(Collectors.joining("\n"));
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest, 0, 8);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is unavailable", e);
-        }
     }
 }

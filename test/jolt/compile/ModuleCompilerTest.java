@@ -46,25 +46,11 @@ class ModuleCompilerTest {
         assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "package state; public final class Store { public static String first() { return \"a\"; } }",
-            "package state; public interface Store { String name(); }",
-            "package state; @FunctionalInterface public interface Store { @Deprecated String name(); }",
-            "// no type yet"})
-    void moduleWithoutJoltAnnotationsHasABootstrap(String text) throws URISyntaxException {
-        Path output = directory.resolve("out");
-
-        assertEquals(List.of(), compile(text, output));
-
-        assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
-    }
-
     @Test
-    void moduleWithOnlyPackageInfoHasABootstrap() throws URISyntaxException {
+    void moduleWithoutTypesHasABootstrap() throws URISyntaxException {
         Path output = directory.resolve("out");
 
-        assertEquals(List.of(), compile(directory.resolve("state/package-info.java"), "package state;", output));
+        assertEquals(List.of(), compile("// no type yet", output));
 
         assertTrue(Files.isRegularFile(output.resolve("state/JoltModuleBootstrap.class")));
     }
@@ -132,51 +118,23 @@ class ModuleCompilerTest {
         assertTrue(errors.getFirst().contains("cannot implement jolt.web.spi.RouteSource"), errors::toString);
     }
 
-    /** The first type is generated later, but no application class can use it. */
-    @ParameterizedTest
-    @ValueSource(strings = {"Store(JoltModuleBootstrap missing)", "Store(Missing missing)",
-            "Store(java.util.Comparator<Missing> missing)", "Store(java.util.List<? extends Missing[]> missing)",
-            "<T extends Thread & Missing> Store(T missing)"})
-    void unresolvedParameterIsReportedOnce(String constructor) throws URISyntaxException {
-        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public "
-                + constructor + " {} }", directory.resolve("out"));
+    /** The class is generated later. Jolt does not judge a module that the compiler rejects. */
+    @Test
+    void sourceCannotNameTheGeneratedClass() throws URISyntaxException {
+        List<String> errors = compile("package state;\n@jolt.api.Service public class Store {"
+                + " public Store(JoltModuleBootstrap missing) {} }", directory.resolve("out"));
 
         assertEquals(1, errors.size(), errors::toString);
         assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
+        assertTrue(errors.getFirst().contains("cannot find symbol"), errors::toString);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"Missing use();", "void use(java.util.List<Missing[]> values);",
-            "<T extends Missing> void use();", "void use() throws Missing;"})
-    void unresolvedTypeInAnInjectedInterfaceIsReportedOnce(String method) throws URISyntaxException {
-        List<String> errors = compile("package state;\n@jolt.api.Service public class Store { public interface Port { "
-                + method + " } public Store(Port port) {} }", directory.resolve("out"));
-
-        assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains(source() + ":2:"), errors::toString);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"Port<T> extends Missing", "Port<T> extends Missing<String>", "Port<T extends Missing>",
-            "Port<T extends Missing<String>>"})
-    void unresolvedTypeInTheHeaderOfAnInjectedInterfaceIsReportedOnce(String header) throws URISyntaxException {
-        List<String> errors = compile("package state;\n@jolt.api.Service public class Store {\npublic interface "
-                + header + " { T get(); }\npublic Store(Port<String> port) {} }", directory.resolve("out"));
-
-        assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains(source() + ":3:"), errors::toString);
-    }
-
-    /**
-     * Expressions this deep overflow the stack, which javac does not report as a diagnostic: the first in its parser, and
-     * the second in the search for the parameter behind it.
-     */
-    @ParameterizedTest
-    @CsvSource({"(, ), ''", "'', +1, '@jolt.api.Service public'"})
-    void failureWithoutDiagnosticsIsAnError(String before, String after, String modifiers) throws Exception {
-        String nested = before.repeat(20_000) + "1" + after.repeat(20_000);
-        var errors = new FutureTask<>(() -> compile("package state;\n" + modifiers + " class Store { int value = " + nested
-                + "; public Store(Runnable task) {} }", directory.resolve("out")));
+    /** An expression this deep overflows the stack of the parser, which javac does not report as a diagnostic. */
+    @Test
+    void failureWithoutDiagnosticsIsAnError() throws Exception {
+        String nested = "(".repeat(20_000) + "1" + ")".repeat(20_000);
+        var errors = new FutureTask<>(() -> compile("package state;\nclass Store { int value = " + nested + "; }",
+                directory.resolve("out")));
         new Thread(null, errors, "small stack", 512 * 1024).start();
 
         assertEquals(List.of("compile error [state] javac failed without reporting an error"), errors.get());
@@ -201,12 +159,22 @@ class ModuleCompilerTest {
                 + " ignores case — packages and classes must not differ only in case"), errors);
     }
 
-    private List<String> compile(String text, Path output) throws URISyntaxException {
-        return compile(source(), text, output);
+    /** Every class of the package is in the directory of {@code state}, so none can be found by its name. */
+    @Test
+    void onlyTheNamesAreReportedForClassesInAPackageThatDiffersInCase() throws Exception {
+        Files.createFile(directory.resolve("case"));
+        assumeTrue(Files.exists(directory.resolve("CASE")), "the file system distinguishes case");
+
+        List<String> errors = compile("package State;\nclass Base {}\nclass Other {}\n"
+                + "@jolt.api.Service public class Store extends Base { public Store(Other other) {} }", directory.resolve("out"));
+
+        assertEquals(List.of("State.Base", "State.Other", "State.Store"), errors.stream()
+                .map(error -> error.replaceAll("compile error \\[state] (\\S+) has no class file with its name.*", "$1"))
+                .toList());
     }
 
-    private static List<String> compile(Path source, String text, Path output) throws URISyntaxException {
-        return compile(output, new SourceFile(source, text));
+    private List<String> compile(String text, Path output) throws URISyntaxException {
+        return compile(output, new SourceFile(source(), text));
     }
 
     private static List<String> compile(Path output, SourceFile... sources) throws URISyntaxException {

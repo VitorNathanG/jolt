@@ -7,7 +7,7 @@ import java.lang.annotation.Target;
 
 /** Selects the DI-managed codec used to encode a typed response body. */
 @Target({ElementType.TYPE, ElementType.METHOD})
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 public @interface Produces {
     Class<? extends BodyCodec> value();
 }

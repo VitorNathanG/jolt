@@ -1,9 +1,9 @@
 package jolt.compile;
 
 import jolt.model.ModuleModel;
-import jolt.processor.JoltProcessor;
-import jolt.processor.Wiring;
 import jolt.source.SourceModule;
+import jolt.wiring.ModuleWiring;
+import jolt.wiring.Wiring;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -17,21 +17,24 @@ import javax.tools.StandardLocation;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
-/** Runs one isolated, in-process javac task for a source module. */
+/** Compiles a source module with one isolated, in-process javac task, and adds the classes that wire its objects. */
 public final class ModuleCompiler {
     private final JavaCompiler compiler;
     private final Path frameworkJar;
-    private final Wiring wiring;
+    private final ModuleWiring wiring;
 
     /** Compiles modules whose objects a container creates and connects, so that a reload can replace them. */
     public static ModuleCompiler forDevelopment(Path frameworkJar) {
@@ -47,16 +50,18 @@ public final class ModuleCompiler {
         this.compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("Jolt requires a JDK with an in-process compiler");
         this.frameworkJar = frameworkJar;
-        this.wiring = wiring;
+        this.wiring = new ModuleWiring(frameworkJar, wiring);
     }
 
+    /** The output directory must be absent or empty. */
     public CompilationResult compile(SourceModule module, Path outputDirectory,
                                      Collection<Path> dependencyOutputs) {
         List<String> structureErrors = structureErrors(module);
         if (!structureErrors.isEmpty()) return CompilationResult.failure(structureErrors);
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (var files = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
-            Files.createDirectories(outputDirectory);
+            // On a file system that ignores case, the generated classes need the directory with the spelling of their package.
+            Files.createDirectories(outputDirectory.resolve(module.name()));
             files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(outputDirectory));
             files.setLocationFromPaths(StandardLocation.MODULE_PATH,
                     Stream.concat(Stream.of(frameworkJar), dependencyOutputs.stream()).toList());
@@ -68,18 +73,12 @@ public final class ModuleCompiler {
                 units.add(new SuppliedDeclaration(ModuleDeclarations.textFor(module.name(), dependencyOutputs)));
             module.sources().forEach(source -> units.add(source.toFileObject()));
             ClassRecorder recorder = new ClassRecorder(files);
-            JoltProcessor processor = new JoltProcessor(module.name(), wiring);
             JavaCompiler.CompilationTask task =
-                    compiler.getTask(null, recorder, diagnostics, List.of("-nowarn"), null, units);
-            task.setProcessors(List.of(processor));
-            if (succeeds(task)) {
-                Set<String> misnamed = CompiledClasses.withoutFile(recorder.written, outputDirectory);
-                if (!misnamed.isEmpty())
-                    return CompilationResult.failure(misnamed.stream().map(name -> CompileErrors.in(module.name(), name
-                            + " has no class file with its name, because the file system ignores case"
-                            + " — packages and classes must not differ only in case")).toList());
-                if (!declared) ModuleDeclarations.exportAllPackages(outputDirectory);
-                return CompilationResult.success(processor.model());
+                    compiler.getTask(null, recorder, diagnostics, List.of("-nowarn", "-proc:none"), null, units);
+            if (task.call()) {
+                CompilationResult result = wire(module, recorder.written, outputDirectory, dependencyOutputs);
+                if (!declared && result.errors().isEmpty()) ModuleDeclarations.exportAllPackages(outputDirectory);
+                return result;
             }
             List<String> errors = diagnostics.getDiagnostics().stream()
                     .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
@@ -94,14 +93,41 @@ public final class ModuleCompiler {
         }
     }
 
-    /** javac fails after overflowing its stack, but passes on an overflow in a processor. */
-    private static boolean succeeds(JavaCompiler.CompilationTask task) {
-        try {
-            return task.call();
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof StackOverflowError) return false;
-            throw e;
+    /** Reads no class before all have the file with their name, because another one could be there. */
+    private CompilationResult wire(SourceModule module, Set<String> written, Path outputDirectory,
+                                   Collection<Path> dependencyOutputs) throws IOException {
+        List<String> misnamed = misnamedErrors(module, written, outputDirectory);
+        if (!misnamed.isEmpty()) return CompilationResult.failure(misnamed);
+        return switch (wiring.read(module, CompiledClasses.byName(outputDirectory), List.copyOf(dependencyOutputs))) {
+            case ModuleWiring.Result.Rejected(List<ModuleWiring.Error> errors) -> CompilationResult.failure(
+                    errors.stream().map(error -> CompileErrors.of(module.name(), error)).toList());
+            case ModuleWiring.Result.Generated(ModuleModel model, Map<String, byte[]> classes) -> {
+                write(classes, outputDirectory);
+                List<String> errors = misnamedErrors(module, classes.keySet(), outputDirectory);
+                yield errors.isEmpty() ? CompilationResult.success(model) : CompilationResult.failure(errors);
+            }
+        };
+    }
+
+    private static void write(Map<String, byte[]> classes, Path outputDirectory) throws IOException {
+        for (Map.Entry<String, byte[]> generated : classes.entrySet()) {
+            try {
+                Files.write(CompiledClasses.fileOf(generated.getKey(), outputDirectory), generated.getValue(),
+                        StandardOpenOption.CREATE_NEW);
+            } catch (FileAlreadyExistsException e) {
+                // A class of the module has the name in another case. The file keeps that name, so the generated class is
+                // reported as one without a file.
+            }
         }
+    }
+
+    private static List<String> misnamedErrors(SourceModule module, Set<String> written, Path outputDirectory)
+            throws IOException {
+        return CompiledClasses.withoutFile(written, outputDirectory).stream()
+                .map(name -> CompileErrors.in(module.name(), name
+                        + " has no class file with its name, because the file system ignores case"
+                        + " — packages and classes must not differ only in case"))
+                .toList();
     }
 
     private static List<String> structureErrors(SourceModule module) {

@@ -16,7 +16,7 @@ import jolt.web.Put;
 
 import java.util.List;
 
-/** HTTP routes; the processor turns these annotations into direct generated handlers. */
+/** HTTP routes; Jolt generates direct handlers from these annotations. */
 @Controller
 @Consumes(DemoJsonCodec.class)
 @Produces(DemoJsonCodec.class)

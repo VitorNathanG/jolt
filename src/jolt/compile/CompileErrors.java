@@ -2,6 +2,7 @@ package jolt.compile;
 
 import jolt.model.Position;
 import jolt.model.WiringException;
+import jolt.wiring.ModuleWiring;
 
 import java.util.stream.Collectors;
 
@@ -10,6 +11,11 @@ public final class CompileErrors {
     private CompileErrors() {}
 
     static String in(String module, String text) { return "compile error [" + module + "] " + text; }
+
+    static String of(String module, ModuleWiring.Error error) {
+        return error.position().map(position -> of(new WiringException.Error(module, error.message(), position)))
+                .orElseGet(() -> in(module, "error: " + error.message()));
+    }
 
     /** Looks like an error of the compiler: the place, the message, the line, and a marker below the position. */
     public static String of(WiringException.Error error) {

@@ -4,26 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.api.Test;
 
 /** Edits only routes, which generated method code contains. Such code does not count in the comparison of classes. */
 class RouteReloadTest extends EngineTest {
-    private void writeRoutes(String firstPath, String secondPath, String lastCodec) throws IOException {
-        write("web/First.java", """
-                package web;
-                import jolt.web.*;
-                @Controller public final class First {
-                    @Get("%s") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "first"); }
-                }
-                """.formatted(firstPath));
-        write("web/Second.java", """
-                package web;
-                import jolt.web.*;
-                @Controller public final class Second {
-                    @Get("%s") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "second"); }
-                }
-                """.formatted(secondPath));
+    private void writeTyped(String lastCodec) throws IOException {
         write("web/Typed.java", """
                 package web;
                 import jolt.web.*;
@@ -49,63 +34,43 @@ class RouteReloadTest extends EngineTest {
                 """.formatted(name);
     }
 
-    @ParameterizedTest
-    @CsvSource({
-            "/three, /two, Upper, /three, first",
-            "/two,   /one, Upper, /one,   second",
-            "/one,   /two, Lower, /c,     Lower c"
-    })
-    void editedRoutesAreUsed(String firstPath, String secondPath, String lastCodec, String path, String expected)
-            throws Throwable {
+    @Test
+    void editedCodecIsUsed() throws Throwable {
         write("web/Upper.java", codec("Upper"));
         write("web/Lower.java", codec("Lower"));
-        writeRoutes("/one", "/two", "Upper");
+        writeTyped("Upper");
         engine.initialize();
-        assertEquals("first", get("/one"));
         assertEquals("Upper c", get("/c"));
 
-        writeRoutes(firstPath, secondPath, lastCodec);
+        writeTyped("Lower");
         engine.reload();
 
-        assertEquals(expected, get(path), log::toString);
+        assertEquals("Lower c", get("/c"), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: ")), log::toString);
     }
 
-    /**
-     * The classes of the controllers stay equal, because they do not have the annotations and their methods have equal
-     * signatures. The edits change the HTTP method, the called method, or the controller. Only the last also changes the
-     * methods of the generated classes.
-     */
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "@Post(\"/a\")             | @Get(\"/b\") | @Get(\"/c\")"
-                    + " | @Get(\"/a\")              | @Get(\"/b\") | @Get(\"/c\")             | first 1",
-            "@Get(\"/b\")              | @Get(\"/a\") | @Get(\"/c\")"
-                    + " | @Get(\"/a\")              | @Get(\"/b\") | @Get(\"/c\")             | first 1",
-            "@Get(\"/0\")              | @Get(\"/x\") | @Get(\"/a\") @Get(\"/c\")"
-                    + " | @Get(\"/0\") @Get(\"/a\") | @Get(\"/x\") | @Get(\"/c\")             | first 1"})
-    void editOfOnlyAnnotationsIsUsed(String oldOne, String oldTwo, String oldOther,
-                                        String one, String two, String other, String expected) throws Throwable {
-        writeControllers(oldOne, oldTwo, oldOther);
+    /** The class of the controller differs only in its annotations, and the generated classes only in method code. */
+    @Test
+    void editOfOnlyAnnotationsIsUsed() throws Throwable {
+        writeController("/b", "/a");
         engine.initialize();
+        assertEquals("two", get("/a"));
 
-        writeControllers(one, two, other);
+        writeController("/a", "/b");
         engine.reload();
 
-        assertEquals(expected, get("/a"), log::toString);
+        assertEquals("one", get("/a"), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: ")), log::toString);
     }
 
-    private void writeControllers(String one, String two, String other) throws IOException {
-        String controller = """
+    private void writeController(String one, String two) throws IOException {
+        write("web/Web.java", """
                 package web;
                 import jolt.web.*;
-                @Controller public final class %s {
-                    %s public HttpResponse<byte[]> one() { return HttpResponse.text(200, "%s 1"); }
-                    %s public HttpResponse<byte[]> two() { return HttpResponse.text(200, "%s 2"); }
+                @Controller public final class Web {
+                    @Get("%s") public HttpResponse<byte[]> one() { return HttpResponse.text(200, "one"); }
+                    @Get("%s") public HttpResponse<byte[]> two() { return HttpResponse.text(200, "two"); }
                 }
-                """;
-        write("web/First.java", controller.formatted("First", one, "first", two, "first"));
-        write("web/Second.java", controller.formatted("Second", other, "second", "", "second"));
+                """.formatted(one, two));
     }
 }

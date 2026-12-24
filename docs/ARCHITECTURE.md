@@ -72,7 +72,7 @@ replaced together with it.
 ## 3. Application programming model
 
 Application source consists of ordinary named Java classes whose roles, routes,
-and body formats are described by source-retained annotations:
+and body formats are described by annotations:
 
 - `@Service` marks an application singleton.
 - `@Controller` marks an HTTP endpoint singleton.
@@ -81,7 +81,7 @@ and body formats are described by source-retained annotations:
 - `@Consumes` and `@Produces` select DI-managed `BodyCodec` services.
 - `@Direct` asks for the implementation of an interface instead of a reference.
 
-Dependencies are public constructor parameters. The annotation processor
+Dependencies are public constructor parameters. `ModuleWiring`
 orders same-module construction, generates typed access to dependencies from
 lower modules and to one or all implementations of interfaces from any module, and
 generates a class with direct calls for the routes of each controller.
@@ -186,7 +186,7 @@ body. Raw byte, text, HTML, and JSON factories bypass codec conversion.
 The programming model is reflection-free at runtime because application
 discovery occurs during compilation.
 
-### 4.1 Where the processor runs
+### 4.1 Compilation and generation
 
 [`ModuleCompiler`](../src/jolt/compile/ModuleCompiler.java) obtains the compiler with:
 
@@ -194,35 +194,49 @@ discovery occurs during compilation.
 JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 ```
 
-It creates one isolated JSR 199 compilation task per module and gives it a new
-`JoltProcessor` for this module. The processor runs during initial compilation and every
-reload compilation. Afterwards the compiler takes the model of the module from it.
-The processor writes generated classes as class files, so nothing is compiled for them. No
-external `javac` process and no preliminary build phase are involved.
+It creates one isolated JSR 199 compilation task per module, without annotation processing.
+If the compiler reports an error, Jolt reads nothing. Otherwise
+[`ModuleWiring`](../src/jolt/wiring/ModuleWiring.java) reads the class files, checks them, and
+returns the model of the module with generated classes. These are class files too, so nothing is
+compiled for them. No external `javac` process and no preliminary build phase are involved.
 
-After the task, `ModuleCompiler` checks that there is a file with the name of every class
-that `javac` wrote. On a file system that ignores case, `javac` writes packages or classes
-whose names differ only in case to the same place and reports success.
+Jolt therefore needs three things from a compiler: its error messages, the class files, and
+the names of all classes that it wrote. The class files must have their methods in the order of
+declaration, a `SourceFile` attribute, and flags on bridges and other synthetic methods.
 
-### 4.2 Processor validation
+Before it reads a class, `ModuleCompiler` checks that there is a file with the name of every
+class that `javac` wrote, and it checks the generated ones after writing them. On a file system
+that ignores case, `javac` writes packages or classes whose names differ only in case to the same
+place and reports success. A generated class never replaces an existing file.
 
-[`JoltProcessor.java`](../src/jolt/processor/JoltProcessor.java) owns only the
-annotation-processing lifecycle. It delegates source-model reading and
-validation to
-[`DeclarationReader`](../src/jolt/processor/DeclarationReader.java),
-[`ApplicationModelReader`](../src/jolt/processor/ApplicationModelReader.java) and
-[`RouteReader`](../src/jolt/processor/RouteReader.java), which verify at compile time
-that:
+### 4.2 Reading and validation
+
+The annotations of Jolt are in the class files, but are not visible to reflection.
+[`ClassFinder`](../src/jolt/wiring/ClassFinder.java) finds a class by its exact name in the module,
+in the modules below it, in the JDK, or in the framework. No class is loaded. Reading a
+[`CompiledClass`](../src/jolt/wiring/CompiledClass.java) follows some rules of class files:
+
+- The access of a nested class, and whether it is static, are in the entry about itself in its
+  `InnerClasses` attribute. The flags of the file cannot represent private or protected.
+- Type arguments come from `Signature` attributes. `TypeRules` substitutes them through the supertypes. The
+  supertypes of a type without its arguments have none, as in Java.
+- Classes in method bodies are ignored. So are bridges and other synthetic methods, because the
+  compiler copies annotations to bridges.
+
+[`DeclarationReader`](../src/jolt/wiring/DeclarationReader.java),
+[`ApplicationModelReader`](../src/jolt/wiring/ApplicationModelReader.java) and
+[`RouteReader`](../src/jolt/wiring/RouteReader.java) verify at compile time that:
 
 - the Java module has the name of the directory, reads the module `jolt`, and
   requires no JDK module with exported packages that the running process lacks;
 - beans are public concrete classes, not inner ones, to which the bootstrap has access;
-- no class has a name that is reserved for generated ones;
 - each bean has an implicit no-arg constructor or exactly one public explicit
   constructor;
 - constructor dependencies on classes inside a module are acyclic;
 - the class of a constructor parameter satisfies all bounds of its type variable, which the
   descriptor of the constructor does not show;
+- the supertypes of a bean do not name an inner class with a type variable that another one
+  hides, because class files do not show which is meant;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
@@ -236,17 +250,28 @@ that:
 - route methods accept at most one `HttpRequest` and one `@Body` parameter;
 - typed bodies declare compatible `@Consumes` and `@Produces` codecs.
 
-[`BeanOrderer`](../src/jolt/processor/BeanOrderer.java) validates same-module
+`ModuleWiring` itself rejects classes with a name that is reserved for generated ones.
+[`BeanOrderer`](../src/jolt/wiring/BeanOrderer.java) validates same-module
 constructor ordering and cycles. Such a cycle is an error of the module, so a reload
-holds the module back. [`ProcessorDiagnostics`](../src/jolt/processor/ProcessorDiagnostics.java)
-collects errors and prevents code generation after an invalid model. These
-checks move mistakes out of startup and request handling into normal compiler
-diagnostics.
+holds the module back. [`ModuleErrors`](../src/jolt/wiring/ModuleErrors.java)
+collects all errors, which prevent the generation. They look like errors of the compiler, so
+mistakes do not wait for startup or a request.
+
+Exports are checked only for types of the JDK, whose packages the JVM can hide at run time. For
+modules of the application, the compiler checks each name in a source.
+
+Class files have no positions of declarations. When one is needed, for a dependency or an error,
+[`DeclarationPlaces`](../src/jolt/source/DeclarationPlaces.java) parses the source and finds the
+declaration by its names, and an overloaded method by its place among those with its name. The
+sources of all services and controllers of a module are parsed in one task, because the start of
+the parser takes longer than a small source. A method that the compiler added, such as an accessor
+of a record, has the position of its class, and so do all methods with its name. An annotation of
+another package with the simple name of `@Consumes` or `@Produces` can take the position of that one.
 
 ### 4.3 Generated bootstrap
 
 For each module,
-[`BootstrapGenerator`](../src/jolt/processor/BootstrapGenerator.java) creates
+[`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
 service or controller. It and its companions are written with the class-file API of the JDK.
 Class files name every type completely, so types of the application cannot hide others, and
@@ -320,27 +345,21 @@ for hot replacement; reflective application discovery is not.
 
 A release has another form of the class (section 14).
 
-### 4.4 Why generated model hashes exist
+### 4.4 Changes of the wiring
 
-Route annotations have source retention and generated wiring is executable
-code. A changed route path could otherwise look like a method-body-only edit,
-because the wiring sits in method code that the fingerprint ignores.
+Generated wiring is method code, which the fingerprint ignores, so the fingerprint must see
+a changed wiring elsewhere. It does, because everything from which the wiring is generated counts
+in a class of the module or of one below it: annotations, signatures, descriptors, access, and
+supertypes. A changed route path or constructor therefore forces Tier 2, and so does an edit of
+an annotation that leaves the wiring equal, such as another order. Changes only inside an
+application method remain eligible for Tier 1. Two compilations with equal fingerprints have
+models that differ at most in positions.
 
-The processor hashes the model of the objects, without positions, and the routes. It
-emits a public method whose name includes that hash:
-
-```java
-public static void model_4af927716e6a82f3() {}
-```
-
-Any wiring change alters the bootstrap ABI, forcing Tier 2. Changes only inside
-an application method leave the model hash unchanged and remain eligible for
-Tier 1. Two compilations with equal fingerprints therefore have models that differ at
-most in positions.
+Whatever a generator uses in addition must also count in the fingerprint.
 
 ### 4.5 Object model
 
-The run of the processor that generates the bootstrap also creates a
+With the bootstrap, `ModuleWiring` creates a
 [`ModuleModel`](../src/jolt/model/ModuleModel.java) from the same data. It lists the
 objects in the order of their declarations. Each has:
 
@@ -517,7 +536,7 @@ Each module is compiled from the text that was read for the graph, so an edit du
 reload cannot mix two versions of a file. Modules compile in topological order
 and see only:
 
-- `work/jolt.jar`, containing the stable API, SPI, and processor;
+- `work/jolt.jar`, containing the stable API and SPI;
 - compilation outputs of its transitive dependencies.
 
 It cannot accidentally compile against an upper or unrelated module. This
@@ -533,7 +552,7 @@ declaration for each package with a class. Such a module therefore behaves as on
 class path, and a module with a declaration can require it.
 
 The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
-class-file API reads the compiled classes for classification.
+class-file API reads the compiled classes for the wiring and for classification.
 
 Each process keeps its compilation output in its own directory under `work/out` and
 stages it in one under `work/tmp`. Both remain after it ends. Failed output never
@@ -655,8 +674,8 @@ The removed parts are:
   method bodies use.
 
 Everything else counts, so an unforeseen difference recreates the module. The
-comparison includes generated bootstrap classes, so the processor's model hash
-participates in classification.
+comparison includes the generated classes, but a changed wiring is visible in the classes
+from which it was generated (section 4.4).
 
 Known limits:
 
@@ -671,7 +690,8 @@ Known limits:
 - Reflection on a private static constant returns the old value after Tier 1.
 - Edits to `throws` clauses and class-file annotations use Tier 2 although the
   JVM could redefine the class, because importers and reflection may depend on
-  them. Reordering members also uses Tier 2.
+  them, and the wiring is generated from the annotations of Jolt. Reordering members
+  also uses Tier 2.
 
 An edited module that does not compile is held back: the candidate takes its
 running sources, or leaves a new module out. Modules with a source that cannot be
@@ -808,8 +828,8 @@ modules with the code that development uses, and resolves the same `ObjectGraph`
 
 ### 14.1 Wiring
 
-A release has no container. The processor renders the bootstrap of a module in the form
-[`Wiring.RELEASE`](../src/jolt/processor/Wiring.java): one method for each object of the
+A release has no container. The bootstrap of a module is generated in the form
+[`Wiring.RELEASE`](../src/jolt/wiring/Wiring.java): one method for each object of the
 model, with its index in the name, instead of declarations.
 
 ```java
@@ -820,7 +840,7 @@ public static Object create0(Object p0, List p1) throws Throwable {
 
 The parameters have types that every package can use, because the constructor can need a
 type that is visible only in its module. Models, diagnostics, and the classes for routes and
-types are the same in both forms. There are no reference classes and no model hash.
+types are the same in both forms. There are no reference classes.
 
 [`ApplicationClass`](../src/jolt/release/ApplicationClass.java) generates
 `jolt.application.Main`, which calls these methods in the creation order of the graph. It
@@ -874,16 +894,16 @@ directions:
 | `jolt.launch` | `http`, `spi`, `web`, `web.runtime`, `web.spi` |
 | `jolt.reload` | `compile`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
-| `jolt.compile` | `model`, `processor`, `source` |
-| `jolt.processor` | `api`, `model`, `spi`, `web`, `web.spi` |
+| `jolt.compile` | `model`, `source`, `wiring` |
+| `jolt.wiring` | `api`, `model`, `source`, `spi`, `web`, `web.spi` |
 | `jolt.http` | `web` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
 | `jolt.api`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
-The processor reads objects and routes, but only `RouteReader` and `RouteGenerator` use types of
-the web component. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
+`jolt.wiring` reads objects and routes. Of the web component, only `RouteReader` and `RouteGenerator`
+use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.http`, `jolt.launch`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
@@ -891,7 +911,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 
 - `BootstrapGenerator` and `RouteGenerator` name the methods of types in `jolt.spi`, `jolt.web`
   and `jolt.web.spi`, but the types themselves by their classes.
-- `ModuleDeclarations` requires the module `jolt`. The manifest of the framework JAR defines
+- `ModuleDeclarations` requires the module `jolt`, and `DeclarationReader` checks that a module reads it. The manifest of the framework JAR defines
   that name, and `ReleaseBuild` that of the reduced one.
 - `ReleaseJar` lists the framework packages of a release.
 - `ApplicationClass` names the methods of `Launcher` and `Application`.
@@ -906,6 +926,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
 | `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
+| `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
@@ -915,7 +936,8 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
-| `SourceNames` | Names in one source, from the compiler's parser |
+| `SourceNames` / `SourceParser` | Names in one source, and the tasks of the compiler's parser |
+| `DeclarationPlaces` | Positions of compiled declarations in the sources of a module |
 | `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Creation and ownership of the objects |
@@ -924,12 +946,13 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ObjectGraph` / `CreationOrder` | Objects for each dependency, wiring errors, creation order and cycles |
 | `ImplementationReference` | Current implementation behind one parameter or list element |
 | `ImplementationList` | Current references to all implementations of an interface for one parameter |
-| `JoltProcessor` / `Wiring` | Annotation-processing lifecycle coordination, and the form of the generated code |
+| `ModuleWiring` / `Wiring` | Steps from class files to the model and generated classes, and the form of the generated code |
+| `ClassFinder` / `PlatformClasses` / `CompiledClass` | Class files of the module, of others, and of the JDK and the framework, and what they say |
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
-| `ReferenceReader` / `TypeRules` | Interfaces of objects and parameters, which types generated code can use, and their names in sources and class files |
-| `PositionReader` | Places of parameters and annotations in the sources |
+| `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types generated code can use, their names in sources and class files, and the bounds of type variables |
+| `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 |
@@ -953,8 +976,8 @@ The development loop depends on these invariants:
 2. A module compiles against only stable APIs and lower dependencies.
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
-5. Wiring changes alter the generated bootstrap ABI, so equal fingerprints mean equal
-   models except for positions.
+5. Everything from which wiring is generated counts in the fingerprint of the module or of
+   one below it, so equal fingerprints mean equal models except for positions.
 6. Tier 1 never changes a class schema.
 7. Tier 2 replaces every module that can use a replaced class or received a replaced
    object through a direct parameter, and switches every reference and list that
@@ -1012,7 +1035,7 @@ Change detection and reloads have these limits:
 - An error in one module can cause errors in the edited modules that import it,
   which are then held back too.
 - A failure inside `javac` counts as a compilation error of its module. Lack of memory
-  does so only while a module is compiled. While sources are parsed, it ends the
+  does so only while a module is compiled. While sources are parsed for the graph, it ends the
   process.
 - If the JVM refuses a change whose fingerprints are equal, the whole reload is
   rejected.
@@ -1035,12 +1058,11 @@ Change detection and reloads have these limits:
 
 The most valuable next engineering steps would be:
 
-1. Add compile-testing coverage for processor diagnostics.
-2. Replace the exact-path router with a generated trie while keeping direct
+1. Replace the exact-path router with a generated trie while keeping direct
    handler calls.
-3. Measure compiler phase costs with JFR and investigate reusable compiler
+2. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
-4. Remove the global request/reload lock by having each request retain the
+3. Remove the global request/reload lock by having each request retain the
    immutable `ActiveState` snapshot it starts with.
 
 The application model follows the compile-time framework pattern: named domain

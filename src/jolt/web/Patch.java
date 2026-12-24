@@ -8,12 +8,12 @@ import java.lang.annotation.Target;
 
 /** Maps a controller method to an HTTP PATCH path. */
 @Target(ElementType.METHOD)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Repeatable(Patch.Routes.class)
 public @interface Patch {
     String value();
 
     @Target(ElementType.METHOD)
-    @Retention(RetentionPolicy.SOURCE)
+    @Retention(RetentionPolicy.CLASS)
     @interface Routes { Patch[] value(); }
 }

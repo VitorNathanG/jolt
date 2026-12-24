@@ -1,4 +1,4 @@
-package jolt.processor;
+package jolt.wiring;
 
 import jolt.model.Dependency;
 import jolt.model.ModuleModel;
@@ -217,7 +217,7 @@ final class RouteGenerator {
                 Bytecode.loadClass(code, type.erasure());
                 return;
             }
-            ClassDesc generated = types.get(type.text());
+            ClassDesc generated = types.get(type.signature().orElseThrow().signatureString());
             code.new_(generated).dup().invokespecial(generated, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void)
                     .invokevirtual(generated, "type", MethodTypeDesc.of(TYPE));
         }

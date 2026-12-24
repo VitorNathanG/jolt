@@ -99,7 +99,8 @@ them.
   reserved.
 - On a file system that ignores case, the packages of a module, including the one
   with its name, must not differ only in case, and neither must its classes. Jolt
-  reports this as a compilation error.
+  reports this as a compilation error. A class whose name differs from
+  `JoltModuleBootstrap` only in case is such an error too, which names the generated class.
 
 Jolt finds dependencies from the names that the Java compiler's parser reads in each
 source, before it compiles anything. This has some limits:
@@ -108,7 +109,8 @@ source, before it compiles anything. This has some limits:
   `state`, `state.Store` counts if the package `state` has a source `Store.java`. If
   this causes a cycle, rename the variable or write `this.state.Store`.
 - The generated class `JoltModuleBootstrap` has no source, so a qualified name of it,
-  or a static import from it, does not count in another module.
+  or a static import from it, does not count in another module. The sources of its own
+  module cannot name it either, because it is generated after they are compiled.
 - A qualified name stops counting when the source of its type is renamed or removed.
   The compiler then reports the name as an error of the module that uses it.
 
@@ -229,14 +231,16 @@ public final class MailNotifier implements Notifier { ... }
 
 These rules about references do not apply to [`@Direct`](#direct-parameters).
 
-No reference is possible to some interfaces, and the compiler reports the reason:
+No reference is possible to some interfaces, and Jolt reports the reason as a
+compilation error:
 
 - sealed interfaces and those that declare `finalize()`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
   variables in them, and a type variable in place of the interface;
 - interfaces to which the package of the module has no access, also as type arguments.
   Another module must export their package, and a module with a declaration must also
-  read that module. The types in their methods do not need this.
+  read that module, unless the source names a nested type through a class that inherits
+  it. The types in their methods do not need this.
 
 ### Direct parameters
 
@@ -283,6 +287,10 @@ public final class Broadcast {
   type arguments if an implementation is missing: a class that implements a
   generic interface without type arguments, or with its own type variable, does
   not count.
+- If the supertypes of a class name an inner class of a generic class with a type
+  variable, no other variable of the class or of one around it can have the same name.
+  Class files do not show which of them is meant, so Jolt reports a compilation error for
+  a service or controller with such a class in its hierarchy. Rename one of the variables.
 - An implementation cannot ask for the list that contains it, because objects
   would need each other in a cycle.
 - The list cannot be modified. It equals any list with the same elements, so its
@@ -432,7 +440,7 @@ Jolt chooses the smallest safe reload for each source change.
   service and controller instances remain alive. The same applies to a private
   static constant that only methods use.
 - A change to any other constant, a field or static initializer, a constructor,
-  a class member, an annotation kept in the class file, a route, the modules
+  a class member, an annotation that is not only in the source, a route, the modules
   that a module can use, or a directive in `module-info.java` rebuilds the changed
   module and the modules that depend on it. It also recreates the modules that use
   one of their objects through `@Direct`, and the modules that depend on those.
@@ -444,6 +452,8 @@ Jolt chooses the smallest safe reload for each source change.
   example: adding or removing a lambda or anonymous class, changing which
   variables a lambda captures, adding the first `assert` to a class, or adding a
   case to a `switch` over an enum.
+- A change to an annotation of Jolt also rebuilds the module if the application stays
+  the same, for example another order of two routes.
 - State in unaffected lower modules remains alive.
 - Deleting a module that no other module uses removes it, and its
   routes return `404 Not Found`. Deleting one that is still used, or that has the only
@@ -456,6 +466,8 @@ Jolt chooses the smallest safe reload for each source change.
   one. A list lacks the implementations of an edit that is pending.
   A source without a package, with a reserved one, or that the compiler cannot
   parse at all counts as such an error.
+- Jolt checks services, controllers and routes only after the compiler accepts the
+  module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
   cycle, a package in more than one module, a Java file outside of a module, a

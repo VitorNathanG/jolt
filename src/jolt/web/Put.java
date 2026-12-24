@@ -8,12 +8,12 @@ import java.lang.annotation.Target;
 
 /** Maps a controller method to an HTTP PUT path. */
 @Target(ElementType.METHOD)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Repeatable(Put.Routes.class)
 public @interface Put {
     String value();
 
     @Target(ElementType.METHOD)
-    @Retention(RetentionPolicy.SOURCE)
+    @Retention(RetentionPolicy.CLASS)
     @interface Routes { Put[] value(); }
 }

@@ -8,12 +8,12 @@ import java.lang.annotation.Target;
 
 /** Maps a controller method to an HTTP DELETE path. */
 @Target(ElementType.METHOD)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Repeatable(Delete.Routes.class)
 public @interface Delete {
     String value();
 
     @Target(ElementType.METHOD)
-    @Retention(RetentionPolicy.SOURCE)
+    @Retention(RetentionPolicy.CLASS)
     @interface Routes { Delete[] value(); }
 }

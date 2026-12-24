@@ -10,5 +10,5 @@ import java.lang.annotation.Target;
  * recreates that object also recreates the module of the parameter and the modules that depend on it.
  */
 @Target(ElementType.PARAMETER)
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 public @interface Direct {}

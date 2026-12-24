@@ -55,6 +55,15 @@ public final class SourceFile {
         return name.substring(0, name.length() - EXTENSION.length());
     }
 
+    /**
+     * The name of the file in class files. The compiler takes it from the URI, which can represent more characters than a
+     * path, whose text depends on the locale.
+     */
+    String nameInClassFiles() {
+        String location = path.toUri().getPath();
+        return location.substring(location.lastIndexOf('/') + 1);
+    }
+
     /** Whether a path is a Java source: a regular file or a link to one, but not a directory or a dangling link. */
     static boolean isSource(Path path) {
         return path.toString().endsWith(EXTENSION) && Files.isRegularFile(path);

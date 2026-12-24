@@ -14,10 +14,4 @@ public record ObjectModel(String type, String origin, List<String> interfaces, L
         interfaces = List.copyOf(interfaces);
         dependencies = List.copyOf(dependencies);
     }
-
-    /** Equal for two objects that differ at most in positions. */
-    public String wiring() {
-        return WiringText.part(type) + WiringText.part(origin) + WiringText.parts(interfaces.stream())
-                + WiringText.parts(dependencies.stream().map(Dependency::wiring));
-    }
 }

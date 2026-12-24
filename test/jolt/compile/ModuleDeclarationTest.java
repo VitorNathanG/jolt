@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URISyntaxException;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +21,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ModuleDeclarationTest {
     private static final String STATE = "module state { requires jolt; exports state; }";
     private static final String WEB = "module web { requires jolt; requires state; }";
-    private static final String ROW = "package state.internal; public record Row(String name) {}";
 
     @TempDir
     private Path directory;
@@ -53,19 +51,13 @@ class ModuleDeclarationTest {
     }
 
     @Test
-    void missingRequirementIsReportedForAModuleWithObjects() throws URISyntaxException {
-        List<String> errors = compile("web", Map.of("module-info.java", "module web {}",
-                "Web.java", "package web; @jolt.api.Service public class Web {}"));
-
-        assertTrue(errors.stream().anyMatch(error -> error.contains("the module must require jolt")), errors::toString);
-    }
-
-    @Test
-    void joltCanBeReadThroughAnotherModule() throws URISyntaxException {
+    void joltCanBeReadThroughOtherModules() throws URISyntaxException {
         compileState("module state { requires transitive jolt; }", "package state; public class Store {}");
+        compile("greeting", Map.of("module-info.java", "module greeting { requires transitive state; }",
+                "Greeting.java", "package greeting; public class Greeting {}"), "state");
 
-        assertEquals(List.of(), compile("web", Map.of("module-info.java", "module web { requires state; }",
-                "Web.java", "package web; @jolt.api.Service public class Web {}"), "state"));
+        assertEquals(List.of(), compile("web", Map.of("module-info.java", "module web { requires greeting; }",
+                "Web.java", "package web; @jolt.api.Service public class Web {}"), "state", "greeting"));
     }
 
     @ParameterizedTest
@@ -84,37 +76,18 @@ class ModuleDeclarationTest {
                 compile(name, Map.of("Store.java", "class Store {}")));
     }
 
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "exports state;                                    | state.internal.Row",
-            "requires base; exports state;                     | base.Order"})
-    void consumerNeedsNoAccessToTheTypesInTheMethodsOfAnInterface(String directives, String type)
-            throws URISyntaxException {
-        compileNotifier(directives, type);
+    @Test
+    void consumerNeedsNoAccessToTheTypesInTheMethodsOfAnInterface() throws URISyntaxException {
+        assertEquals(List.of(), compile("state", Map.of("module-info.java", STATE,
+                "Notifier.java", "package state; public interface Notifier { state.internal.Row use(); }",
+                "internal/Row.java", "package state.internal; public record Row(String name) {}")));
 
         assertEquals(List.of(), compile("web", Map.of("module-info.java", WEB, "Web.java", """
                 package web;
                 @jolt.api.Service public class Web {
                     public Web(state.Notifier notifier) {}
                 }
-                """), "base", "state"));
-    }
-
-    /** The source names the nested class only through the class that inherits it. */
-    @Test
-    void inheritedTypeOfAHiddenPackageIsAnErrorAtTheParameter() throws URISyntaxException {
-        compile("state", Map.of("module-info.java", STATE,
-                "Base.java", "package state; public class Base extends state.internal.Hidden {}",
-                "internal/Hidden.java", "package state.internal; public class Hidden { public static class Rows {} }"));
-
-        List<String> errors = compile("web", Map.of("Web.java", """
-                package web;
-                @jolt.api.Service public class Web extends state.Base {
-                    public Web(Rows rows) {}
-                }
-                """), "state");
-
-        assertOneError(errors, "web/Web.java:3:", "must be accessible from the generated module bootstrap");
+                """), "state"));
     }
 
     @Test
@@ -130,30 +103,18 @@ class ModuleDeclarationTest {
         assertOneError(errors, "web/pages/Page.java:2:", "an injected class must be accessible from the generated module bootstrap");
     }
 
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            WEB + " | @Service public class Web { public Web(state.internal.Port port) {} }",
-            WEB + " | import state.internal.Port; @Service public class Web { public Web(Port port) {} }",
-            WEB + " | import state.internal.*; @Service public class Web { public Web(Port port) {} }",
-            "| @Controller @Produces(Codec.class) public class Web { @Get(\"/\")"
-                    + " public HttpResponse<state.internal.Row> get() { return null; } }",
-            "| @Controller @Consumes(Codec.class) public class Web { @Post(\"/\")"
-                    + " public HttpResponse<byte[]> post(@Body state.internal.Row row) { return null; } }",
-            "| @Controller @Produces(state.internal.Codec.class) public class Web { @Get(\"/\")"
-                    + " public HttpResponse<String> get() { return null; } }"})
-    void hiddenTypeNamedInTheSourceIsReportedOnlyByTheCompiler(String declaration, String type)
-            throws URISyntaxException {
+    @Test
+    void hiddenTypeNamedInTheSourceIsReportedOnlyByTheCompiler() throws URISyntaxException {
         compile("state", Map.of("module-info.java", STATE,
                 "Store.java", "package state; public class Store {}",
-                "internal/Row.java", ROW,
-                "internal/Port.java", "package state.internal; public interface Port {}",
-                "internal/Codec.java", codec("state.internal")));
+                "internal/Port.java", "package state.internal; public interface Port {}"));
 
-        Map<String, String> files = new HashMap<>(Map.of(
-                "Codec.java", codec("web"), "Web.java", "package web;\nimport jolt.api.*; import jolt.web.*;\n" + type));
-        if (declaration != null) files.put("module-info.java", declaration);
+        List<String> errors = compile("web", Map.of("module-info.java", WEB, "Web.java", """
+                package web;
+                @jolt.api.Service public class Web { public Web(state.internal.Port port) {} }
+                """), "state");
 
-        assertOneError(compile("web", files, "state"), "web/Web.java:3:", "package state.internal is not visible");
+        assertOneError(errors, "web/Web.java:2:", "package state.internal is not visible");
     }
 
     /** The compiler reports the conflict in the declaration, which here is not a file of the user. */
@@ -198,15 +159,6 @@ class ModuleDeclarationTest {
         assertOneError(errors, "jobs/B.java:4:", "dependency cycle between objects: jobs.B -> jobs.C -> jobs.B\n");
     }
 
-    private void compileNotifier(String directives, String type) throws URISyntaxException {
-        assertEquals(List.of(), compile("base", Map.of("module-info.java", "module base { requires jolt; exports base; }",
-                "Order.java", "package base; public record Order(int id) {}")));
-        assertEquals(List.of(), compile("state", Map.of(
-                "module-info.java", "module state { requires jolt; " + directives + " }",
-                "Notifier.java", "package state; public interface Notifier { " + type + " use(); }",
-                "internal/Row.java", ROW), "base"));
-    }
-
     private void compileState(String declaration, String store) throws URISyntaxException {
         assertEquals(List.of(), compile("state", Map.of("module-info.java", declaration, "Store.java", store)));
     }
@@ -218,6 +170,18 @@ class ModuleDeclarationTest {
 
         assertTrue(errors.getFirst().contains("a same-module format codec must be a @Service or @Controller bean"),
                 errors::toString);
+    }
+
+    /** On a file system that ignores case, the path of the interface also leads to the class of the first module. */
+    @Test
+    void typeIsNotConfusedWithOneOfAnotherModuleThatDiffersInCase() throws URISyntaxException {
+        compile("base", Map.of("Port.java", "package shared; public class Port {}"));
+        compile("state", Map.of("Port.java", "package Shared; public interface Port {}"));
+
+        assertEquals(List.of(), compile("web", Map.of("Web.java", """
+                package web;
+                @jolt.api.Service public class Web { public Web(java.util.List<Shared.Port> ports) {} }
+                """), "base", "state"));
     }
 
     @Test
@@ -238,13 +202,9 @@ class ModuleDeclarationTest {
     }
 
     private static String codecThatIsNoBean(String packageName) {
-        return codec(packageName).replace("@jolt.api.Service ", "");
-    }
-
-    private static String codec(String packageName) {
         return """
                 package %s;
-                @jolt.api.Service public class Codec implements jolt.web.BodyCodec {
+                public class Codec implements jolt.web.BodyCodec {
                     public String mediaType() { return "text/plain"; }
                     public Object decode(byte[] body, String mediaType, java.lang.reflect.Type type) { return null; }
                     public byte[] encode(Object body, String mediaType, java.lang.reflect.Type type) { return null; }

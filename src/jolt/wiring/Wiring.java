@@ -1,4 +1,4 @@
-package jolt.processor;
+package jolt.wiring;
 
 /** What the generated class of a module contains to create its objects. */
 public enum Wiring {

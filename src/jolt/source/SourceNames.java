@@ -8,11 +8,8 @@ import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.ModuleTree;
 import com.sun.source.tree.RequiresTree;
-import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreeScanner;
 import java.io.IOException;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -20,10 +17,7 @@ import java.util.Set;
 import javax.lang.model.SourceVersion;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
-import javax.tools.ToolProvider;
 
 /**
  * The names in one source that can lead to other modules, as the parser of the compiler reads them. The parser recovers
@@ -38,17 +32,10 @@ import javax.tools.ToolProvider;
  */
 record SourceNames(Optional<String> declaredPackage, Set<String> imported, Set<String> importedModules,
                    Set<String> requiredModules, Set<String> qualified, Optional<String> error) {
-    private static final JavaCompiler COMPILER = ToolProvider.getSystemJavaCompiler();
-    /** The parser gets the text of its source and opens no file, so there is nothing to close. */
-    private static final JavaFileManager FILES =
-            COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8);
-
     static SourceNames of(SourceFile source) {
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try {
-            JavacTask task = (JavacTask) COMPILER.getTask(Writer.nullWriter(), FILES, diagnostics,
-                    List.of("-proc:none"), null, List.of(source.toFileObject()));
-            return read(source, task.parse().iterator().next(), diagnostics);
+            return read(source, SourceParser.taskFor(List.of(source), diagnostics).parse().iterator().next(), diagnostics);
         } catch (IOException | RuntimeException | StackOverflowError e) {
             requireNotFatal(e);
             return new SourceNames(Optional.empty(), Set.of(), Set.of(), Set.of(), Set.of(),

@@ -1,4 +1,4 @@
-package jolt.processor;
+package jolt.wiring;
 
 import java.lang.classfile.CodeBuilder;
 import java.lang.constant.ClassDesc;

@@ -52,9 +52,7 @@ class InvalidObjectsAndRoutesTest {
                     + " | the top-level HttpResponse body type must not be a wildcard",
             "@Get(\"/\") @Produces(Codec.class) public <T> HttpResponse<T> get() { return null; }"
                     + " | HttpResponse body types must not contain unresolved type variables",
-            "@Get(\"/\") @Produces(Codec.class) public HttpResponse<Hidden> get() { return null; }"
-                    + " | HttpResponse body types must be accessible from the generated module bootstrap",
-            "@Get(\"/\") @Produces(Codec.class) public HttpResponse<java.util.List<Hidden[]>> get() { return null; }"
+            "@Get(\"/\") @Produces(Codec.class) public HttpResponse<java.util.List<? extends Hidden[]>> get() { return null; }"
                     + " | HttpResponse body types must be accessible from the generated module bootstrap",
             "@Get(\"/\") public HttpResponse<String> get() { return null; } | typed HttpResponse bodies require @Produces",
             "@Get(\"path\") public HttpResponse<byte[]> get() { return null; } | route path must start with '/'",
@@ -120,6 +118,35 @@ class InvalidObjectsAndRoutesTest {
                 file + ":11: error: route methods must return HttpResponse<T>\n"
                         + "    @Get(\"/x\") public String get(HttpRequest request) { return null; }\n"
                         + " ".repeat(29) + "^"), errors);
+    }
+
+    @Test
+    void severalErrorsCanHaveOnePosition() throws URISyntaxException {
+        List<String> errors = compile("@Controller public class Web {\n@Get(\"a\") @Get(\"b\")"
+                + " public HttpResponse<byte[]> get() { return null; }\n}").errors();
+
+        assertEquals(2, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("Web.java:5: error: route path must start with '/'"), errors::toString);
+        assertEquals(errors.getFirst(), errors.getLast());
+    }
+
+    /** The compiler copies the annotation of the component to the method that it adds. */
+    @Test
+    void errorAtAnImplicitMethodIsAtItsClass() throws URISyntaxException {
+        assertOneError("public class Web {\nrecord Row(\n@Get(\"/\") String path) {}\n}", 5,
+                "route methods must belong to a @Controller");
+    }
+
+    @Test
+    void moreThanAHundredErrorsAreReported() throws URISyntaxException {
+        StringBuilder source = new StringBuilder("@Controller public class Web {\n");
+        for (int index = 0; index <= 100; index++)
+            source.append("@Get(\"/").append(index).append("\") public String get").append(index).append("() { return null; }\n");
+
+        List<String> errors = compile(source.append("}").toString()).errors();
+
+        assertEquals(101, errors.size());
+        assertTrue(errors.getLast().contains("Web.java:105: error: route methods must return"), errors.getLast());
     }
 
     /** The service is a member of a member of a local class. */

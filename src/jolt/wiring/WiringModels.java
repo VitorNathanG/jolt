@@ -1,11 +1,9 @@
-package jolt.processor;
+package jolt.wiring;
 
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
-import jolt.model.WiringText;
 
-import javax.lang.model.element.TypeElement;
 import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -20,15 +18,20 @@ import java.util.Optional;
 import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
 
-/** One service or controller, with the name of its class in the source and at run time. */
-record BeanModel(TypeElement origin, String typeName, String binaryName, List<String> interfaces,
-                 List<DependencyModel> dependencies) {
+/** One service or controller. */
+record BeanModel(CompiledClass origin, List<String> interfaces, List<DependencyModel> dependencies) {
     BeanModel {
         interfaces = List.copyOf(interfaces);
         dependencies = List.copyOf(dependencies);
     }
 
-    ConstructedObject object() { return ConstructedObject.of(binaryName, binaryName, interfaces, dependencies); }
+    /** The name of its class in the source. */
+    String typeName() { return origin.qualifiedName(); }
+
+    /** The name of its class at run time. */
+    String binaryName() { return origin.binaryName(); }
+
+    ConstructedObject object() { return ConstructedObject.of(binaryName(), binaryName(), interfaces, dependencies); }
 }
 
 /** An object that generated code creates, with one dependency for each parameter of its constructor. */
@@ -89,10 +92,6 @@ record ControllerModel(BeanModel bean, Position position, List<RouteModel> route
                 .forEach(codec -> codecs.merge(codec.type(), codec, FIRST_IN_SOURCE));
         return codecs.values();
     }
-
-    String fingerprint() {
-        return WiringText.part(bean.binaryName()) + WiringText.parts(routes.stream().map(RouteModel::fingerprint));
-    }
 }
 
 /** A codec, and the dependency at the annotation that names it. */
@@ -102,25 +101,11 @@ record CodecModel(ClassDesc type, Dependency dependency) {}
 record RouteModel(String httpMethod, String path, String method, boolean isStatic, List<ParameterModel> parameters,
                   CodecModel consumesCodec, CodecModel producesCodec, BodyType responseBodyType) {
     RouteModel { parameters = List.copyOf(parameters); }
-
-    String fingerprint() {
-        StringBuilder value = new StringBuilder();
-        value.append(WiringText.part(httpMethod)).append(WiringText.part(path)).append(WiringText.part(method));
-        parameters.forEach(parameter -> value.append(WiringText.part(parameter.fingerprint())));
-        value.append(WiringText.part(consumesCodec == null ? "" : consumesCodec.type().descriptorString()));
-        value.append(WiringText.part(producesCodec == null ? "" : producesCodec.type().descriptorString()));
-        value.append(WiringText.part(responseBodyType == null ? "" : responseBodyType.text()));
-        return value.toString();
-    }
 }
 
-record ParameterModel(ParameterKind kind, BodyType type) {
-    String fingerprint() { return WiringText.part(kind.name()) + WiringText.part(type.text()); }
-}
+record ParameterModel(ParameterKind kind, BodyType type) {}
 
 enum ParameterKind { REQUEST, RAW_BYTES, RAW_STRING, TYPED_BODY }
 
 /** The type of a value, with its signature in class files if a class cannot represent it completely. */
-record BodyType(ClassDesc erasure, Optional<Signature.RefTypeSig> signature) {
-    String text() { return signature.map(Signature::signatureString).orElseGet(erasure::descriptorString); }
-}
+record BodyType(ClassDesc erasure, Optional<Signature.RefTypeSig> signature) {}

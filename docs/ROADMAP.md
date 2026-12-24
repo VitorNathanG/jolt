@@ -62,8 +62,6 @@ Outstanding work:
 
 ### Core and wiring
 
-- [ ] Read annotations from compiled classes instead of with an annotation processor,
-  which njavac will not support. Diagnostics must still point to the source.
 - [ ] Add typed configuration: environment variables, system properties, and
   files are read at startup into ordinary Java types, with explicit precedence. A
   missing or invalid value stops the startup. Define what a changed value does in
@@ -197,9 +195,6 @@ the edited module.
 - [ ] Verify with injected faults that a failure in any candidate build or commit
   step preserves the exact previous application. Cover constructors, static
   initializers, linking, routes, beans, codecs, and the file system.
-- [ ] Add focused compile tests for the diagnostics and output of code generation.
-- [ ] Test annotation-only and constructor-only changes to protect
-  generated model hashing.
 - [ ] Add classloader reclamation and metaspace soak tests.
 - [ ] Make test runs isolated, parallel-safe, and independent of fixed work paths
   and ports.
