@@ -11,7 +11,7 @@ import javax.lang.model.SourceVersion;
 
 /**
  * Immutable source-level module discovered from one top-level directory, with sources and imports in sorted order. The
- * imports are the other modules that its sources import or that its declaration requires.
+ * imports are the other modules that its sources import or name, or that its declaration requires.
  */
 public record SourceModule(String name, List<SourceFile> sources, Set<String> imports) {
     public SourceModule {
@@ -22,7 +22,7 @@ public record SourceModule(String name, List<SourceFile> sources, Set<String> im
     /** Whether a directory name can also be the name of a Java module and of a package that a module can own. */
     public static boolean isPossibleName(String name) {
         return SourceVersion.isIdentifier(name) && !SourceVersion.isKeyword(name)
-                && PackageDeclaration.reservationOf(name).isEmpty();
+                && ReservedPackages.reservationOf(name).isEmpty();
     }
 
     /** The module-info.java directly in the directory of the module. */

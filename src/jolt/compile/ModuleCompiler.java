@@ -1,6 +1,5 @@
 package jolt.compile;
 
-import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 
 import javax.tools.Diagnostic;
@@ -47,7 +46,7 @@ public final class ModuleCompiler {
             boolean declared = module.declaration().isPresent();
             if (!declared)
                 units.add(new SuppliedDeclaration(ModuleDeclarations.textFor(module.name(), dependencyOutputs)));
-            module.sources().forEach(source -> units.add(new SourceText(source)));
+            module.sources().forEach(source -> units.add(source.toFileObject()));
             var options = List.of(
                     "-nowarn",
                     "-processor", "jolt.processor.JoltProcessor",
@@ -94,19 +93,6 @@ public final class ModuleCompiler {
         }
 
         @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return text; }
-    }
-
-    /** Gives javac the text already read by the scan, under the path of its file. */
-    private static final class SourceText extends SimpleJavaFileObject {
-        private final SourceFile source;
-
-        SourceText(SourceFile source) {
-            super(source.path().toUri(), Kind.SOURCE);
-            this.source = source;
-        }
-
-        @Override public String getName() { return source.path().toString(); }
-        @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return source.text(); }
     }
 
     public record CompilationResult(List<String> errors) {

@@ -9,7 +9,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -72,15 +75,17 @@ class ModuleDiscoveryTest {
             "import java.util.List;",
             "import static java.util.Map.entry;",
             "import statement.Store;",
-            "import staticstate.Store;",
             "import org.state.Store;",
             "import web.Row;",
             "import notes.Store;",
             "import module java.sql;",
-            "import module state.sql;"
+            "import module state.sql;",
+            "import state;",
+            "import state.;",
+            "import static state.Store.;"
     })
     void otherImportsCreateNoEdge(String source) throws IOException {
-        write("state/Store.java", "");
+        write("state/Store.java", "package state;");
         write("notes/notes.txt", "");
         write("web/Page.java", source);
 
@@ -110,9 +115,7 @@ class ModuleDiscoveryTest {
             "import com.acme.missing.Row;",
             "import com.acme.missing.*;",
             "import com.acme.web.Row;",
-            "import com.acme.greeting;",
-            "import com.acme.missing\n.Row;",
-            "import com.acme.missing.\nRow;"
+            "import com.acme.greeting;"
     })
     void importWithoutAPackageOfAnotherModuleDoesNotLeadToTheParentPackage(String source) throws IOException {
         write("base/Base.java", "package com.acme;");
@@ -122,27 +125,105 @@ class ModuleDiscoveryTest {
         assertEquals(Set.of(), importsOf("web"));
     }
 
+    @Test
+    void packageAndImportsAreReadAsJavaReadsThem() throws IOException {
+        write("jobs/Mail.java", "@Deprecated(since = \"package other;\") package\n com.acme // package other;\n .mail;");
+        write("clock/Clock.java", "package clock;");
+        write("state/Store.java", "package state;");
+        write("other/Other.java", "package other;");
+        write("web/Page.java", """
+                package web; import com.acme
+                  .mail.Mail /* used below */ ; import clock.Clock;
+                import st\\u0061te.Store;
+                /*
+                import other.Other;
+                */
+                class Page { String text = \"\"\"
+                import other.Other;
+                \"\"\"; }
+                """);
+
+        assertEquals(Set.of("clock", "jobs", "state"), importsOf("web"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
-            "/* package other; */ package com.acme.mail;",
-            "@Deprecated(since = \"package other;\") package com.acme.mail;",
-            "package\n  com . acme // package other;\n  ./* mail */mail\n;",
-            "// package other;\rpackage com.acme.mail;\rclass Mail {}"
+            "class Page { state.Store store; }",
+            "class Page { int next = state.Store.create().next(); }",
+            "class Page { int next = first().next(state.Store.LIMIT); }",
+            "@state.Store class Page {}",
+            "class Page { java.util.List<state.Store> stores; }",
+            "class Page { state.Store<String>.Entry entry; }",
+            "class Page { Object store = new state.Store(); }",
+            "import state.Store; class Page { void broken( { int = ; }",
+            "class Page { state.Store store; void broken( { int = ; }"
     })
-    void sourceDeclaresItsPackageOutsideOfCommentsAndStrings(String source) throws IOException {
-        write("jobs/Mail.java", source);
-        write("other/Other.java", "");
-        write("web/Page.java", "import com.acme.mail.Mail;");
+    void qualifiedNameOfATypeCreatesAnEdge(String source) throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web; " + source);
 
-        assertEquals(Set.of("jobs"), importsOf("web"));
+        assertEquals(Set.of("state"), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "class Page { int next(Page state) { return state.count; } }",
+            "class Page { state.Missing missing; }"
+    })
+    void otherQualifiedNamesCreateNoEdge(String source) throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web; " + source);
+
+        assertEquals(Set.of(), importsOf("web"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "package-info.java, @state.Store package web;,         state",
+            "module-info.java,  @state.Store module web {},        state",
+            "module-info.java,  module web { uses state.Store; },  ''"
+    })
+    void declarationsNameOtherModulesInAnnotations(String file, String source, String imports) throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/" + file, source);
+
+        assertEquals(imports, String.join(" ", importsOf("web")));
     }
 
     @Test
-    void longCommentBeforeAPackageIsSkipped() throws IOException {
-        write("jobs/Mail.java", "/* " + "package other; * ".repeat(20_000) + "*/ package com.acme.mail;");
-        write("web/Page.java", "import com.acme.mail.Mail;");
+    void qualifiedNameLeadsToTheOwnerOfTheLongestPackage() throws IOException {
+        write("base/Base.java", "package com.acme;");
+        write("greeting/Greeting.java", "package com.acme.greeting;");
+        write("web/Page.java", "package web; class Page { com.acme.greeting.Greeting.Style style; }");
 
-        assertEquals(Set.of("jobs"), importsOf("web"));
+        assertEquals(Set.of("greeting"), importsOf("web"));
+    }
+
+    @Test
+    void characterThatHidesThePackageIsReported() throws IOException {
+        write("web/Page.java", "\uFEFFpackage web;");
+
+        List<String> errors = ApplicationSources.read(root).sourceErrors().get("web");
+
+        assertEquals(1, errors.size());
+        assertTrue(errors.getFirst().contains("illegal character"), errors::toString);
+    }
+
+    @Test
+    void sourceThatCouldNotBeParsedIsParsedAgain() throws Exception {
+        Path deep = write("web/Page.java", "package web; class Page { int value = " + "(".repeat(20_000) + "1"
+                + ")".repeat(20_000) + "; }");
+        ApplicationSources failed = callWithStack(512 * 1024, () -> ApplicationSources.read(root));
+        assertEquals(Map.of("web", List.of("compile error [web] " + deep + ": javac cannot parse the source")),
+                failed.sourceErrors());
+
+        assertEquals(Map.of(), callWithStack(512 * 1024 * 1024, () -> failed.readAgain(root)).sourceErrors());
+    }
+
+    private static <T> T callWithStack(long bytes, Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        new Thread(null, task, "stack of " + bytes, bytes).start();
+        return task.get();
     }
 
     @Test
@@ -169,10 +250,7 @@ class ModuleDiscoveryTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "module web { requires jolt; requires transitive static state; }",
-            "module web {\n  requires transitive\n    state;\n}",
-            "module web { requires/* data */state; }",
-            "// Pages\rmodule web { requires state; }",
-            "@Quote('\"') module web { requires state; } // \""
+            "open module web { requires state; requires ; }"
     })
     void requirementOfAnotherModuleCreatesAnEdge(String declaration) throws IOException {
         write("state/Store.java", "");
@@ -183,10 +261,7 @@ class ModuleDiscoveryTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "module web { // requires state;\n}",
             "module web { /* requires state; */ }",
-            "@Deprecated(since = \" requires state; \") module web {}",
-            "@Deprecated(since = \"\"\"\n \" \\\"\"\"\n requires state;\n \"\"\") module web {}",
             "module web { requires state.sql; }",
             "module web { exports state; }"
     })
@@ -204,17 +279,6 @@ class ModuleDiscoveryTest {
         write("web/module-info.java", declaration);
 
         assertEquals(Set.of("data$1"), importsOf("web"));
-    }
-
-    @Test
-    void longTextInADeclarationIsSkipped() throws IOException {
-        String text = "requires jobs; * ".repeat(20_000);
-        write("jobs/Jobs.java", "");
-        write("state/Store.java", "");
-        write("web/module-info.java", "/* " + text + "*/ @Deprecated(since = \"" + text + "\")\n"
-                + "@SuppressWarnings(\"\"\"\n" + text + "\"\"\")\nmodule web { requires state; }");
-
-        assertEquals(Set.of("state"), importsOf("web"));
     }
 
     @Test

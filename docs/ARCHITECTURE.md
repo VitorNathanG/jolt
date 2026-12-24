@@ -47,7 +47,8 @@ system classloader (stable for process lifetime)
 
 The stable layer owns infrastructure that must survive application reloads.
 Each source module owns its class identities and singleton instances. Loader
-delegation edges mirror the imports and `requires` directives of the sources.
+delegation edges mirror the imports, qualified names and `requires` directives of the
+sources.
 
 The complete active graph, loaders, fingerprints, beans, routes, and versioned
 output paths are reachable through one `ActiveState`. Reload builds a separate
@@ -132,8 +133,8 @@ public final class GreetingService {
 The `import state.VisitorStore` line has two roles:
 
 1. It is an ordinary Java dependency used by `javac`.
-2. Jolt's source scanner finds the module that owns the package `state` and creates
-   the graph edge `greeting -> state`.
+2. Jolt finds the module that owns the package `state` and creates the graph edge
+   `greeting -> state`.
 
 The service normalizes visitor names, applies the current scoring rule, and
 serializes the small demo payload. Handwritten JSON is acceptable for a
@@ -368,19 +369,29 @@ all graph algorithms. A directory in the source root is a module if it has Java 
 owns the packages that its sources declare, and the package with its own name, which
 contains the generated bootstrap.
 
-The scanner reads each `.java` file of a module once, as UTF-8. Directories and
-dangling links with that extension are ignored. The graph is then built in these steps:
+Each `.java` file of a module is read once, as UTF-8. Directories and dangling links
+with that extension are ignored. [`SourceNames`](../src/jolt/source/SourceNames.java)
+then takes the package, the imports, the `requires` directives and all other qualified
+names from the syntax tree of javac's parser. It resolves nothing: symbols exist only
+after a module is compiled against its dependencies, which the graph has to find first.
+A class of another module can be used without its name only through a class that is
+named, so the names are sufficient.
+
+Parsing 500 files takes about half a second in a new process. A reload therefore takes
+over each `SourceFile` whose path and text did not change, with its names.
+
+The graph is built in these steps:
 
 - `ApplicationSources` fails if a Java file is directly in the source root, where it
   belongs to no module.
 - [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) finds the errors of
-  single modules: a source with code but without a package, and a package reserved
-  for the JDK or Jolt. The JDK packages are those of the boot layer, exported or not.
+  single modules: a source that the parser cannot read, a source with code but without
+  a package, and a package reserved for the JDK or Jolt. The JDK packages are those of the boot layer, exported or not.
 - [`PackageOwners`](../src/jolt/source/PackageOwners.java) assigns each package to its
   module, and fails if it has several.
-- `SourceGraph` finds the imports of each module: names in packages of other modules,
-  `import module` with the name of one, and the `requires` directives in its
-  `module-info.java`.
+- `SourceGraph` finds the imports of each module: imported and qualified names in
+  packages of other modules, `import module` with the name of one, and the `requires`
+  directives in its `module-info.java`.
 
 An imported name belongs to the owner of its longest package, unless the whole name is
 a package. If more than a type
@@ -389,6 +400,10 @@ with the name of the type. Otherwise the name could be that of a missing package
 such as `com.acme.jobs.Jobs`. An edge to the owner of `com.acme` could then report a
 cycle that does not exist.
 
+A qualified name outside of an import always needs a source with the name of the type.
+Otherwise `state.count` with a variable `state` would lead to a module `state`. Only
+public types can be used in another package, and those have such a source.
+
 Depth-first topological sorting follows. An active node encountered twice identifies
 a cycle and produces a path such as:
 
@@ -396,13 +411,12 @@ a cycle and produces a path such as:
 dependency cycle: greeting -> state -> web -> greeting
 ```
 
-In the rest of this document, the imports of a module include its requirements.
+In the rest of this document, the imports of a module include its requirements and the
+qualified names in its code.
 
-This import parser is intentionally small. It is not a Java parser and does
-not account for every legal source construction. It reads single lines, so an import
-counts only if it starts a line and is complete on it, also in a comment. Unicode
-escapes are not interpreted. A production implementation would use compiler symbol
-data.
+Without symbols, a variable that is named like a package, and has a member that is
+named like a source of that package, creates an edge that is not needed. In rare cases
+this reports a cycle that does not exist.
 
 `dependenciesOf` computes the transitive module path and loader closure for one
 module. `dependentsOf` computes the upward affected set for Tier 2, to which
@@ -418,7 +432,7 @@ application.
 
 ## 7. Compilation
 
-Each module is compiled from the text that the scanner read, so an edit during a
+Each module is compiled from the text that was read for the graph, so an edit during a
 reload cannot mix two versions of a file. Modules compile in topological order
 and see only:
 
@@ -535,7 +549,8 @@ Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
 
-When the set of modules and the imports between them are the same, Jolt compiles
+When the set of modules is the same, and each can use the same others directly or
+indirectly, Jolt compiles
 the changed modules to staging, dependencies first. After each one it computes the
 `ModuleFingerprint`: one SHA-256 digest per class file, including the compiled
 module declaration, taken after removing the
@@ -545,7 +560,7 @@ parts that can change while existing objects and compiled importers stay valid.
 - The first different fingerprint selects Tier 2 for all changed modules and their
   dependents. The remaining ones are compiled against the staged outputs.
 
-Added or removed modules, changed imports between modules, and runs without the
+Added or removed modules, changes in the modules that one can use, and runs without the
 agent use Tier 2.
 
 The removed parts are:
@@ -578,9 +593,9 @@ Known limits:
   them. Reordering members also uses Tier 2.
 
 An edited module that does not compile is held back: the candidate takes its
-running sources, or leaves a new module out. Modules with a missing or reserved
-package are held back together before the graph is built, because their errors can hide
-imports of them. Imports and order are computed again after each compilation error,
+running sources, or leaves a new module out. Modules with a source that cannot be
+parsed, or with a missing or reserved package, are held back together before the graph
+is built, because their errors can hide imports of them. Imports and order are computed again after each compilation error,
 and the choice is repeated without compiling the staged modules again. They
 precede the held module in dependency order, so their outputs stay valid. The
 exceptions are modules whose imports changed, because a package returned with the
@@ -742,7 +757,8 @@ whose name the manifest of the JAR defines.
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
-| `PackageOwners` / `PackageDeclaration` | Unique owner of each package, owners of imported names, reserved packages |
+| `SourceNames` | Names in one source, from the compiler's parser |
+| `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
 | `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
 | `RuntimeApplication` | Stable bean ownership and direct HTTP route dispatch |
 | `ObjectGraph` | Objects for each dependency, creation order, and wiring errors |
@@ -807,9 +823,9 @@ Change detection and reloads have these limits:
   package with several owners, a cycle, or a Java file directly in the source root
   blocks every edit until it is fixed. The last rule keeps the state of a module
   whose file was moved there by mistake.
-- If an edit leaves a package without a source, or a file whose nested types or static
-  members are imported changes its name or package, importers can lose their edge to
-  the module. They can then be compiled first, and their error can reject the reload
+- If an edit leaves a package without a source, or a file changes its name or package
+  while others use its type by a qualified name or import its nested types or static
+  members, these can lose their edge to the module. They can then be compiled first, and their error can reject the reload
   before that of the edited module is reported.
 - Edits applied without a held module may be only part of a change that spans
   modules. A module removed in the same reload, and imported by no other, stays
@@ -829,8 +845,9 @@ Change detection and reloads have these limits:
   results that it stored, are not updated.
 - An error in one module can cause errors in the edited modules that import it,
   which are then held back too.
-- A failure inside `javac`, such as lack of memory, counts as a compilation error
-  of the module being compiled.
+- A failure inside `javac` counts as a compilation error of its module. Lack of memory
+  does so only while a module is compiled. While sources are parsed, it ends the
+  process.
 - If the JVM refuses a change whose fingerprints are equal, the whole reload is
   rejected.
 - An incompatible edit in one module also recreates every other module changed in
@@ -852,14 +869,12 @@ Change detection and reloads have these limits:
 
 The most valuable next engineering steps would be:
 
-1. Derive module edges from compiler symbols rather than scanning source text, so
-   that qualified names count too.
-2. Add compile-testing coverage for processor diagnostics and generated source.
-3. Replace the exact-path router with a generated trie while keeping direct
+1. Add compile-testing coverage for processor diagnostics and generated source.
+2. Replace the exact-path router with a generated trie while keeping direct
    handler calls.
-4. Measure compiler phase costs with JFR and investigate reusable compiler
+3. Measure compiler phase costs with JFR and investigate reusable compiler
    contexts or an incremental frontend.
-5. Remove the global request/reload lock by having each request retain the
+4. Remove the global request/reload lock by having each request retain the
    immutable `ActiveState` snapshot it starts with.
 
 The application model follows the compile-time framework pattern: named domain

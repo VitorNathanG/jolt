@@ -64,11 +64,6 @@ Outstanding work:
 - [ ] Define when the target of a reference changes for requests that are running
   during a reload.
 
-### Boundaries and identity
-
-- [ ] Derive dependencies from compiler symbols instead of scanning imports and
-  `requires` directives, so that qualified references also count.
-
 ### Core and wiring
 
 - [ ] Separate the core contract for modules and objects from routes, requests,

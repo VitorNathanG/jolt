@@ -29,10 +29,10 @@ public record ApplicationGraph(Map<String, SourceModule> modules, List<String> o
     public Set<String> dependentsOf(Set<String> modules) { return SourceGraph.dependentsOf(this.modules, modules); }
     public String description() { return SourceGraph.describe(modules); }
 
+    /** Whether both have the same modules, and each of them can use the same others, directly or not. */
     public boolean sameStructureAs(ApplicationGraph other) {
-        return modules.keySet().equals(other.modules.keySet())
-                && modules.values().stream().allMatch(module ->
-                module.imports().equals(other.modules.get(module.name()).imports()));
+        return names().equals(other.names())
+                && names().stream().allMatch(module -> dependenciesOf(module).equals(other.dependenciesOf(module)));
     }
 
     /** Compares module names, imports, and the paths and text of every source file. */

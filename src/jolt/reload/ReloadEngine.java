@@ -40,6 +40,8 @@ public final class ReloadEngine {
     private final ModuleCompiler compiler;
     private final ClassRedefiner redefiner;
     private final Consumer<String> log;
+    /** Also contains edits that were not applied. */
+    private ApplicationSources lastRead = ApplicationSources.none();
     private final AtomicReference<ActiveState> active;
 
     public ReloadEngine(Path sourceRoot, Path outputRoot, Path stagingRoot, Path frameworkJar,
@@ -60,10 +62,10 @@ public final class ReloadEngine {
     public List<String> moduleOrder() { return active.get().moduleOrder(); }
 
     public void initialize() throws Throwable {
-        ApplicationSources sources = ApplicationSources.read(sourceRoot);
-        sources.requireOnlyModules();
-        requireNone(sources.packageErrors().values().stream().flatMap(List::stream).toList());
-        ApplicationGraph discovered = sources.graph();
+        lastRead = lastRead.readAgain(sourceRoot);
+        lastRead.requireOnlyModules();
+        requireNone(lastRead.sourceErrors().values().stream().flatMap(List::stream).toList());
+        ApplicationGraph discovered = lastRead.graph();
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
         for (String moduleName : discovered.order()) {
             SourceModule module = discovered.module(moduleName);
@@ -88,8 +90,8 @@ public final class ReloadEngine {
 
     /**
      * Applies the differences between the sources on disk and the running application, except edits to modules that do
-     * not compile or have a missing or reserved package, or changes nothing. Fails when the sources cannot be read, in
-     * which case the caller can try again.
+     * not compile, cannot be parsed, or whose packages are missing or reserved, or changes nothing. Fails when the
+     * sources cannot be read, in which case the caller can try again.
      */
     public void reload() throws IOException {
         ReloadProfile profile = new ReloadProfile();
@@ -137,7 +139,8 @@ public final class ReloadEngine {
     private Optional<ApplicationSources> readSources(ReloadProfile profile) throws IOException {
         long phase = System.nanoTime();
         try {
-            return Optional.of(ApplicationSources.read(sourceRoot));
+            lastRead = lastRead.readAgain(sourceRoot);
+            return Optional.of(lastRead);
         } catch (SourceEncodingException e) {
             profile.outcome("encoding-rejected");
             log.accept("ERROR " + e.getMessage() + REJECTED);
@@ -150,11 +153,11 @@ public final class ReloadEngine {
     private void apply(ApplicationSources sources, ReloadProfile profile) throws Throwable {
         sources.requireOnlyModules();
         ActiveState current = active.get();
-        Map<String, List<String>> packageErrors = timedScan(sources::packageErrors, profile);
-        Set<String> pending = new TreeSet<>(packageErrors.keySet());
+        Map<String, List<String>> sourceErrors = timedScan(sources::sourceErrors, profile);
+        Set<String> pending = new TreeSet<>(sourceErrors.keySet());
         if (!pending.isEmpty()) {
             logChanges(sources.filesChangedFrom(current.graph()));
-            packageErrors.values().forEach(errors -> errors.forEach(log));
+            sourceErrors.values().forEach(errors -> errors.forEach(log));
         }
         ApplicationGraph candidate = timedScan(sources.withoutEditsTo(pending, current.graph())::graph, profile);
         SourceChanges changes = current.graph().changesTo(candidate);

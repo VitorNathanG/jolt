@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,9 @@ import org.junit.jupiter.api.Test;
 /** Checks graph operations on every small graph against an independently computed reachability matrix. */
 class ModuleGraphTest {
     private static final String CYCLE_PREFIX = "dependency cycle: ";
+    /** Shared by all graphs, because each new source is parsed. */
+    private static final Map<Path, SourceFile> EMPTY = new HashMap<>();
+    private static final Map<Path, SourceFile> EDITED = new HashMap<>();
     private static final List<Digraph> GRAPHS = graphsOfUpToFourModules();
     private static final List<Digraph> ACYCLIC = GRAPHS.stream().filter(graph -> !graph.isCyclic()).toList();
 
@@ -88,11 +92,12 @@ class ModuleGraphTest {
         });
     }
 
-    /** Source files differ in every pair, so only names and edges can make structures equal. */
+    /** Source files differ in every pair, so only names and reachable modules can make structures equal. */
     @Test
-    void structureComparesOnlyModuleNamesAndEdges() {
+    void structureComparesOnlyModuleNamesAndReachableModules() {
         checkEach(GRAPHS_OVER_SUBSETS, left -> checkEach(GRAPHS_OVER_SUBSETS, right ->
-                assertEquals(left.equals(right), left.application("left").sameStructureAs(right.application("right")))));
+                assertEquals(left.reachableModules().equals(right.reachableModules()),
+                        left.application("left").sameStructureAs(right.application("right")))));
     }
 
     /** Modules outside the changed ones and their dependents keep their class loaders, so theirs must stay the same. */
@@ -197,6 +202,12 @@ class ModuleGraphTest {
             return reachable;
         }
 
+        Map<String, Set<String>> reachableModules() {
+            Map<String, Set<String>> reachable = new TreeMap<>();
+            for (String name : names) reachable.put(name, reachableFrom(name));
+            return reachable;
+        }
+
         static Path source(String root, String module) { return Path.of(root, module, "Source.java"); }
 
         Map<String, SourceModule> modules(String root) { return modules(root, Set.of()); }
@@ -204,7 +215,9 @@ class ModuleGraphTest {
         Map<String, SourceModule> modules(String root, Set<String> edited) {
             Map<String, SourceModule> modules = new TreeMap<>();
             for (String name : names) {
-                SourceFile source = new SourceFile(source(root, name), edited.contains(name) ? "edited" : "");
+                SourceFile source = edited.contains(name)
+                        ? EDITED.computeIfAbsent(source(root, name), path -> new SourceFile(path, "edited"))
+                        : EMPTY.computeIfAbsent(source(root, name), path -> new SourceFile(path, ""));
                 modules.put(name, new SourceModule(name, List.of(source), importsOf(name)));
             }
             return modules;

@@ -63,8 +63,9 @@ application-source/
     GreetingController.java package web;
 ```
 
-Modules depend on lower modules through normal Java imports. For example,
-`import state.VisitorStore` makes the importing module depend on `state`.
+Modules depend on lower modules through normal Java imports and qualified names. For
+example, `import state.VisitorStore`, or `state.VisitorStore` in the code, makes the
+module depend on `state`.
 Module dependencies must not form a cycle.
 
 An application has one source root:
@@ -97,15 +98,16 @@ them.
 - On a file system that ignores case, the packages of a module, including the one
   with its name, must not differ only in case.
 
-Jolt finds dependencies by reading the source text, with these limits:
+Jolt finds dependencies from the names that the Java compiler's parser reads in each
+source, before it compiles anything. This has some limits:
 
-- An import counts if it starts a line and its whole name and semicolon are on that
-  line, with no space or comment inside the name and no comment before the
-  semicolon. This also applies to a line in a comment or text block.
-- A static import from the generated class `JoltModuleBootstrap` does not count.
-- A qualified name without an import does not count. `requires` in a
-  `module-info.java` does.
-- Unicode escapes in imports and package declarations are not interpreted.
+- A variable that is named like a package can be mistaken for it: with a variable
+  `state`, `state.Store` counts if the package `state` has a source `Store.java`. If
+  this causes a cycle, rename the variable or write `this.state.Store`.
+- The generated class `JoltModuleBootstrap` has no source, so a qualified name of it,
+  or a static import from it, does not count in another module.
+- A qualified name stops counting when the source of its type is renamed or removed.
+  The compiler then reports the name as an error of the module that uses it.
 
 ### Hide the internals of a module
 
@@ -139,7 +141,7 @@ implement an interface of `state` and be injected into other modules.
 
 Modules with and without a declaration can depend on each other. One without can
 use every JDK module of the running process and every module that it reaches
-through its imports, as far as those export their packages.
+through its imports and qualified names, as far as those export their packages.
 
 ## Services
 
@@ -428,8 +430,8 @@ Jolt chooses the smallest safe reload for each source change.
   service and controller instances remain alive. The same applies to a private
   static constant that only methods use.
 - A change to any other constant, a field or static initializer, a constructor,
-  a class member, an annotation kept in the class file, a route, the imports
-  between modules, or a directive in `module-info.java` rebuilds the changed
+  a class member, an annotation kept in the class file, a route, the modules
+  that a module can use, or a directive in `module-info.java` rebuilds the changed
   module and the modules that depend on it. It also recreates the modules that use
   one of their objects through `@Direct`, and the modules that depend on those.
   The in-memory state of all of them is lost.
@@ -441,7 +443,7 @@ Jolt chooses the smallest safe reload for each source change.
   variables a lambda captures, adding the first `assert` to a class, or adding a
   case to a `switch` over an enum.
 - State in unaffected lower modules remains alive.
-- Deleting a module that no other module imports or requires removes it, and its
+- Deleting a module that no other module uses removes it, and its
   routes return `404 Not Found`. Deleting one that is still used, or that has the only
   implementation for a parameter that asks for a single one, rejects the reload.
 - An edited module that does not compile keeps its running version, and a new one
@@ -450,7 +452,8 @@ Jolt chooses the smallest safe reload for each source change.
   counts as an implementation of its interfaces, so moving an implementation out
   of it can reject the reload, and a list can contain both the old and the new
   one. A list lacks the implementations of an edit that is pending.
-  A source without a package, or with a reserved one, counts as such an error.
+  A source without a package, with a reserved one, or that the compiler cannot
+  parse at all counts as such an error.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
   cycle, a package in more than one module, a Java file outside of a module, or a

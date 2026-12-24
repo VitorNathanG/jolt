@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs applications whose packages do not have the names of their modules. */
@@ -181,6 +182,85 @@ class PackageOwnershipReloadTest extends EngineTest {
         engine.reload();
 
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 1: ") && line.contains("notes")), log::toString);
+    }
+
+    @Test
+    void syntaxErrorBeforeThePackageHoldsOnlyItsModule() throws Throwable {
+        start();
+        log.clear();
+        write("notes/Notes.java", NOTES.replace("return 1", "return 2"));
+        write("zoo/Mail.java", "/* licence\n" + MAIL);
+        engine.reload();
+
+        assertEquals(1, compileErrors().size(), log::toString);
+        assertTrue(compileErrors().getFirst().startsWith("compile error [zoo] "), log::toString);
+        assertTrue(compileErrors().getFirst().contains("unclosed comment"), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 1: ") && line.contains("notes")), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: [zoo]")), log::toString);
+    }
+
+    /** The first value overflows the stack of the parser, and the second one that of a visitor of its tree. */
+    @ParameterizedTest
+    @CsvSource({"(, first, )", "'', first, .trim()"})
+    void sourceThatCannotBeParsedHoldsOnlyItsModule(String before, String text, String after) throws Throwable {
+        start();
+        log.clear();
+        write("notes/Notes.java", NOTES.replace("return 1", "return 2"));
+        write("zoo/Mail.java", MAIL.replace("\"first\"",
+                before.repeat(200_000) + '"' + text + '"' + after.repeat(200_000)));
+        engine.reload();
+
+        assertEquals(1, compileErrors().size(), log::toString);
+        assertTrue(compileErrors().getFirst().endsWith("javac cannot parse the source"), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 1: ") && line.contains("notes")), log::toString);
+        assertEquals("first", get("/mail"));
+    }
+
+    @Test
+    void unfinishedImportOfADependentHoldsOnlyItsModule() throws Throwable {
+        start();
+        log.clear();
+        write("notes/Notes.java", NOTES.replace("return 1", "return 2"));
+        write("zoo/Mail.java", MAIL.replace("public final", "import billing.;\npublic final"));
+        engine.reload();
+
+        assertTrue(compileErrors().getFirst().startsWith("compile error [zoo] "), log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 1: ") && line.contains("notes")), log::toString);
+    }
+
+    @Test
+    void qualifiedNameWithoutAnImportReachesAnotherModule() throws Throwable {
+        start();
+        write("notes/Notes.java", "package notes; public class Notes { public static String text() { return \"named\"; } }");
+        write("billing/Billing.java", BILLING.replace("Mail.text()", "Mail.text() + notes.Notes.text()"));
+        engine.reload();
+
+        assertEquals("firstnamed", get("/mail"), log::toString);
+    }
+
+    @Test
+    void namingAModuleThatWasReachableKeepsTheState() throws Throwable {
+        write("base/Limit.java", "package base; public class Limit { public static int next(int last) { return last + 1; } }");
+        write("lower/Lower.java", "package lower; public class Lower { base.Limit limit; }");
+        String counter = """
+                package upper;
+                import jolt.api.*;
+                @Controller
+                public final class Counter {
+                    private lower.Lower lower;
+                    private int count;
+                    @Get("/") public HttpResponse<byte[]> get() { count = count + 1; return HttpResponse.text(200, "" + count); }
+                }
+                """;
+        write("upper/Counter.java", counter);
+        engine.initialize();
+        assertEquals("1", get("/"));
+
+        write("upper/Counter.java", counter.replace("count = count + 1;", "count = base.Limit.next(count);"));
+        engine.reload();
+
+        assertEquals("2", get("/"), log::toString);
+        assertOutcome("tier-1");
     }
 
     @Test

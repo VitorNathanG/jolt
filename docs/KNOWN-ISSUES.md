@@ -4,11 +4,11 @@ Open defects in the current code. Remove an entry when its defect is fixed.
 Impact and frequency range from 0 to 10. Frequencies are estimates for local
 development.
 
-## A byte order mark hides a package declaration
+## An unreadable source repeats the parsing of other edits
 
-If a source starts with a byte order mark directly before `package`, Jolt reports
-that it declares no package. The compiler does not accept such a file either, but
-would name the character. Save the file without the mark.
+While one source cannot be read, Jolt tries to read all sources again every few
+milliseconds. Each attempt parses the other changed files again, and requests wait
+for it. Make the file readable or remove it.
 
-Impact 2, because only the message is misleading. Frequency 2, because few editors
-write the mark.
+Impact 3, because requests are slower until then. Frequency 1, because it needs an
+unreadable file and many changed files at the same time.

@@ -24,11 +24,17 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
         outside = outside.stream().sorted().toList();
     }
 
-    /** Does not read the content of files outside of a module. */
-    public static ApplicationSources read(Path root) throws IOException {
+    public static ApplicationSources none() { return new ApplicationSources(Map.of(), List.of()); }
+
+    public static ApplicationSources read(Path root) throws IOException { return none().readAgain(root); }
+
+    /** Takes over the files that did not change. Does not read the content of files outside of a module. */
+    public ApplicationSources readAgain(Path root) throws IOException {
+        Map<Path, SourceFile> known = modules.values().stream().flatMap(List::stream)
+                .collect(Collectors.toMap(SourceFile::path, source -> source));
         try (Stream<Path> listing = Files.list(root)) {
             List<Path> entries = listing.toList();
-            return new ApplicationSources(SourceGraph.readModules(entries), entries.stream()
+            return new ApplicationSources(SourceGraph.readModules(entries, known), entries.stream()
                     .filter(SourceFile::isSource)
                     .map(entry -> entry.getFileName().toString())
                     .toList());
@@ -50,37 +56,29 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
     }
 
     /**
-     * Missing and reserved packages, for each module that has any. They are errors of one module, unlike a package with
-     * several owners.
+     * Sources without a package or that cannot be parsed, and reserved packages, for each module that has any. They are
+     * errors of one module, unlike a package with several owners.
      */
-    public Map<String, List<String>> packageErrors() {
+    public Map<String, List<String>> sourceErrors() {
         Map<String, List<String>> errors = new TreeMap<>();
         modules.forEach((module, sources) -> {
-            List<String> found = packageErrorsOf(module, sources);
+            List<String> found = sourceErrorsOf(module, sources);
             if (!found.isEmpty()) errors.put(module, found);
         });
         return errors;
     }
 
-    private static List<String> packageErrorsOf(String module, List<SourceFile> sources) {
+    private static List<String> sourceErrorsOf(String module, List<SourceFile> sources) {
         List<String> errors = new ArrayList<>();
         Map<String, SourceFile> declaring = new TreeMap<>();
         for (SourceFile source : sources.stream().sorted(Comparator.comparing(SourceFile::path)).toList()) {
-            if (source.isDeclaration()) continue;
-            source.declaredPackage().ifPresentOrElse(
-                    name -> declaring.putIfAbsent(name, source),
-                    () -> {
-                        if (!PackageDeclaration.isBlank(source.text()))
-                            errors.add(errorAt(module, source, "the source declares no package"));
-                    });
+            source.names().declaredPackage().ifPresent(name -> declaring.putIfAbsent(name, source));
+            source.names().error().ifPresent(error -> errors.add("compile error [" + module + "] " + error));
         }
-        declaring.forEach((name, source) -> PackageDeclaration.reservationOf(name).ifPresent(owner ->
-                errors.add(errorAt(module, source, "package " + name + " is reserved for " + owner))));
+        declaring.forEach((name, source) -> ReservedPackages.reservationOf(name).ifPresent(owner ->
+                errors.add("compile error [" + module + "] " + source.path() + ": package " + name + " is reserved for "
+                        + owner)));
         return errors;
-    }
-
-    private static String errorAt(String module, SourceFile source, String reason) {
-        return "compile error [" + module + "] " + source.path() + ": " + reason;
     }
 
     /** These sources, but with the running ones of some modules, or without those that are not running. */

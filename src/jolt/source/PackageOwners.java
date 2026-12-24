@@ -21,7 +21,7 @@ final class PackageOwners {
             // The generated bootstrap is in the package with the name of the module.
             if (SourceModule.isPossibleName(module)) add(claims, module, module);
             for (SourceFile source : sources)
-                source.declaredPackage().ifPresent(name -> {
+                source.names().declaredPackage().ifPresent(name -> {
                     add(claims, name, module);
                     fileNames.computeIfAbsent(name, ignored -> new HashSet<>()).add(source.typeName());
                 });
@@ -43,16 +43,34 @@ final class PackageOwners {
      * With members, the package must have a source with the name of the type: the name can also be that of a missing
      * package, which belongs to no module. The name of a package itself has no owner, because it names no type.
      */
-    Optional<String> ownerOf(String imported) {
-        if (owners.containsKey(imported)) return Optional.empty();
-        for (int end = imported.lastIndexOf('.'); end > 0; end = imported.lastIndexOf('.', end - 1)) {
-            String name = imported.substring(0, end);
-            if (!owners.containsKey(name)) continue;
-            String rest = imported.substring(end + 1);
-            int members = rest.indexOf('.');
-            return members < 0 || fileNames.getOrDefault(name, Set.of()).contains(rest.substring(0, members))
-                    ? Optional.of(owners.get(name)) : Optional.empty();
+    Optional<String> ownerOfImport(String name) {
+        if (owners.containsKey(name)) return Optional.empty();
+        return packageIn(name).filter(found -> {
+            String rest = name.substring(found.length() + 1);
+            return rest.indexOf('.') < 0 || hasTypeAtTheStartOf(rest, found);
+        }).map(owners::get);
+    }
+
+    /**
+     * The owner of the longest package in a qualified name outside of an import, if the package has a source with the name
+     * of the part that follows. Otherwise the name can also start with a variable that is named like a package.
+     */
+    Optional<String> ownerOfType(String name) {
+        return packageIn(name).filter(found -> hasTypeAtTheStartOf(name.substring(found.length() + 1), found))
+                .map(owners::get);
+    }
+
+    /** The longest package that is followed by another part. */
+    private Optional<String> packageIn(String name) {
+        for (int end = name.lastIndexOf('.'); end > 0; end = name.lastIndexOf('.', end - 1)) {
+            String start = name.substring(0, end);
+            if (owners.containsKey(start)) return Optional.of(start);
         }
         return Optional.empty();
+    }
+
+    private boolean hasTypeAtTheStartOf(String rest, String packageName) {
+        int members = rest.indexOf('.');
+        return fileNames.getOrDefault(packageName, Set.of()).contains(members < 0 ? rest : rest.substring(0, members));
     }
 }

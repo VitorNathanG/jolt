@@ -7,47 +7,26 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Source discovery and dependency-DAG operations. */
 public final class SourceGraph {
-    static final String NAME = "\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*";
-
-    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+"
-            + "(?:module\\s+(?<module>" + NAME + ")"
-            + "|(?:static\\s+)?(?<name>" + NAME + "(?:\\." + NAME + ")*+(?:\\.\\*)?))\\s*;");
-
-    static final String COMMENT = "//[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/";
-
-    /**
-     * Comments, text blocks, strings and character literals, which can contain text that looks like a directive. The
-     * possessive quantifiers keep the use of the stack independent of the length of the text.
-     */
-    static final String NOT_CODE = COMMENT
-            + "|\"\"\"(?:[^\\\\\"]|\\\\(?s:.)|\"(?!\"\"))*+\"\"\""
-            + "|\"(?:[^\\\\\"\\r\\n]|\\\\.)*+\"|'(?:[^\\\\'\\r\\n]|\\\\.)*+'";
-    private static final Pattern NOT_CODE_PATTERN = Pattern.compile(NOT_CODE);
-
-    private static final Pattern REQUIRES = Pattern.compile(
-            "\\brequires\\s+(?:(?:transitive|static)\\s+)*(?<module>" + NAME + ")\\s*;");
-
     private SourceGraph() {}
 
     /** The sources of each directory that has any. */
-    static Map<String, List<SourceFile>> readModules(List<Path> entries) throws IOException {
+    static Map<String, List<SourceFile>> readModules(List<Path> entries, Map<Path, SourceFile> known)
+            throws IOException {
         Map<String, List<SourceFile>> sources = new TreeMap<>();
         for (Path directory : entries.stream().filter(Files::isDirectory).toList()) {
-            List<SourceFile> files = readSources(directory);
+            List<SourceFile> files = readSources(directory, known);
             if (!files.isEmpty()) sources.put(directory.getFileName().toString(), files);
         }
         return sources;
@@ -62,10 +41,10 @@ public final class SourceGraph {
         return modules;
     }
 
-    private static List<SourceFile> readSources(Path directory) throws IOException {
+    private static List<SourceFile> readSources(Path directory, Map<Path, SourceFile> known) throws IOException {
         List<SourceFile> sources = new ArrayList<>();
         try (Stream<Path> files = Files.walk(directory)) {
-            for (Path path : files.filter(SourceFile::isSource).toList()) sources.add(SourceFile.read(path));
+            for (Path path : files.filter(SourceFile::isSource).toList()) sources.add(SourceFile.read(path, known));
         }
         return sources;
     }
@@ -73,25 +52,17 @@ public final class SourceGraph {
     private static Set<String> importsOf(String module, List<SourceFile> sources, Set<String> modules,
                                          PackageOwners owners) {
         Predicate<String> isModule = name -> modules.contains(name) && SourceModule.isPossibleName(name);
-        Stream<String> imported = sources.stream()
-                .flatMap(source -> source.text().lines())
-                .map(IMPORT::matcher)
-                .filter(Matcher::find)
-                .flatMap(match -> match.group("module") == null
-                        ? owners.ownerOf(match.group("name")).stream()
-                        : Stream.of(match.group("module")).filter(isModule));
-        Stream<String> required = sources.stream()
-                .filter(source -> SourceModule.declares(source, module, sources))
-                .flatMap(source -> requirementsOf(source.text()))
-                .filter(isModule);
-        return Stream.concat(imported, required)
-                .filter(name -> !name.equals(module))
-                .collect(Collectors.toSet());
-    }
-
-    private static Stream<String> requirementsOf(String declaration) {
-        return REQUIRES.matcher(NOT_CODE_PATTERN.matcher(declaration).replaceAll(" ")).results()
-                .map(match -> match.group("module"));
+        Set<String> result = new HashSet<>();
+        for (SourceFile source : sources) {
+            SourceNames names = source.names();
+            names.imported().forEach(name -> owners.ownerOfImport(name).ifPresent(result::add));
+            names.qualified().forEach(name -> owners.ownerOfType(name).ifPresent(result::add));
+            names.importedModules().stream().filter(isModule).forEach(result::add);
+            if (SourceModule.declares(source, module, sources))
+                names.requiredModules().stream().filter(isModule).forEach(result::add);
+        }
+        result.remove(module);
+        return result;
     }
 
     static List<String> topologicalOrder(Map<String, SourceModule> modules) {
@@ -121,7 +92,7 @@ public final class SourceGraph {
     }
 
     static Set<String> dependenciesOf(Map<String, SourceModule> modules, String module) {
-        Set<String> result = new LinkedHashSet<>();
+        Set<String> result = new TreeSet<>();
         Deque<String> pending = new ArrayDeque<>(modules.get(module).imports());
         while (!pending.isEmpty()) {
             String dependency = pending.pop();
