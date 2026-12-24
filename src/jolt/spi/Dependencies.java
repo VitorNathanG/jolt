@@ -11,6 +11,9 @@ public interface Dependencies {
 
     <T> T require(Class<T> type);
 
+    /** Returns the resource with a generic class. The caller must use the type that the text names. */
+    <T> T resource(String type);
+
     /**
      * Returns a supplier of the current implementation of an interface, which can change after a reload. The caller must
      * use the type that the text names.

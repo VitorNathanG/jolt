@@ -3,9 +3,11 @@ package jolt.reload;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -63,6 +65,22 @@ record ResourceChanges(SortedSet<String> reused, SortedSet<String> opened, Sorte
         List<String> keys = resource.records().stream().map(Dependency::type).map(objects::get)
                 .flatMap(record -> record.settings().stream()).map(SettingModel::key).toList();
         return keys.stream().allMatch(key -> ChangedSettings.textOf(key, before).equals(ChangedSettings.textOf(key, after)));
+    }
+
+    /**
+     * The changes of a reload that recreates the given modules. A resource whose type arguments name a class of one is not
+     * reused, because it can have objects of the replaced class.
+     */
+    ResourceChanges recreating(Set<String> modules, Collection<ModuleModel> candidate) {
+        ResourceChanges changes = new ResourceChanges(new TreeSet<>(reused), new TreeSet<>(opened), removed);
+        for (ModuleModel module : candidate)
+            for (ObjectModel object : module.objects())
+                if (reused.contains(object.name()) && object.kind() instanceof Resource resource
+                        && !Collections.disjoint(resource.argumentModules(), modules)) {
+                    changes.reused.remove(object.name());
+                    changes.opened.add(object.name());
+                }
+        return changes;
     }
 
     /** Whether each resource stays the same object. */

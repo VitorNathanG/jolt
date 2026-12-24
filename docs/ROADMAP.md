@@ -45,8 +45,7 @@ tested on Linux and macOS.
 
 ## Module Model And Core
 
-Done when caches survive a reload like kept resources do, and applications can use
-libraries.
+Done when applications can use libraries.
 
 ### Interfaces between modules
 
@@ -58,9 +57,8 @@ release always passes the implementation itself.
 
 ### Caches and classloaders
 
-- [ ] Keep in-memory caches across reloads. Entries of JDK types survive. Entries
-  of application types are dropped only when the module of their class is
-  recreated.
+- [ ] Add a cache with limits of size and age, which can be the result of a `@Kept`
+  method. The maps of the JDK have no such limits.
 - [ ] Warn when the classloader of a replaced module is not freed, for example
   because a kept resource holds a listener from it.
 

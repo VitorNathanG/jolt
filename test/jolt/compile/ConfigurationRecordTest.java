@@ -139,7 +139,7 @@ class ConfigurationRecordTest {
         assertEquals(List.of(), result.errors());
         List<ObjectModel> objects = result.model().orElseThrow().objects();
         assertEquals(List.of("web.Web$Bean", "web.Web$A"), objects.stream().map(ObjectModel::name).toList());
-        assertEquals(List.of("web.Web.Port"), objects.getFirst().interfaces());
+        assertEquals(List.of("web.Web$Port"), objects.getFirst().interfaces());
         assertEquals(List.of(), objects.getFirst().dependencies());
         List<SettingModel> settings = objects.getFirst().settings();
         assertEquals(List.of("app.mail.host", "app.mail.maxSize", "app.mail.modes", "app.mail.ratio", "app.mail.on",

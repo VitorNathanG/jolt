@@ -2,6 +2,7 @@ package jolt.model;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * An object by its name in the application, with the {@link Class#getName} of the application class for which it was generated
@@ -22,14 +23,17 @@ public record ObjectModel(String name, String origin, List<String> interfaces, K
     }
 
     /**
-     * The result of a method, with the {@link Class#getName} of its declared type and the records that the method receives.
-     * The source files of the given classes decide whether a reload can keep the object.
+     * The result of a method, with its declared type, written as in a {@link Dependency}, and the records that the method
+     * receives. The source files of the given classes decide whether a reload can keep the object, and so do the modules
+     * whose classes the type arguments name.
      */
-    public record Resource(String type, List<Dependency> records, List<SourceClass> sources) implements Kind {
+    public record Resource(String type, List<Dependency> records, List<SourceClass> sources, Set<String> argumentModules)
+            implements Kind {
         public Resource {
             Objects.requireNonNull(type);
             records = List.copyOf(records);
             sources = List.copyOf(sources);
+            argumentModules = Set.copyOf(argumentModules);
         }
     }
 

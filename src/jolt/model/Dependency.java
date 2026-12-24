@@ -3,8 +3,9 @@ package jolt.model;
 import java.util.Objects;
 
 /**
- * What one parameter asks for. The type of a class is its {@link Class#getName}. An interface is written with its type
- * arguments and without annotations, as in the objects that implement it. The remedy is that for a missing object.
+ * What one parameter asks for. A type is written with the {@link Class#getName} of its classes and without annotations. An
+ * interface and a generic class of the JDK have their type arguments, as in the objects that provide them. Other classes, and the
+ * bound of a type variable, have none. The remedy is that for a missing object.
  */
 public record Dependency(Kind kind, String type, Position position, Remedy remedy) {
     public enum Kind {

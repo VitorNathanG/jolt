@@ -53,13 +53,6 @@ of the old and the new output. It does so twice if only the resource prevents th
 
 Impact 2, because the reload takes longer. Frequency 2, because it needs a package with many classes. The time was not measured.
 
-## The error about a missing object can suggest the wrong solution
-
-If the type of a constructor parameter is a type variable with a bound such as `Duration`, the error suggests a `@Kept`
-method instead of a record with `@Config`.
-
-Impact 1, because the error itself is right. Frequency 1, because such constructors are exceptional.
-
 ## An error about a method of a record can have the position of the record
 
 If a record has a method with the name of one of its components and does not declare the accessor itself, an error

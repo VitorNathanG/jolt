@@ -91,6 +91,9 @@ sealed interface DependencyModel {
 
     record OnClass(ClassDesc parameterType, Dependency dependency) implements DependencyModel {}
 
+    /** A resource with a generic class, which its text selects. */
+    record OnResource(ClassDesc parameterType, Dependency dependency) implements DependencyModel {}
+
     record OnInterface(ReferenceModel reference, Dependency dependency) implements DependencyModel {
         @Override public ClassDesc parameterType() { return reference.type(); }
     }

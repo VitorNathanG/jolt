@@ -241,14 +241,15 @@ in the modules below it, in the JDK, or in the framework. No class is loaded. Re
   descriptor of the constructor does not show;
 - the supertypes of a bean or configuration record do not name an inner class with a type variable that another one
   hides, because class files do not show which is meant;
+- a constructor parameter with a generic class of the JDK has type arguments by which a resource can be selected;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
   implementation can be selected;
 - no service, controller or configuration record implements `RouteSource`, which only generated classes do;
 - configuration records have a valid prefix, supported types, and defaults that can be converted;
-- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK without type
-  parameters as their result, and only configuration records as parameters;
+- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK as their
+  result, which is not a `List` and has accessible type arguments that are not wildcards if it is generic, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
 - route paths begin with `/`;
@@ -312,7 +313,8 @@ declare for callers, also for overridden declarations, because a caller can know
 `toString`, but not `equals` and `hashCode`, so its identity does not
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
-`@Direct` needs no class: `dependencies.implementation("state.Notifier")`.
+`@Direct` needs no class: `dependencies.implementation("state.Notifier")`. Neither does one with a generic class of the
+JDK, which only a resource can have: `dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
 
 For each controller with routes, there is one more class, and the bootstrap declares an
 object of it after all others. The object depends on the controller and on the codecs of
@@ -376,8 +378,9 @@ in a class of the module or of one below it: annotations, signatures, descriptor
 supertypes. A changed route path or constructor therefore forces Tier 2, and so does an edit of
 an annotation that leaves the wiring equal, such as another order. Changes only inside an
 application method remain eligible for Tier 1, unless its source file decides whether a kept resource is
-reused (section 11.3). Two compilations with equal fingerprints have
-models that differ at most in positions.
+reused (section 11.3). Two compilations of a module with equal fingerprints have
+models that differ at most in positions and in the names of the modules below it that contain the
+classes. These names change only if a package moves, which changes the fingerprints of those modules.
 
 Whatever a generator uses in addition must also count in the fingerprint.
 
@@ -389,15 +392,18 @@ objects in the order of their declarations. Each has:
 
 - its name, which is that of its class, or for a resource that of the class with the method, `#`, and the name of the method;
 - the class that errors name, which differs for generated routes;
-- all interfaces that a service, controller or configuration record implements, as source text with their type
+- all interfaces that a service, controller or configuration record implements, as text with their type
   arguments. A resource lists only its declared type, if that is an interface, and generated routes none;
 - its dependencies in the order of the parameters. Each has a kind, a type, a position in the source, and the hint
   that an error gives if the application could provide the type;
 - the settings of a configuration record, each with its key, the name of its variable, and a position;
-- the declared type of a resource, and the classes whose source files decide whether it is kept.
+- the declared type of a resource with its type arguments, the modules whose classes these name, and the classes whose source
+  files decide whether it is kept.
 
 Classes have the names that `Class.getName` returns, such as `state.Stores$Memory`, so
-that they match the loaded ones. A position contains the text of its line, because the
+that they match the loaded ones. The texts of types use them too, because a source name can mean a nested class or one of a
+package with the name of the outer class. A dependency on a class of the application has no type arguments, since its only
+object fits all of them. A position contains the text of its line, because the
 file can have changed since the compilation.
 
 The model exists only in memory. `ModuleLayers` keeps it with the output and fingerprint
@@ -488,7 +494,8 @@ still calls a generic, typed API:
 dependencies.require(VisitorStore.class)
 ```
 
-The graph finds the object for the class, which can be a resource. There is no user-authored string key or cast. A name key is necessary because
+The graph finds the object for the class, which can be a resource. A resource with a generic class is found by the text of its
+type, because a class object has no type arguments. There is no user-authored string key or cast. A name key is necessary because
 the stable runtime cannot statically depend on reloadable application classes,
 and class identities change when a layer is rebuilt.
 
@@ -846,7 +853,8 @@ For any other change:
 5. Add the modules with changed settings and their transitive dependents. Decide which resources are
    reused, and add the modules that receive one of the others by its class or directly, with their transitive
    dependents. Then add every module with a direct parameter whose implementation, except a resource, belongs to a recreated
-   module, and its transitive dependents, until none is missing.
+   module, and its transitive dependents, until none is missing. Last, open the resources again whose type
+   arguments name a class of a recreated module (section 11.3).
 6. Move staged outputs to unique versioned output directories.
 7. Copy preserved loaders, instances, reused resources, fingerprints, models, and outputs into a
    candidate snapshot, then create candidate loaders and collect the generated
@@ -888,6 +896,11 @@ is not reused excludes Tier 1.
 A changed file belongs to a module that is compiled again. The module of the resource is that one or depends on it, so it is
 always among the recreated ones. Modules that receive the resource itself can be anywhere in the graph, so they are added
 separately.
+
+The type arguments of a resource can name application classes, of which it can have objects. Such a resource is also opened again if the
+module of one of these classes is recreated for any reason. This is decided last, when all recreated modules are
+known, and adds none: every module that names the type depends on that of the class, and so does the module of the resource. A
+request on an earlier version keeps the old object, so no request finds an object with another version of a class that the type names.
 
 ### 11.4 Rejected reloads
 
@@ -1106,7 +1119,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
 | `RouteReader` | Validation of the routes of controllers |
 | `ConfigurationReader` / `ResourceReader` | Validation of configuration records, and of methods that open resources |
-| `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types generated code can use, their names in sources and class files, and the bounds of type variables |
+| `ReferenceReader` / `TypeRules` / `TypeVariables` | Interfaces of objects and parameters, which types and resources generated code can use, the texts that select them, and the bounds of type variables |
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` | Classes that create and connect objects, and those that call routes |
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
@@ -1132,7 +1145,7 @@ The development loop depends on these invariants:
 3. Loader delegation mirrors the compile graph.
 4. Stable/request boundary types are parent-loaded.
 5. Everything from which wiring is generated counts in the fingerprint of the module or of
-   one below it, so equal fingerprints mean equal models except for positions.
+   one below it. If all of these are equal, the models are equal except for positions.
 6. Tier 1 never changes a class schema.
 7. Tier 2 replaces every module that can use a replaced class or received a replaced
    object or resource through a direct parameter or by its class, and switches every reference and list that

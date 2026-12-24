@@ -567,10 +567,17 @@ class KeptReloadTest extends EngineTest {
         "java.util.concurrent.TimeUnit | no bean of type java.util.concurrent.TimeUnit required by bad.User; a setting belongs"
                 + " in a record with @Config",
         "conf.Plain | no bean of type conf.Plain required by bad.User; a setting belongs in a record with @Config",
-        "java.util.Optional<String> | no bean of type java.util.Optional required by bad.User; a setting belongs in a record"
+        "java.util.Optional<String> | no bean of type java.util.Optional<java.lang.String> required by bad.User; a setting belongs in a record"
                 + " with @Config",
         "StringBuilder | several resources have the type java.lang.StringBuilder required by bad.User: bad.Texts#a, bad.Texts#b;"
                 + " give them different result types or keep only one",
+        "java.util.concurrent.atomic.AtomicReference<String> | no bean of type"
+                + " java.util.concurrent.atomic.AtomicReference<java.lang.String> required by bad.User; declare a @Kept method with"
+                + " exactly this result type",
+        "java.util.function.Supplier<String> | no bean implements java.util.function.Supplier<java.lang.String> required by"
+                + " bad.User; declare a @Kept method with exactly this result type",
+        "ThreadLocal<String> | several resources have the type java.lang.ThreadLocal<java.lang.String> required by bad.User:"
+                + " bad.Texts#d, bad.Texts#e; give them different result types or keep only one",
         "Appendable | several beans implement java.lang.Appendable required by bad.User: bad.Own, bad.Texts#c"})
     void unresolvedParameterIsReported(String type, String reason) throws Throwable {
         start();
@@ -580,6 +587,12 @@ class KeptReloadTest extends EngineTest {
                     @jolt.api.Kept public static StringBuilder b() { return new StringBuilder(); }
                     @jolt.api.Kept public static StringBuilder a() { return new StringBuilder(); }
                     @jolt.api.Kept public static Appendable c() { return new StringBuilder(); }
+                    @jolt.api.Kept public static ThreadLocal<String> d() { return new ThreadLocal<>(); }
+                    @jolt.api.Kept public static ThreadLocal<String> e() { return new ThreadLocal<>(); }
+                    @jolt.api.Kept public static java.util.concurrent.atomic.AtomicReference<Integer> f() {
+                        return new java.util.concurrent.atomic.AtomicReference<>();
+                    }
+                    @jolt.api.Kept public static java.util.function.Supplier<Integer> g() { return () -> 1; }
                 }
                 """);
         write("bad/Own.java", """

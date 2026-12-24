@@ -230,7 +230,8 @@ public static HttpClient client(ClientSettings settings) {
 ```
 
 Constructors ask for it by its result type. It is opened again when the compiled code of its source file, its records
-or their enums, or one of their settings changes. [Using Jolt](docs/USAGE.md#kept-resources) explains what services that use it must observe.
+or their enums, or one of their settings changes. A cache can be a kept `ConcurrentMap<String, Price>`. It is replaced when the
+module of `Price` is recreated. [Using Jolt](docs/USAGE.md#kept-resources) explains what services that use it must observe.
 
 ### Controllers and routes
 
@@ -332,7 +333,7 @@ reflective application discovery or invocation.
 |---|---|---|
 | Method bodies, or private static constants used only by methods, in one or more modules, but not in the source file of a kept resource, of its records or of their enums | Tier 1: `Instrumentation.redefineClasses` | All existing objects and state survive |
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
-| Source file of a kept resource, of its records or of their enums, with other compiled code | Tier 2, also for a method body, and for the modules that receive the resource itself, with their dependents | The new resource is opened, then the old one is closed. All other resources stay the same |
+| Source file of a kept resource, of its records or of their enums, with other compiled code | Tier 2, also for a method body, and for the modules that receive the resource itself, with their dependents | The new resource is opened, then the old one is closed |
 | Module deleted, used by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, a source that cannot be parsed, or a missing or reserved package, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
@@ -341,6 +342,9 @@ reflective application discovery or invocation.
 | Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
 | Bootstrap or activation error | Close the created objects and discard the candidate snapshot | Last good application continues serving |
 | Fatal JVM error, such as lack of memory | Log it and stop | The process ends with status 1 |
+
+Tier 2 keeps a kept resource that none of these rows replaces, unless its type arguments name a class of a replaced module.
+It is then opened again.
 
 A rejected edit stays pending: the next reload compares the sources with the
 running application again, so fixing the cause applies both changes. Saving the
@@ -354,7 +358,8 @@ The governing rule is:
 > State lives exactly as long as the classloader layer that owns it.
 
 Jolt does not serialize or migrate state. It preserves state by leaving valid
-lower layers untouched. Kept resources are objects of the JDK, so they belong to no layer.
+lower layers untouched. Kept resources are objects of the JDK, so they belong to no layer. One
+whose type arguments name application classes lives at most as long as their layers.
 
 Services, controllers and kept resources that implement `AutoCloseable` are closed when a reload has
 replaced them and no request uses them any more, and at the end of the process.

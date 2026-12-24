@@ -143,6 +143,10 @@ final class RuntimeApplication implements ApplicationObjects {
 
             @Override
             @SuppressWarnings("unchecked")
+            public <T> T resource(String type) { return (T) beans.get(graph.objectOf(type)).instance(); }
+
+            @Override
+            @SuppressWarnings("unchecked")
             public <T> Supplier<T> reference(String type) {
                 ImplementationReference reference =
                         new ImplementationReference(type, implementationOf(type, graph));

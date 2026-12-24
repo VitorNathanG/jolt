@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
-/** Reads the interfaces that connect objects, as the parameters of constructors ask for them. */
+/** Reads the interfaces that connect objects, and checks the types by which parameters of constructors select objects. */
 final class ReferenceReader {
     private static final ForwardedMethod TO_STRING =
             new ForwardedMethod("toString", MethodTypeDesc.of(ConstantDescs.CD_String));
@@ -36,7 +36,7 @@ final class ReferenceReader {
         String user = parameter.method().owner().binaryName();
         if (requested instanceof ClassTypeSig declared && classes.find(declared.classDesc(), user).isSealed())
             return rejected(parameter, "a sealed interface cannot be injected");
-        String problem = problemWith(requested, user);
+        String problem = problemWith("interface", requested, user);
         if (problem != null) return rejected(parameter, problem);
 
         ClassTypeSig type = (ClassTypeSig) requested;
@@ -47,12 +47,12 @@ final class ReferenceReader {
         if (declared.stream().anyMatch(method ->
                 method.name().equals("finalize") && method.file().methodTypeSymbol().parameterCount() == 0))
             return rejected(parameter, "an interface that declares finalize() cannot be injected");
-        return new ReferenceModel(rules.nameOf(type, user), type.classDesc(), type, List.copyOf(forwarded(declared)));
+        return new ReferenceModel(TypeRules.nameOf(type), type.classDesc(), type, List.copyOf(forwarded(declared)));
     }
 
-    /** Whether an object can be selected for the interface. Reports at the parameter why not. */
-    boolean canBeDirect(CompiledParameter parameter) {
-        String problem = problemWith(parameter.type(), parameter.method().owner().binaryName());
+    /** Whether an object can be selected by the type, which is of the given kind. Reports at the parameter why not. */
+    boolean canSelect(CompiledParameter parameter, String kind) {
+        String problem = problemWith(kind, parameter.type(), parameter.method().owner().binaryName());
         if (problem != null) errors.add(parameter, problem);
         return problem == null;
     }
@@ -62,16 +62,16 @@ final class ReferenceReader {
         return null;
     }
 
-    private String problemWith(Signature type, String user) {
-        if (!(type instanceof ClassTypeSig declared)) return "an injected interface must not be a type variable";
+    private String problemWith(String kind, Signature type, String user) {
+        if (!(type instanceof ClassTypeSig declared)) return "an injected " + kind + " must not be a type variable";
         if (declared.typeArgs().isEmpty()
                 && !classes.find(declared.classDesc(), user).signature().typeParameters().isEmpty())
-            return "an injected generic interface needs type arguments";
+            return "an injected generic " + kind + " needs type arguments";
         if (declared.typeArgs().stream().anyMatch(TypeRules::isWildcard))
-            return "a type argument of an injected interface must not be a wildcard";
-        if (!TypeRules.isConcrete(type)) return "an injected interface must not contain unresolved type variables";
+            return "a type argument of an injected " + kind + " must not be a wildcard";
+        if (!TypeRules.isConcrete(type)) return "an injected " + kind + " must not contain unresolved type variables";
         if (!rules.isAccessible(type, user))
-            return "an injected interface must be accessible from the generated module bootstrap";
+            return "an injected " + kind + " must be accessible from the generated module bootstrap";
         return null;
     }
 

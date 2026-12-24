@@ -1,12 +1,15 @@
 package jolt.wiring;
 
+import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import jolt.api.Config;
 import jolt.api.Direct;
@@ -57,10 +60,22 @@ final class ResourceReader {
             return Optional.of("a @Kept method must not have type parameters");
         if (!rules.isAccessible(method.owner()))
             return Optional.of("the class of a @Kept method must be accessible from the generated module bootstrap");
-        return rules.canBeResource(method.file().methodTypeSymbol().returnType(), method.owner().binaryName())
-                ? Optional.empty()
-                : Optional.of("the result of a @Kept method must be a public class or interface of the JDK without type"
-                        + " parameters; an object of an application class would keep the classloader of its module");
+        return problemWithResult(method.signature().result(), method.file().methodTypeSymbol().returnType(),
+                method.owner().binaryName());
+    }
+
+    private Optional<String> problemWithResult(Signature type, ClassDesc erasure, String user) {
+        if (!rules.canBeResource(erasure, user))
+            return Optional.of("the result of a @Kept method must be a public class or interface of the JDK; an object of an"
+                    + " application class would keep the classloader of its module");
+        if (erasure.equals(ConstantDescs.CD_List))
+            return Optional.of("the result of a @Kept method must not be a List, because a List parameter receives all"
+                    + " implementations");
+        List<Signature.TypeArg> arguments = ((Signature.ClassTypeSig) type).typeArgs();
+        if (arguments.isEmpty() ? rules.isGeneric(erasure, user) : arguments.stream().anyMatch(TypeRules::isWildcard))
+            return Optional.of("a generic result of a @Kept method needs type arguments that are not wildcards");
+        return rules.isAccessible(type, user) ? Optional.empty()
+                : Optional.of("the type arguments of a @Kept method must be accessible from the generated module bootstrap");
     }
 
     private Optional<ResourceModel> read(CompiledMethod method) {
@@ -78,11 +93,14 @@ final class ResourceReader {
         }
         if (records.size() < parameters.size()) return Optional.empty();
         String name = owner.binaryName() + "#" + method.name();
-        ClassDesc result = method.file().methodTypeSymbol().returnType();
-        List<String> interfaces = rules.isInterface(result, owner.binaryName())
-                ? List.of(classes.find(result, owner.binaryName()).qualifiedName()) : List.of();
-        ObjectModel.Resource resource = new ObjectModel.Resource(TypeRules.binaryNameOf(result),
-                records.stream().map(DependencyModel::dependency).toList(), List.copyOf(sources));
+        Signature result = method.signature().result();
+        String type = TypeRules.nameOf(result);
+        List<String> interfaces = rules.isInterface(method.file().methodTypeSymbol().returnType(), owner.binaryName())
+                ? List.of(type) : List.of();
+        ObjectModel.Resource resource = new ObjectModel.Resource(type,
+                records.stream().map(DependencyModel::dependency).toList(), List.copyOf(sources),
+                TypeRules.classesIn(result).map(named -> classes.find(named, owner.binaryName()))
+                        .flatMap(named -> classes.moduleOf(named).stream()).collect(Collectors.toSet()));
         return Optional.of(new ResourceModel(
                 new ObjectModel(name, owner.binaryName(), interfaces, resource), method, records));
     }

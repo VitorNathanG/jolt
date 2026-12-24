@@ -445,13 +445,15 @@ public final class ReloadEngine<V> {
         Set<String> selected = new HashSet<>(rebuildOrder);
         selected.addAll(changedSettings.modules());
         selected.addAll(candidate.dependentsOf(changedSettings.modules()));
-        ResourceChanges resources = attempt.changedResources(staged);
-        Set<String> forResources = new TreeSet<>(objects.directConsumersOf(resources.opened()));
+        ResourceChanges changedResources = attempt.changedResources(staged);
+        Set<String> forResources = new TreeSet<>(objects.directConsumersOf(changedResources.opened()));
         forResources.addAll(candidate.dependentsOf(forResources));
         forResources.removeAll(selected);
         selected.addAll(forResources);
         Set<String> recreated = new TreeSet<>(selected);
         addDirectConsumers(recreated, objects.directDependencies(), candidate);
+        // The modules that receive these resources depend on a module of the type arguments, so they are recreated already.
+        ResourceChanges resources = changedResources.recreating(recreated, models);
         boolean committed = false;
         try {
             for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));

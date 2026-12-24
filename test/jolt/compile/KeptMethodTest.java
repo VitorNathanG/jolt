@@ -19,8 +19,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** Which methods can open a resource, and what the model has about them. */
 class KeptMethodTest {
-    private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK without"
-            + " type parameters; an object of an application class would keep the classloader of its module";
+    private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK;"
+            + " an object of an application class would keep the classloader of its module";
+    private static final String LIST = "the result of a @Kept method must not be a List, because a List parameter receives all"
+            + " implementations";
+    private static final String ARGUMENTS = "a generic result of a @Kept method needs type arguments that are not wildcards";
+    private static final String ACCESS = "the type arguments of a @Kept method must be accessible from the generated module"
+            + " bootstrap";
     private static final String PARAMETER = "a parameter of a @Kept method must be a record with @Config; a resource cannot use"
             + " other objects";
 
@@ -50,9 +55,44 @@ class KeptMethodTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"void", "int", "String[]", "List<String>", "List", "Settings", "Port", "jolt.web.BodyCodec"})
-    void resultMustBeAnUngenericTypeOfTheJdk(String type) throws URISyntaxException {
+    @ValueSource(strings = {"void", "int", "String[]", "Settings", "Port", "jolt.web.BodyCodec"})
+    void resultMustBeATypeOfTheJdk(String type) throws URISyntaxException {
         assertOneError("@Kept\npublic static " + type + " open() { throw null; }", 8, RESULT);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "List<String>            | " + LIST,
+            "List                    | " + LIST,
+            "Map                     | " + ARGUMENTS,
+            "Map<String, ?>          | " + ARGUMENTS,
+            "Map<?, Hidden>          | " + ARGUMENTS,
+            "Map<String, Hidden>     | " + ACCESS,
+            "Map<String, Set<Hidden[]>> | " + ACCESS})
+    void unusableGenericResultIsOneError(String type, String reason) throws URISyntaxException {
+        assertOneError("private static class Hidden {}\n@Kept\npublic static " + type + " open() { throw null; }", 9, reason);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "ArrayList<String>              | false | java.util.ArrayList<java.lang.String>",
+            "Map.Entry<String, String>      | false | java.util.Map$Entry<java.lang.String, java.lang.String>",
+            "Map<String, jolt.web.HttpResponse<byte[]>> | false | java.util.Map<java.lang.String,"
+                    + " jolt.web.HttpResponse<byte[]>>",
+            "Map<Class<?>, List>            | false | java.util.Map<java.lang.Class<?>, java.util.List>",
+            "Map<Plain, String>             | true  | java.util.Map<web.Web$Plain, java.lang.String>",
+            "Map<String, Plain[]>           | true  | java.util.Map<java.lang.String, web.Web$Plain[]>",
+            "Map<String, List<Plain>>       | true  | java.util.Map<java.lang.String, java.util.List<web.Web$Plain>>",
+            "Set<Class<? extends Plain>>    | true  | java.util.Set<java.lang.Class<? extends web.Web$Plain>>",
+            "Set<Comparator<? super Plain>> | true  | java.util.Set<java.util.Comparator<? super web.Web$Plain>>"})
+    void typeArgumentsNameTheModulesOfTheirClasses(String type, boolean application, String text) throws URISyntaxException {
+        ModuleCompiler.CompilationResult result = compile("@Kept public static " + type + " open() { return null; }");
+
+        assertEquals(List.of(), result.errors());
+        ObjectModel.Resource resource = (ObjectModel.Resource) result.model().orElseThrow().objects().stream()
+                .filter(object -> object.name().equals("web.Web#open")).findFirst().orElseThrow().kind();
+        assertEquals(text, resource.type());
+        assertEquals(application ? Set.of("web") : Set.of(), resource.argumentModules());
     }
 
     @ParameterizedTest

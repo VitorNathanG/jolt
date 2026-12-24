@@ -270,15 +270,24 @@ class ReleaseTest {
                                 System.out.println("opened stream");
                                 return java.io.InputStream.nullInputStream();
                             }
+                            @Kept public static ConcurrentHashMap<String, String> texts() {
+                                return new ConcurrentHashMap<>(java.util.Map.of("a", "class"));
+                            }
+                            @Kept public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(); }
+                            @Kept public static ConcurrentMap<String, String> shared() {
+                                return new ConcurrentHashMap<>(java.util.Map.of("a", "interface"));
+                            }
                         }
                         """,
                 "app/User.java", """
                         package app;
                         import java.util.List;
-                        import java.util.concurrent.ThreadPoolExecutor;
+                        import java.util.concurrent.*;
                         @jolt.api.Service public class User implements AutoCloseable {
                             public User(ThreadPoolExecutor workers, @jolt.api.Direct Runnable direct, List<Runnable> all,
-                                        Runnable reference) {
+                                        Runnable reference, ConcurrentHashMap<String, String> texts,
+                                        ConcurrentMap<String, String> shared) {
+                                System.out.println(texts.get("a") + " " + shared.get("a"));
                                 System.out.println("created User " + workers.getCorePoolSize() + " " + all.size() + " "
                                         + direct.getClass().getName() + " " + (reference == direct));
                             }
@@ -301,6 +310,7 @@ class ReleaseTest {
                     opened task
                     opened workers 3
                     opened stream
+                    class interface
                     created User 3 1 java.util.concurrent.FutureTask true
                     """, process.output());
             assertEquals("[jolt] closed: [app.User, pool.Resources#stream, pool.Resources#workers]\n", process.errors());

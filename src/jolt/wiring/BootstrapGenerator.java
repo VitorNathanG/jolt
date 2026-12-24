@@ -1,5 +1,6 @@
 package jolt.wiring;
 
+import jolt.model.Dependency;
 import jolt.model.ModuleModel;
 import jolt.spi.Dependencies;
 import jolt.spi.ModuleBootstrap;
@@ -252,11 +253,9 @@ final class BootstrapGenerator {
                         .invokeinterface(DEPENDENCIES, "reference", MethodTypeDesc.of(SUPPLIER, ConstantDescs.CD_String))
                         .invokespecial(type, ConstantDescs.INIT_NAME, REFERENCE_CONSTRUCTOR);
             }
-            case DependencyModel.OnDirect(ClassDesc type, var selected) -> {
-                code.aload(0).loadConstant(selected.type()).invokeinterface(DEPENDENCIES, "implementation",
-                        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String));
-                Bytecode.cast(code, type);
-            }
+            case DependencyModel.OnResource(ClassDesc type, var selected) -> loadSelected(code, "resource", selected, type);
+            case DependencyModel.OnDirect(ClassDesc type, var selected) ->
+                    loadSelected(code, "implementation", selected, type);
             case DependencyModel.OnAll(ReferenceModel reference, var _) -> {
                 ClassDesc type = references.get(reference.text());
                 code.aload(0).loadConstant(reference.text());
@@ -269,9 +268,15 @@ final class BootstrapGenerator {
         }
     }
 
+    private static void loadSelected(CodeBuilder code, String method, Dependency selected, ClassDesc type) {
+        code.aload(0).loadConstant(selected.type()).invokeinterface(DEPENDENCIES, method,
+                MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String));
+        Bytecode.cast(code, type);
+    }
+
     private void addReference(DependencyModel dependency) {
         switch (dependency) {
-            case DependencyModel.OnClass _, DependencyModel.OnDirect _ -> {}
+            case DependencyModel.OnClass _, DependencyModel.OnResource _, DependencyModel.OnDirect _ -> {}
             case DependencyModel.OnInterface(ReferenceModel reference, var _) -> addReference(reference);
             case DependencyModel.OnAll(ReferenceModel reference, var _) -> addReference(reference);
         }

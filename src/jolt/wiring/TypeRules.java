@@ -16,12 +16,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
- * Decides whether the generated bootstrap of a module can use a type, and how sources and class files name it. A user is
- * the name of the class that needs the type.
+ * Decides whether the generated bootstrap of a module can use a type, and writes the text that selects objects by it. A user
+ * is the name of the class that needs the type.
  */
 final class TypeRules {
     /** What replaces a type variable: the name of its argument, and of a wildcard that has it as its upper bound. */
@@ -45,32 +45,32 @@ final class TypeRules {
         return (type.isArray() ? descriptor : descriptor.substring(1, descriptor.length() - 1)).replace('/', '.');
     }
 
-    /** Source text of a type with qualified names. Equal types have equal names. */
-    String nameOf(Signature type, String user) { return nameOf(type, user, Map.of()); }
+    /** Text of a type in which each class has its {@link Class#getName}. Two types have the same text only if they are equal. */
+    static String nameOf(Signature type) { return nameOf(type, Map.of()); }
 
     /** Replaces type variables by the names of their arguments. */
-    private String nameOf(Signature type, String user, Map<String, Argument> arguments) {
+    private static String nameOf(Signature type, Map<String, Argument> arguments) {
         return switch (type) {
             case BaseTypeSig base -> ClassDesc.ofDescriptor(base.signatureString()).displayName();
-            case ArrayTypeSig array -> nameOf(array.componentSignature(), user, arguments) + "[]";
+            case ArrayTypeSig array -> nameOf(array.componentSignature(), arguments) + "[]";
             case TypeVarSig variable -> arguments.containsKey(variable.identifier())
                     ? arguments.get(variable.identifier()).name() : variable.identifier();
             case ClassTypeSig declared -> {
                 String name = declared.outerType()
-                        .map(outer -> nameOf(outer, user, arguments) + "." + declared.className())
-                        .orElseGet(() -> classes.find(declared.classDesc(), user).qualifiedName());
+                        .map(outer -> nameOf(outer, arguments) + "." + declared.className())
+                        .orElseGet(() -> binaryNameOf(declared.classDesc()));
                 yield declared.typeArgs().isEmpty() ? name : declared.typeArgs().stream()
-                        .map(argument -> nameOf(argument, user, arguments))
+                        .map(argument -> nameOf(argument, arguments))
                         .collect(Collectors.joining(", ", name + "<", ">"));
             }
         };
     }
 
-    private String nameOf(TypeArg argument, String user, Map<String, Argument> arguments) {
+    private static String nameOf(TypeArg argument, Map<String, Argument> arguments) {
         return switch (argument) {
             case TypeArg.Unbounded _ -> "?";
             case TypeArg.Bounded bounded -> {
-                String name = nameOf(bounded.boundType(), user, arguments);
+                String name = nameOf(bounded.boundType(), arguments);
                 yield switch (bounded.wildcardIndicator()) {
                     case NONE -> name;
                     case SUPER -> "? super " + name;
@@ -121,23 +121,28 @@ final class TypeRules {
     }
 
     /** Whether the type has no type variable. */
-    static boolean isConcrete(Signature type) { return consistsOf(type, part -> !(part instanceof TypeVarSig)); }
+    static boolean isConcrete(Signature type) { return partsOf(type).noneMatch(TypeVarSig.class::isInstance); }
 
     boolean isAccessible(Signature type, String user) {
-        return consistsOf(type, part -> !(part instanceof ClassTypeSig declared) || isAccessible(declared.classDesc(), user));
+        return classesIn(type).allMatch(named -> isAccessible(named, user));
     }
 
-    /** Whether the condition holds for the type and for every type that it names. */
-    private static boolean consistsOf(Signature type, Predicate<Signature> condition) {
-        return condition.test(type) && switch (type) {
-            case BaseTypeSig _, TypeVarSig _ -> true;
-            case ArrayTypeSig array -> consistsOf(array.componentSignature(), condition);
-            case ClassTypeSig declared -> declared.outerType().stream().allMatch(outer -> consistsOf(outer, condition))
-                    && declared.typeArgs().stream().allMatch(argument -> switch (argument) {
-                        case TypeArg.Unbounded _ -> true;
-                        case TypeArg.Bounded bounded -> consistsOf(bounded.boundType(), condition);
-                    });
-        };
+    /** The classes that a type names, also in its type arguments and their bounds. */
+    static Stream<ClassDesc> classesIn(Signature type) {
+        return partsOf(type).filter(ClassTypeSig.class::isInstance).map(part -> ((ClassTypeSig) part).classDesc());
+    }
+
+    /** The type and every type that it names. */
+    private static Stream<Signature> partsOf(Signature type) {
+        return Stream.concat(Stream.of(type), switch (type) {
+            case BaseTypeSig _, TypeVarSig _ -> Stream.empty();
+            case ArrayTypeSig array -> partsOf(array.componentSignature());
+            case ClassTypeSig declared -> Stream.concat(declared.outerType().stream().flatMap(TypeRules::partsOf),
+                    declared.typeArgs().stream().flatMap(argument -> switch (argument) {
+                        case TypeArg.Unbounded _ -> Stream.empty();
+                        case TypeArg.Bounded bounded -> partsOf(bounded.boundType());
+                    }));
+        });
     }
 
     boolean isAccessible(ClassDesc type, String user) {
@@ -161,12 +166,13 @@ final class TypeRules {
         return type.isClassOrInterface() && classes.find(type, user).isInterface();
     }
 
-    /** Whether a resource can have the type: a class or interface of the JDK that every module can use, and not a generic one. */
+    /** Whether a resource can have the type: a class or interface of the JDK that every module can use. */
     boolean canBeResource(ClassDesc type, String user) {
-        if (!type.isClassOrInterface() || !PlatformClasses.isJdkPackage(type.packageName())) return false;
-        CompiledClass declared = classes.find(type, user);
-        return isAccessible(declared) && !declared.isGeneric();
+        return type.isClassOrInterface() && PlatformClasses.isJdkPackage(type.packageName())
+                && isAccessible(classes.find(type, user));
     }
+
+    boolean isGeneric(ClassDesc type, String user) { return classes.find(type, user).isGeneric(); }
 
     boolean isSubtype(ClassDesc type, ClassDesc supertype, String user) {
         if (type.equals(supertype) || supertype.equals(ConstantDescs.CD_Object)) return true;
@@ -182,7 +188,7 @@ final class TypeRules {
      * name of the hidden variable, as if the source had named the other one.
      */
     private Optional<CompiledClass> withUnclearSupertype(CompiledClass type) {
-        boolean clear = type.supertypes().stream().allMatch(supertype -> consistsOf(supertype, part ->
+        boolean clear = type.supertypes().stream().allMatch(supertype -> partsOf(supertype).allMatch(part ->
                 !(part instanceof ClassTypeSig named) || named.outerType().stream().allMatch(outer -> isClear(outer, type))));
         if (!clear) return Optional.of(type);
         return type.supertypes().stream()
@@ -192,7 +198,7 @@ final class TypeRules {
 
     /** Whether the user and the classes around it declare each type variable in the type only once. */
     private static boolean isClear(ClassTypeSig type, CompiledClass user) {
-        return consistsOf(type, part ->
+        return partsOf(type).allMatch(part ->
                 !(part instanceof TypeVarSig variable) || declarationsOf(variable.identifier(), user) == 1);
     }
 
@@ -220,8 +226,8 @@ final class TypeRules {
         String user = type.binaryName();
         for (ClassTypeSig supertype : type.supertypes()) {
             CompiledClass parent = classes.find(supertype.classDesc(), user);
-            if (parent.isInterface()) names.add(raw ? parent.qualifiedName() : nameOf(supertype, user, arguments));
-            collectInterfaces(parent, raw ? Map.of() : argumentsOf(supertype, parent, user, arguments),
+            if (parent.isInterface()) names.add(raw ? parent.binaryName() : nameOf(supertype, arguments));
+            collectInterfaces(parent, raw ? Map.of() : argumentsOf(supertype, parent, arguments),
                     raw || !hasArguments(supertype) && parent.isGeneric(), names);
         }
     }
@@ -230,30 +236,30 @@ final class TypeRules {
      * The arguments of a supertype and of the types around it, by the variables that they replace. Those of a type around
      * it can be wildcards. One without a bound has that of the variable that it replaces.
      */
-    private Map<String, Argument> argumentsOf(ClassTypeSig type, CompiledClass declaration, String user,
-                                              Map<String, Argument> arguments) {
+    private static Map<String, Argument> argumentsOf(ClassTypeSig type, CompiledClass declaration,
+                                                     Map<String, Argument> arguments) {
         Map<String, Argument> replaced = new HashMap<>();
         type.outerType().ifPresent(outer ->
-                replaced.putAll(argumentsOf(outer, declaration.enclosing().orElseThrow(), user, arguments)));
+                replaced.putAll(argumentsOf(outer, declaration.enclosing().orElseThrow(), arguments)));
         List<TypeParam> variables = declaration.signature().typeParameters();
         for (int index = 0; index < type.typeArgs().size(); index++) {
-            Argument given = argumentOf(type.typeArgs().get(index), user, arguments);
+            Argument given = argumentOf(type.typeArgs().get(index), arguments);
             replaced.put(variables.get(index).identifier(), given.isUnbounded()
-                    ? Argument.unbounded(boundOf(variables.get(index), declaration.binaryName())) : given);
+                    ? Argument.unbounded(boundOf(variables.get(index))) : given);
         }
         return replaced;
     }
 
-    private String boundOf(TypeParam variable, String user) {
+    private static String boundOf(TypeParam variable) {
         return TypeVariables.boundsOf(variable).stream()
-                .map(bound -> nameOf(bound, user)).collect(Collectors.joining(" & "));
+                .map(TypeRules::nameOf).collect(Collectors.joining(" & "));
     }
 
-    private Argument argumentOf(TypeArg given, String user, Map<String, Argument> arguments) {
+    private static Argument argumentOf(TypeArg given, Map<String, Argument> arguments) {
         if (!(given instanceof TypeArg.Bounded bounded)) return Argument.unbounded("java.lang.Object");
         if (!isWildcard(given) && bounded.boundType() instanceof TypeVarSig variable
                 && arguments.containsKey(variable.identifier())) return arguments.get(variable.identifier());
-        String name = nameOf(given, user, arguments);
+        String name = nameOf(given, arguments);
         boolean hasUpperBound = bounded.wildcardIndicator() == TypeArg.Bounded.WildcardIndicator.EXTENDS;
         return new Argument(name, hasUpperBound ? name : upperBound(name), false);
     }

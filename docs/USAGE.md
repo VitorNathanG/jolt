@@ -381,8 +381,9 @@ public final class Weather {
 }
 ```
 
-- The result type is a public class or interface of the JDK without type parameters. An object of an application
-  class would keep the old classes in memory, so it is rejected.
+- The result type is a public class or interface of the JDK, except `List`. An object of an application
+  class would keep the old classes in memory, so it is rejected. A generic type needs type
+  arguments that are not wildcards, and the package of the module must have access to them.
 - The parameters are [configuration records](#configuration) of the own module or one below it.
 - The method can declare any exception. If it throws or returns null, the application does not start, or the reload
   is rejected and the running resource stays in use.
@@ -390,10 +391,11 @@ public final class Weather {
   the name of the module, at least not private. It cannot have two `@Kept` methods with the same name.
 - Resources are created after all configuration records and before all other objects, also those that nobody asks for.
 
-A constructor receives the resource by exactly its result type, not by a supertype. If that is an interface, the rules for
-[interfaces](#interfaces) apply, including `@Direct` and lists. The module of the consumer does not have to depend on that of the
+A constructor receives the resource by exactly its result type with all type arguments, not by a supertype. If the
+result type is an interface, the rules for [interfaces](#interfaces) apply, including `@Direct` and lists. A parameter with a
+generic class of the JDK needs type arguments that are not wildcards and contain no type variables. The module of the consumer does not have to depend on that of the
 resource. In the whole application, only one resource of a type can be injected directly. A second one needs another
-result type, such as `ThreadPoolExecutor` instead of `ExecutorService`, or a service that owns it, which does not survive
+result type or type argument, such as `ThreadPoolExecutor` instead of `ExecutorService`, or a service that owns it, which does not survive
 reloads. Several resources of an interface can be injected as a list.
 
 ### When a resource is opened again
@@ -402,7 +404,8 @@ A reload keeps the resource until one of these changes:
 
 - the compiled code of the source file with the method, of its records, or of the enums in these records;
 - the text of a setting of these records, also if a new key has the text of the default;
-- the module that contains it.
+- the module that contains it;
+- for a type such as `ConcurrentMap<String, Price>`, the module of a class that its type arguments name, if it is recreated.
 
 Comments and formatting change nothing. Every edit that changes the compiled code of one of these files opens the resource
 again, so give each one a class of its own. An edit in another file, such as that of a method that the `@Kept` method or the
@@ -416,6 +419,50 @@ every reload that recreates a module, the log shows what happened:
 ```text
 kept resources: reused=[app.ClientResource#client], opened=[], removed=[]
 ```
+
+### Caches
+
+A kept map is a cache whose entries survive reloads:
+
+```java
+public final class PriceCache {
+    @Kept
+    public static ConcurrentMap<String, Price> prices() { return new ConcurrentHashMap<>(); }
+}
+
+@Service
+public final class Shop {
+    private final ConcurrentMap<String, Price> prices;
+
+    public Shop(ConcurrentMap<String, Price> prices) { this.prices = prices; }
+
+    public Price price(String product) { return prices.computeIfAbsent(product, this::compute); }
+    ...
+}
+```
+
+The map is replaced by a new one when the module of `Price` is recreated, because its entries have the old class. It keeps
+them when only the modules of `PriceCache` or `Shop` are recreated. A map with only classes of the JDK or of Jolt, such as
+`ConcurrentMap<String, String>`, keeps them in both cases. The other changes [listed above](#when-a-resource-is-opened-again),
+such as one of the file with its method, replace a map of either kind.
+
+- Put `Price` in a small lower module that rarely changes and depends on few others, and not in the file of the `@Kept` method.
+- The method must create the map. One from a static field of a module that survives would bring the old entries back.
+- A reload does not compute entries again. If the code that computes them changes, the old values stay. To empty the map,
+  change the compiled code of the file with the method, for example the initial capacity, or restart Jolt.
+- Every application object that can be reached from an entry must have a class in a module that the type names, or in one
+  below it. `Object`, types without their type arguments, unbounded wildcards, and interfaces or superclasses can hide a class of
+  another module, as type arguments and as types of fields. If that module is recreated, the map keeps the old objects: they run
+  old code, a cast to the new class fails, and `instanceof` is false. Jolt does not detect this. Prefer records whose fields have JDK types, records or enums.
+- The same applies to a comparator, a lambda or a subclass inside of the resource, such as the usual
+  `Collections.synchronizedMap(new LinkedHashMap<>() { ... })` that removes its eldest entry. Jolt checks only the class of the
+  outer object.
+- In the whole application, only one resource of a type can be injected directly. A record of its own as the key or value
+  distinguishes a cache, such as `ConcurrentMap<ProductName, String>`. Its module then decides how long the entries live.
+- Requests use the map at the same time, so it must be a concurrent one. Requests on an earlier version and constructors of a
+  rejected reload can also store entries in a map that stays.
+- The maps of the JDK have no limit of size or age, so unlimited keys fill the memory. The service that stores entries must
+  limit them, for example by clearing the map above a number of entries.
 
 ### Tasks and listeners
 
@@ -457,7 +504,8 @@ public final class Cleanup implements AutoCloseable {
 ### What the method must observe
 
 - Do not put lambdas or objects of the application into the resource, such as a `ThreadFactory`. They would keep the
-  old classes in memory and run old code. The factories of the JDK are possible, such as
+  old classes in memory and run old code. Entries are possible under the conditions for [caches](#caches), and so are the
+  factories of the JDK, such as
   `Thread.ofPlatform().name("worker-", 0).factory()`. Jolt checks only the class of the resource itself.
 - A resource that implements `AutoCloseable` must be a new object at each call, because Jolt closes each result. Jolt
   rejects one that another resource already uses, but does not recognize one that it closed earlier.
@@ -540,7 +588,8 @@ no record reads gives a warning.
 Jolt watches the file. A changed value recreates the modules whose records read it, the modules that
 depend on them, and those that use one of their objects through `@Direct`, without compiling them.
 It also opens the [kept resources](#kept-resources) again whose records read it, and recreates the modules that receive
-one of them by its class or with `@Direct`, with those that depend on them. Other changes of the file recreate nothing. An invalid value is reported, and the
+one of them by its class or with `@Direct`, with those that depend on them. [Caches](#caches) whose type names a class of a
+recreated module are replaced. Other changes of the file recreate nothing. An invalid value is reported, and the
 application continues with the previous ones. Variables and properties need a restart.
 
 If sources were edited in the same reload as a changed value, the edited modules and those that depend on
@@ -713,7 +762,7 @@ Jolt chooses the smallest safe reload for each source change.
 - An edit of a source file with a [kept resource](#kept-resources) always rebuilds the module if it changes the
   compiled code of the file. The same applies to its records and their enums.
 - State in unaffected lower modules remains alive. Kept resources stay the same objects also when their module is
-  rebuilt.
+  rebuilt, except [caches](#caches) whose type names a class of a rebuilt module.
 - Deleting a module that no other module uses removes it, and its
   routes return `404 Not Found`. Deleting one that is still used, or that has the only
   implementation for a parameter that asks for a single one, rejects the reload.
@@ -753,7 +802,8 @@ status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
 link, or after such a link is pointed to another directory.
 
 The practical rule is that in-memory state survives only while the module
-classloader that owns it survives. A kept resource is an object of the JDK and does not depend on one. Jolt does not serialize or migrate state.
+classloader that owns it survives. A kept resource is an object of the JDK and does not depend on one, except that a
+[cache](#caches) is replaced when a module is recreated of which its type names a class. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
 constructor, initializer or `@Kept` method calls a method or lambda of any module, and an edit
@@ -780,7 +830,8 @@ the implementations behind the references and lists of its objects, stay the sam
 - What it writes to a surviving object stays, also if it replaces what a constructor of the new version
   wrote there.
 - A recreated class differs from the earlier one with the same name. If a surviving object holds objects of such a class,
-  for example in a cache, a request on one version cannot cast those that another version stored.
+  for example in a map in a static field, a request on one version cannot cast those that another version stored. A
+  [kept map](#caches) avoids this if its type names the classes of its entries.
 - The constructors of a reload run at the same time as requests. An object that a constructor registers in a surviving
   one can be called before the new version is published, and also if the reload is then rejected, when it is
   [closed](#release-resources).

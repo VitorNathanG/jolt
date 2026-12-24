@@ -16,7 +16,7 @@ public final class ObjectGraph {
     /** Module of each object. */
     private final Map<String, String> owners = new HashMap<>();
     private final Map<String, List<String>> implementations = new HashMap<>();
-    /** The names of the resources of each class. Those of an interface are among its implementations. */
+    /** The names of the resources by the text of their type, if it is a class. Others are among the implementations. */
     private final Map<String, List<String>> resourcesByClass = new HashMap<>();
     private final List<String> creationOrder;
 

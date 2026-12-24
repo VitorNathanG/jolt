@@ -110,6 +110,10 @@ final class ApplicationModelReader {
                 errors.add(parameter, "an injected class must satisfy all bounds of its type variable");
                 return null;
             }
+            if (!(parameter.type() instanceof TypeVarSig) && rules.canBeResource(erasure, user)
+                    && rules.isGeneric(erasure, user))
+                return references.canSelect(parameter, "class") ? new DependencyModel.OnResource(erasure,
+                        dependency(Dependency.Kind.CLASS, TypeRules.nameOf(parameter.type()), parameter)) : null;
             return new DependencyModel.OnClass(erasure,
                     dependency(Dependency.Kind.CLASS, TypeRules.binaryNameOf(erasure), parameter));
         }
@@ -145,7 +149,8 @@ final class ApplicationModelReader {
     private Dependency.Remedy remedyFor(CompiledParameter parameter) {
         String user = parameter.method().owner().binaryName();
         if (configurations.typeOf(parameter.type(), parameter.erasure(), user).isPresent()) return Dependency.Remedy.SETTING;
-        return rules.canBeResource(parameter.erasure(), user) ? Dependency.Remedy.RESOURCE : Dependency.Remedy.UNKNOWN;
+        return !(parameter.type() instanceof TypeVarSig) && rules.canBeResource(parameter.erasure(), user)
+                ? Dependency.Remedy.RESOURCE : Dependency.Remedy.UNKNOWN;
     }
 
     private DependencyModel directDependencyOf(CompiledParameter parameter) {
@@ -158,9 +163,9 @@ final class ApplicationModelReader {
             errors.add(parameter, "@Direct cannot be used on a list");
             return null;
         }
-        if (!references.canBeDirect(parameter)) return null;
+        if (!references.canSelect(parameter, "interface")) return null;
         return new DependencyModel.OnDirect(parameter.erasure(),
-                dependency(Dependency.Kind.DIRECT, rules.nameOf(parameter.type(), user), parameter));
+                dependency(Dependency.Kind.DIRECT, TypeRules.nameOf(parameter.type()), parameter));
     }
 
     private static boolean isList(Signature type) {
