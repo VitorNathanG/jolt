@@ -21,7 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Which methods can open a resource, and what the model has about them. */
 class KeptMethodTest {
     private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK or a"
-            + " library; an object of an application class would keep the classloader of its module";
+            + " library, or a jolt.cache.Cache; an object of an application class would keep the classloader of its module";
     private static final String LIST = "the result of a @Kept method must not be a List, because a List parameter receives all"
             + " implementations";
     private static final String ARGUMENTS = "a generic result of a @Kept method needs type arguments that are not wildcards";
@@ -57,7 +57,7 @@ class KeptMethodTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"void", "int", "String[]", "Settings", "Port", "jolt.web.BodyCodec"})
-    void resultMustBeATypeOfTheJdkOrALibrary(String type) throws URISyntaxException {
+    void unusableResultTypeIsOneError(String type) throws URISyntaxException {
         assertOneError("@Kept\npublic static " + type + " open() { throw null; }", 8, RESULT);
     }
 
@@ -66,6 +66,8 @@ class KeptMethodTest {
             "List<String>            | " + LIST,
             "List                    | " + LIST,
             "Map                     | " + ARGUMENTS,
+            "jolt.cache.Cache        | " + ARGUMENTS,
+            "jolt.cache.Cache<String, ?> | " + ARGUMENTS,
             "Map<String, ?>          | " + ARGUMENTS,
             "Map<?, Hidden>          | " + ARGUMENTS,
             "Map<String, Hidden>     | " + ACCESS,
@@ -99,8 +101,9 @@ class KeptMethodTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "base.Pool.Entry  | base.Pool$Entry",
-            "base.Box<String> | base.Box<java.lang.String>"})
-    void constructorReceivesATypeOfALibrary(String type, String text) throws Exception {
+            "base.Box<String> | base.Box<java.lang.String>",
+            "jolt.cache.Cache<String, base.Pool> | jolt.cache.Cache<java.lang.String, base.Pool>"})
+    void constructorReceivesATypeOfALibraryOrACache(String type, String text) throws Exception {
         ModuleCompiler.CompilationResult result = compileWithLibrary(type, type);
 
         assertEquals(List.of(), result.errors());

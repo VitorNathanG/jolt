@@ -131,3 +131,13 @@ suggests a `@Kept` method with this result type. Jolt rejects such a method, wit
 Let the method return another type, or let a service own the object.
 
 Impact 2, because one error leads to another. Frequency 1, because few libraries have such classes for objects that are kept.
+
+## A lack of memory or stack at the start or end of a load can block calls of a cache
+
+If the JVM has no memory or stack left exactly while `Cache.get` begins or ends a load, the load can stay registered. Calls
+that wait for it, and those that arrive before it has reached the maximum age, then never return, or repeat
+the result of the old load without a new one. Later calls start a new load. `remove` for the key also allows a new load, but
+does not free the calls that already wait.
+
+Impact 7, because the waiting requests never end. Frequency 1, because the error must occur in the few steps before or after
+a load.

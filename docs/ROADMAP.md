@@ -31,6 +31,11 @@ in this file are provisional.
   their first use. An error in the wiring therefore stops the build or the start, or
   rejects the reload, and never appears on first use.
 - Constructor dependencies are mandatory.
+- A module can depend on an interface that any module implements. It receives a stable
+  reference, which forwards each call to the current implementation and preserves the
+  consumer when that is recreated. With `@Direct`, whose name is provisional, it
+  receives the implementation itself and is recreated with it. A release always
+  passes the implementation itself.
 - Wiring is generated ahead of execution. It uses no reflection at run time.
 - A release build contains no reload infrastructure: no watcher, compiler, agent,
   or per-module classloader.
@@ -44,23 +49,6 @@ Done when no known issue stops or blocks an application, and every change is
 tested on Linux and macOS.
 
 - [ ] Fix the defects in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
-
-## Module Model And Core
-
-Done when Jolt has a cache with limits of size and age that survives reloads.
-
-### Interfaces between modules
-
-A module can depend on an interface that any module implements. It receives a
-stable reference, which forwards each call to the current implementation and
-preserves the consumer when that is recreated. With `@Direct`, whose name is
-provisional, it receives the implementation itself and is recreated with it. A
-release always passes the implementation itself.
-
-### Caches
-
-- [ ] Add a cache with limits of size and age, which can be the result of a `@Kept`
-  method. The maps of the JDK have no such limits.
 
 ## Web Framework
 

@@ -1,6 +1,7 @@
 package jolt.reload;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -149,6 +150,50 @@ class CacheReloadTest extends EngineTest {
         reload("tier-2");
         assertSame(price, map(0).get("entry"));
         assertResources("cache.Caches#names, cache.Caches#prices, pool.Texts#text", "");
+    }
+
+    /** The loads are lambdas of the consumer, whose module is recreated first. */
+    @Test
+    void cacheOfJoltKeepsItsEntriesButNotItsLoads() throws Throwable {
+        write("price/Price.java", "package price; public record Price(int amount) {}");
+        write("cache/Caches.java", """
+                package cache;
+                import java.time.Duration;
+                import jolt.cache.Cache;
+                public class Caches {
+                    @jolt.api.Kept public static Cache<String, price.Price> prices() { return new Cache<>(9, Duration.ofDays(1)); }
+                }
+                """);
+        write("shop/Shop.java", """
+                package shop;
+                import jolt.cache.Cache;
+                import price.Price;
+                @jolt.api.Service public class Shop implements java.util.function.Supplier<Object> {
+                    private final Cache<String, Price> prices;
+                    public Shop(Cache<String, Price> prices) {
+                        this.prices = prices;
+                        try {
+                            prices.get("failed", _ -> { throw new java.io.IOException(); });
+                        } catch (java.io.IOException e) {
+                            // Nothing is stored.
+                        }
+                    }
+                    public Object get() { return prices.get("a", _ -> new Price(1)); }
+                }
+                """);
+        initialize();
+        Object price = suppliedBy("shop.Shop");
+        WeakReference<ClassLoader> replaced =
+                new WeakReference<>(application.use(view -> view.get("shop.Shop").getClass().getClassLoader()));
+
+        edit("shop/Shop.java", "public Object get()", "public void added() {} public Object get()");
+        reload("tier-2");
+        assertSame(price, suppliedBy("shop.Shop"));
+        awaitRelease(replaced);
+
+        edit("price/Price.java", "int amount", "Integer amount");
+        reload("tier-2");
+        assertNotSame(price.getClass(), suppliedBy("shop.Shop").getClass());
     }
 
     /** The packages stay the same, so the module of the resource has the same sources. */

@@ -36,7 +36,7 @@ class ReleaseTest {
 
     /** The packages of the demo and the framework, and the generated main class. */
     private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("greeting", "state", "web", "jolt/application",
-            "jolt/api", "jolt/config", "jolt/http", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
+            "jolt/api", "jolt/cache", "jolt/config", "jolt/http", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
 
     /**
      * The lower module uses objects of upper ones. By class name, the list has another order than the creation, and the
@@ -273,6 +273,9 @@ class ReleaseTest {
                             @Kept public static ConcurrentHashMap<String, String> texts() {
                                 return new ConcurrentHashMap<>(java.util.Map.of("a", "class"));
                             }
+                            @Kept public static jolt.cache.Cache<String, String> cache() {
+                                return new jolt.cache.Cache<>(1, java.time.Duration.ofDays(1));
+                            }
                             @Kept public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(); }
                             @Kept public static ConcurrentMap<String, String> shared() {
                                 return new ConcurrentHashMap<>(java.util.Map.of("a", "interface"));
@@ -286,8 +289,8 @@ class ReleaseTest {
                         @jolt.api.Service public class User implements AutoCloseable {
                             public User(ThreadPoolExecutor workers, @jolt.api.Direct Runnable direct, List<Runnable> all,
                                         Runnable reference, ConcurrentHashMap<String, String> texts,
-                                        ConcurrentMap<String, String> shared) {
-                                System.out.println(texts.get("a") + " " + shared.get("a"));
+                                        ConcurrentMap<String, String> shared, jolt.cache.Cache<String, String> cache) {
+                                System.out.println(texts.get("a") + " " + shared.get("a") + " " + cache.get("b", key -> key));
                                 System.out.println("created User " + workers.getCorePoolSize() + " " + all.size() + " "
                                         + direct.getClass().getName() + " " + (reference == direct));
                             }
@@ -310,7 +313,7 @@ class ReleaseTest {
                     opened task
                     opened workers 3
                     opened stream
-                    class interface
+                    class interface b
                     created User 3 1 java.util.concurrent.FutureTask true
                     """, process.output());
             assertEquals("[jolt] closed: [app.User, pool.Resources#stream, pool.Resources#workers]\n", process.errors());

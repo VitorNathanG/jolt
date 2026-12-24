@@ -366,8 +366,8 @@ These rules apply to reloads:
 
 ## Kept Resources
 
-A public static method with `@Kept` opens an object of the JDK or a library that survives reloads, such as an HTTP client or an
-executor:
+A public static method with `@Kept` opens an object of the JDK or a library, or a [cache](#caches) of Jolt, that survives
+reloads. Examples are an HTTP client and an executor:
 
 ```java
 public final class ClientResource {
@@ -383,7 +383,7 @@ public final class Weather {
 }
 ```
 
-- The result type is a public class or interface of the JDK or a [library](#libraries), except `List`. The object can have
+- The result type is a public class or interface of the JDK or a [library](#libraries), except `List`, or a `jolt.cache.Cache`. The object can have
   another class of the JDK or a library, such as the `DataSource` of a database driver. An object of an application class would
   keep the old classes in memory, so it is rejected. A generic type needs type
   arguments that are not wildcards, and the package of the module must have access to them.
@@ -396,7 +396,7 @@ public final class Weather {
 
 A constructor receives the resource by exactly its result type with all type arguments, not by a supertype. If the
 result type is an interface, the rules for [interfaces](#interfaces) apply, including `@Direct` and lists. A parameter with a
-generic class of the JDK or a library needs type arguments that are not wildcards and contain no type variables. The
+generic class of the JDK, a library or Jolt needs type arguments that are not wildcards and contain no type variables. The
 module of the consumer does not have to depend on that of the resource. In the whole application, only one resource of a type can be injected directly. A second one needs another
 result type or type argument, such as `ThreadPoolExecutor` instead of `ExecutorService`, or a service that owns it, which does not survive
 reloads. Several resources of an interface can be injected as a list.
@@ -425,49 +425,74 @@ kept resources: reused=[app.ClientResource#client], opened=[], removed=[]
 
 ### Caches
 
-A kept map is a cache whose entries survive reloads:
+`jolt.cache.Cache` has a limit of entries and a maximum age. As a kept resource, it keeps its entries across reloads:
 
 ```java
 public final class PriceCache {
+    @Config("prices")
+    public record Limits(@Default("10000") int entries, @Default("PT10M") Duration age) {}
+
     @Kept
-    public static ConcurrentMap<String, Price> prices() { return new ConcurrentHashMap<>(); }
+    public static Cache<String, Price> prices(Limits limits) { return new Cache<>(limits.entries(), limits.age()); }
 }
 
 @Service
 public final class Shop {
-    private final ConcurrentMap<String, Price> prices;
+    private final Cache<String, Price> prices;
 
-    public Shop(ConcurrentMap<String, Price> prices) { this.prices = prices; }
+    public Shop(Cache<String, Price> prices) { this.prices = prices; }
 
-    public Price price(String product) { return prices.computeIfAbsent(product, this::compute); }
-    ...
+    public Price price(String product) throws SQLException { return prices.get(product, this::load); }
+
+    private Price load(String product) throws SQLException { ... }
 }
 ```
 
-The map is replaced by a new one when the module of `Price` is recreated, because its entries have the old class. It keeps
-them when only the modules of `PriceCache` or `Shop` are recreated. A map with only classes of the JDK, a library or Jolt, such as
-`ConcurrentMap<String, String>`, keeps them in both cases. The other changes [listed above](#when-a-resource-is-opened-again),
-such as one of the file with its method, replace a map of either kind.
+- `get` returns the value of a key, or loads and stores it. Calls for a key that is being loaded wait for that load and
+  receive its value. Other keys do not wait.
+- If a load fails, nothing is stored. Its call and all waiting ones throw the same exception, and the next call loads again.
+  If calls for a key have different loads, a waiting one can throw a checked exception that its own load does not declare.
+- `find` returns a stored value without loading, `put` stores one, `remove` removes one, and `clear` removes all.
+- A new key above the limit removes the entry that was not used for the longest time. A value is not returned once it has
+  reached the maximum age, which begins with its load or `put`. It can stay in memory until its key is used or the limit
+  removes it.
+- Keys and values cannot be null. To store that something does not exist, use `Optional` as the type of the values.
+
+Loads and changes need some care:
+
+- Call `remove`, or `clear` after a change of many values such as an import, once the change is committed. Before that,
+  another request can load the old value again. `put` and `remove` prevent that a running load of the same key stores its
+  value, and `clear` does so for all keys.
+- Jolt cannot know whether the value given to `put` is already old. If it was read before a change and is put after
+  `remove`, it stays until its maximum age.
+- Give each load a time limit of its own. Calls that wait for a load cannot be interrupted, and wait forever if it hangs.
+  Later calls start a new load once the old one has reached the maximum age. A load that takes that long is never stored.
+- A load can use a cache. If the key that it asks for is already being loaded, the load does not wait but computes that value itself, so several
+  calls can load the same value at the same time. A load must not wait for another thread that calls `get`, such as one of a parallel
+  stream, or for a lock that a caller of `get` holds. Both can wait forever.
+
+The cache is replaced by an empty one when the module of `Price` is recreated, because its entries have the old class. It keeps
+them when only the modules of `PriceCache` or `Shop` are recreated. A cache with only classes of the JDK, a library or Jolt, such as
+`Cache<String, String>`, keeps them in both cases. The other changes [listed above](#when-a-resource-is-opened-again),
+such as one of the file with its method or of a limit, replace a cache of either kind.
+
+The following rules apply to a cache and to a kept `ConcurrentMap`. The map has no limits, so unlimited keys fill the memory:
 
 - Put `Price` in a small lower module that rarely changes and depends on few others, and not in the file of the `@Kept` method.
-- The method must create the map. One from a static field of a module that survives would bring the old entries back.
-- A reload does not compute entries again. If the code that computes them changes, the old values stay. To empty the map,
-  change the compiled code of the file with the method, for example the initial capacity, or restart Jolt.
+- The method must create the cache. One from a static field of a module that survives would bring the old entries back.
+- A reload does not load entries again. If the code that computes them changes, the old values stay. To empty the cache,
+  call `clear`, change one of its limits or the compiled code of the file with the method, or restart Jolt.
 - Every application object that can be reached from an entry must have a class in a module that the type names, or in one
   below it. `Object`, types without their type arguments, unbounded wildcards, and interfaces or superclasses can hide a class of
-  another module, as type arguments and as types of fields. If that module is recreated, the map keeps the old objects: they run
+  another module, as type arguments and as types of fields. If that module is recreated, the cache keeps the old objects: they run
   old code, a cast to the new class fails, and `instanceof` is false. Jolt does not reject this, but
   [reports](#replaced-modules-in-memory) it if several versions of the module stay in memory. Prefer records whose fields have JDK types, records or enums.
-- The same applies to a comparator, a lambda or a subclass inside of the resource, such as the usual
-  `Collections.synchronizedMap(new LinkedHashMap<>() { ... })` that removes its eldest entry. Jolt checks only the class of the
-  outer object.
+- The same applies to a comparator, a lambda or a subclass inside of a resource. Jolt checks only the class of the outer
+  object.
 - In the whole application, only one resource of a type can be injected directly. A record of its own as the key or value
-  distinguishes a cache, such as `ConcurrentMap<ProductName, String>`. Its module then decides how long the entries live.
-- Requests use the map at the same time, so it must be a concurrent one. Requests on an earlier version and constructors of a
-  rejected reload can also store entries in a map that stays.
-- The maps of the JDK have no limit of size or age, so unlimited keys fill the memory. The service that stores entries must
-  limit them, for example by clearing the map above a number of entries. A cache of a [library](#libraries) with limits can
-  also be the result.
+  distinguishes a cache, such as `Cache<ProductName, String>`. Its module then decides how long the entries live.
+- Requests on an earlier version and constructors of a rejected reload use the same cache. They can store entries, and a call
+  of `Cache.get` can receive the value or the exception of their load.
 
 ### Tasks and listeners
 
@@ -863,7 +888,7 @@ status 1. Jolt also needs a restart after `SOURCE` is replaced with a symbolic
 link, or after such a link is pointed to another directory.
 
 The practical rule is that in-memory state survives only while the module
-classloader that owns it survives. A kept resource is an object of the JDK or a library and does not depend on one, except that a
+classloader that owns it survives. A kept resource is an object of the JDK, a library or Jolt and does not depend on one, except that a
 [cache](#caches) is replaced when a module is recreated of which its type names a class. Jolt does not serialize or migrate state.
 
 When objects survive, the values they already stored survive too. If a
@@ -892,7 +917,7 @@ the implementations behind the references and lists of its objects, stay the sam
   wrote there.
 - A recreated class differs from the earlier one with the same name. If a surviving object holds objects of such a class,
   for example in a map in a static field, a request on one version cannot cast those that another version stored. A
-  [kept map](#caches) avoids this if its type names the classes of its entries.
+  [kept cache](#caches) avoids this if its type names the classes of its entries.
 - The constructors of a reload run at the same time as requests. An object that a constructor registers in a surviving
   one can be called before the new version is published, and also if the reload is then rejected, when it is
   [closed](#release-resources).
@@ -1001,7 +1026,7 @@ A release differs from development:
 - Without routes, no HTTP server is started, and the process ends when no thread of the
   application is left, except daemon threads. In development, the HTTP server always runs.
 - A source root without modules is an error.
-- An application can use only the packages `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`,
+- An application can use only the packages `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`,
   `jolt.lifecycle`, `jolt.spi`, `jolt.web` and those below `jolt.web`. The use of another package of Jolt
   is a compilation error.
 - All modules have the same classloader, so a module can find the classes of every other

@@ -33,7 +33,7 @@ system classloader (stable for process lifetime)
   jolt.DevLoop
   jolt.runtime.RuntimeApplication
   jolt.web.runtime.Router
-  jolt.api.* / jolt.spi.* / jolt.web.*
+  jolt.api.* / jolt.cache.* / jolt.spi.* / jolt.web.*
   HttpServer and listening socket
   libraries of the application
          │
@@ -68,7 +68,7 @@ Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
 happens in reverse. An upper object can reference a lower object directly. A lower
 object can use an upper one only through an interface. It receives a reference that
 survives the replacement of the upper module, or the object itself, and is then
-replaced together with it. A kept resource is an object of the JDK or a library, so every module can also receive it by its class.
+replaced together with it. A kept resource is an object of the JDK, a library or Jolt, so every module can also receive it by its class.
 
 ## 3. Application programming model
 
@@ -242,14 +242,14 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
   descriptor of the constructor does not show;
 - the supertypes of a bean or configuration record do not name an inner class with a type variable that another one
   hides, because class files do not show which is meant;
-- a constructor parameter with a generic class of the JDK or a library has type arguments by which a resource can be selected;
+- a constructor parameter with a generic class of the JDK, a library or Jolt has type arguments by which a resource can be selected;
 - a reference can be generated for each interface that a constructor asks for, as a
   parameter without `@Direct` or as the element type of a list;
 - parameters with `@Direct` have an interface other than `List`, for which an
   implementation can be selected;
 - no service, controller or configuration record implements `RouteSource`, which only generated classes do;
 - configuration records have a valid prefix, supported types, and defaults that can be converted;
-- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK or a library as their
+- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK or a library or `jolt.cache.Cache` as their
   result, which is not a `List` and has accessible type arguments that are not wildcards if it is generic, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
@@ -315,7 +315,7 @@ declare for callers, also for overridden declarations, because a caller can know
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
 `@Direct` needs no class: `dependencies.implementation("state.Notifier")`. Neither does one with a generic class of the
-JDK or a library, which only a resource can have:
+JDK, a library or Jolt, which only a resource can have:
 `dependencies.resource("java.util.concurrent.atomic.AtomicReference<java.lang.String>")`.
 
 For each controller with routes, there is one more class, and the bootstrap declares an
@@ -1105,17 +1105,17 @@ directions:
 | `jolt.reload` | `compile`, `config`, `library`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
-| `jolt.wiring` | `api`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
+| `jolt.wiring` | `api`, `cache`, `config`, `model`, `source`, `spi`, `web`, `web.spi` |
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
 | `jolt.library` | `source` |
 | `jolt.web.runtime` | `spi`, `web`, `web.spi` |
 | `jolt.web.spi` | `web` |
-| `jolt.api`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
+| `jolt.api`, `jolt.cache`, `jolt.lifecycle`, `jolt.model`, `jolt.source`, `jolt.spi`, `jolt.web` | none |
 
 The packages for modules, objects and reloads therefore refer to no HTTP type directly.
 `jolt.wiring` reads objects and routes. Of the web component, only `RouteReader` and `RouteGenerator`
-use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
+use more than the annotation `@Controller`. A release contains `jolt.api`, `jolt.cache`, `jolt.config`, `jolt.http`, `jolt.launch`, `jolt.lifecycle`, `jolt.spi`, `jolt.web`,
 `jolt.web.runtime` and `jolt.web.spi`, which use no other package.
 
 `make build` runs `jdeps` over the compiled classes and fails on any other
@@ -1182,6 +1182,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
+| `jolt.cache` | Cache with limits of size and age, whose calls wait for a running load of their key |
 | `jolt.spi` | Contracts of the core with generated code and components |
 | `jolt.web` | Annotations for controllers, and stable HTTP value types |
 | `jolt.web.spi` | Contracts of the router with generated routes |

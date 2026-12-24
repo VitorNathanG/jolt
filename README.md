@@ -221,7 +221,8 @@ recreates only the modules that use it, directly or through a kept resource. [Us
 
 ### Kept resources
 
-A public static method with `@Kept` opens an object of the JDK or a library that survives reloads, also when its module is recreated:
+A public static method with `@Kept` opens an object of the JDK or a library, or a cache of Jolt, that survives
+reloads, also when its module is recreated:
 
 ```java
 @Kept
@@ -231,7 +232,7 @@ public static HttpClient client(ClientSettings settings) {
 ```
 
 Constructors ask for it by its result type. It is opened again when the compiled code of its source file, its records
-or their enums, or one of their settings changes. A cache can be a kept `ConcurrentMap<String, Price>`. It is replaced when the
+or their enums, or one of their settings changes. A kept `Cache<String, Price>` has limits of size and age. It is replaced when the
 module of `Price` is recreated. [Using Jolt](docs/USAGE.md#kept-resources) explains what services that use it must observe.
 
 ### Controllers and routes
@@ -359,7 +360,7 @@ The governing rule is:
 > State lives exactly as long as the classloader layer that owns it.
 
 Jolt does not serialize or migrate state. It preserves state by leaving valid
-lower layers untouched. Kept resources are objects of the JDK or a library, so they belong to no layer. One
+lower layers untouched. Kept resources are objects of the JDK, a library or Jolt, so they belong to no layer. One
 whose type arguments name application classes lives at most as long as their layers.
 
 Services, controllers and kept resources that implement `AutoCloseable` are closed when a reload has
@@ -438,6 +439,7 @@ src/jolt/
   web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
   api/                           annotations for objects of all applications
+  cache/                         cache with limits of size and age
   spi/                           generated-code/runtime contracts
 test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures

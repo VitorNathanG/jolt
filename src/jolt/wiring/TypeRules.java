@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import jolt.cache.Cache;
 import jolt.source.ReservedPackages;
 
 /**
@@ -30,6 +31,8 @@ final class TypeRules {
         /** A wildcard without a bound of its own. */
         static Argument unbounded(String boundOfVariable) { return new Argument("?", upperBound(boundOfVariable), true); }
     }
+
+    private static final ClassDesc CACHE = Bytecode.typeOf(Cache.class);
 
     private final String module;
     private final ClassFinder classes;
@@ -167,9 +170,10 @@ final class TypeRules {
         return type.isClassOrInterface() && classes.find(type, user).isInterface();
     }
 
-    /** Whether a resource can have the type: a class or interface of the JDK or a library that every module can use. */
+    /** Whether a resource can have the type: a cache, or a type of the JDK or a library that every module can use. */
     boolean canBeResource(ClassDesc type, String user) {
         if (!type.isClassOrInterface()) return false;
+        if (type.equals(CACHE)) return true;
         CompiledClass found = classes.find(type, user);
         return (PlatformClasses.isJdkPackage(found.packageName()) || isInLibrary(found)) && isAccessible(found);
     }

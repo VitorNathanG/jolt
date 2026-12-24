@@ -418,7 +418,8 @@ class KeptReloadTest extends EngineTest {
         "throw new java.io.IOException(\"not opened\"); | not opened | false",
         "return null; | the resource pool.Resources#stream is null; a @Kept method must return an object | false",
         "return new CheckedInputStream(state.Calls.open(\"rejected\"), null) {}; | the resource pool.Resources#stream has the"
-                + " application class pool.Resources$1; return an object of a class of the JDK or a library | true"})
+                + " application class pool.Resources$1; return an object of a class of the JDK or a library, or a"
+                + " jolt.cache.Cache | true"})
     void unusableResultKeepsTheRunningResource(String body, String reason, boolean opened) throws Throwable {
         start();
         Object resource = resource();

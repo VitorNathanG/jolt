@@ -21,8 +21,8 @@ import java.util.zip.ZipOutputStream;
 /** Collects classes and writes them to a JAR whose bytes depend only on its content. */
 final class ReleaseJar {
     /** The packages of the framework that a released application can use. */
-    private static final Set<String> FRAMEWORK_PACKAGES = Set.of("jolt/api", "jolt/config", "jolt/http", "jolt/launch",
-            "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
+    private static final Set<String> FRAMEWORK_PACKAGES = Set.of("jolt/api", "jolt/cache", "jolt/config", "jolt/http",
+            "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
     private static final String SUFFIX = ".class";
     /** Written as a local time, so that the time zone of the build has no influence. */
     private static final LocalDateTime TIME = LocalDateTime.of(2000, 1, 1, 0, 0);
