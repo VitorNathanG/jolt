@@ -21,6 +21,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JsonTest {
     private static final JsonValue ZERO = new JsonNumber("0");
@@ -45,6 +46,11 @@ class JsonTest {
                         "\"/ \u007F\u00E9\u2028" + FACE + "\""),
                 Arguments.of("\"\\n\\t" + FACE + "a\\\"b\\ud83D\\uDe00\\\\\"", new JsonString("\n\t" + FACE + "a\"b" + FACE + "\\"),
                         "\"\\n\\t" + FACE + "a\\\"b" + FACE + "\\\\\""),
+                Arguments.of("\"\\u00e9\\u2028\"", new JsonString("\u00E9\u2028"), "\"\u00E9\u2028\""),
+                Arguments.of("\"" + "a".repeat(1000) + "\"", new JsonString("a".repeat(1000)), "\"" + "a".repeat(1000) + "\""),
+                Arguments.of("[\"" + "\\u001F\\ud83d\\ude00".repeat(300) + "\",\"\\n\"]",
+                        array(new JsonString(("\u001F" + FACE).repeat(300)), new JsonString("\n")),
+                        "[\"" + ("\\u001f" + FACE).repeat(300) + "\",\"\\n\"]"),
                 Arguments.of("[ ]", array(), "[]"),
                 Arguments.of("{ }", new JsonObject(Map.of()), "{}"),
                 Arguments.of("[ [ ] , { } , 0 ]", array(array(), new JsonObject(Map.of()), ZERO), "[[],{},0]"),
@@ -67,6 +73,47 @@ class JsonTest {
     void oneHalfOfAPairCanBeAnEscape() {
         assertEquals(new JsonString(FACE), Json.parse("\"\\ud83d" + LOW + "\""));
         assertEquals(new JsonString(FACE), Json.parse("\"" + HIGH + "\\ude00\""));
+    }
+
+    /** Strings are read and written in blocks, so a character must have the same meaning at every place of a block. */
+    @Test
+    void characterHasTheSameMeaningAtEveryPlace() {
+        Map<String, String> written = Map.of("\"", "\\\"", "\\", "\\\\", "\n", "\\n", "\u001F", "\\u001f", "?", "?", "\u007F", "\u007F",
+                "\u00E9", "\u00E9", "\u2028", "\u2028", "\uFFFD", "\uFFFD", FACE, FACE);
+        for (int before = 0; before < 27; before++)
+            for (int after = 0; after < 27; after++)
+                for (Map.Entry<String, String> character : written.entrySet()) {
+                    JsonString value = new JsonString("a".repeat(before) + character.getKey() + "b".repeat(after));
+                    String text = "\"" + "a".repeat(before) + character.getValue() + "b".repeat(after) + "\"";
+
+                    assertEquals(text, Json.write(value));
+                    assertEquals(value, Json.parse(text));
+                    assertEquals(value, Json.parse(text.getBytes(StandardCharsets.UTF_8)));
+                }
+    }
+
+    @Test
+    void halfOfAPairIsNotWrittenAtAnyPlace() {
+        for (int before = 0; before < 27; before++) {
+            JsonString value = new JsonString("a".repeat(before) + LOW + "b".repeat(9));
+            assertFails(IllegalArgumentException.class, "half of a surrogate pair", () -> Json.write(value));
+        }
+    }
+
+    /** The rest of a string is read in another way after an escape. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\\n"})
+    void mistakeInAStringIsFoundAtEveryPlace(String escape) {
+        for (int before = 0; before < 27; before++) {
+            String start = "\"" + escape + "a".repeat(before);
+            String place = "line 1, column " + (start.length() + 1) + ": ";
+            assertFails(JsonException.class, place + "a control character must be an escape", () -> Json.parse(start + "\n" + "b".repeat(9) + "\""));
+            assertFails(JsonException.class, place + "wrong escape", () -> Json.parse(start + "\\x" + "b".repeat(9) + "\""));
+            assertFails(JsonException.class, place + "half of a surrogate pair", () -> Json.parse(start + HIGH + "b".repeat(9) + "\""));
+            byte[] invalid = (start + "?" + "b".repeat(9) + "\"").getBytes(StandardCharsets.UTF_8);
+            invalid[start.length()] = (byte) 0xC3;
+            assertFails(JsonException.class, "byte " + start.length() + " is not valid UTF-8", () -> Json.parse(invalid));
+        }
     }
 
     @Test
@@ -121,9 +168,7 @@ class JsonTest {
                 Arguments.of("{\"a\":1]", "line 1, column 7: expected a comma or }"),
                 Arguments.of("{\"a\":1,\"\\u0061\" 2}", "line 1, column 8: a name occurs twice in an object"),
                 Arguments.of("\"a", "line 1, column 3: expected a closing quote"),
-                Arguments.of("\"a\tb\"", "line 1, column 3: a control character must be an escape"),
                 Arguments.of("\"a\\", "line 1, column 4: expected the rest of an escape"),
-                Arguments.of("\"a\\x\"", "line 1, column 3: " + escape),
                 Arguments.of("\"a\\u00g0\"", "line 1, column 3: " + escape),
                 Arguments.of("\"\\u\uFF11000\"", "line 1, column 2: " + escape),
                 Arguments.of("\"\\U0041\"", "line 1, column 2: " + escape),
@@ -135,8 +180,8 @@ class JsonTest {
                 Arguments.of("\"\\ud83d\\n\"", "line 1, column 2: " + half),
                 Arguments.of("\"\\ud83d\\q\"", "line 1, column 2: " + half),
                 Arguments.of("\"\\ud83d\\u0", "line 1, column 11: expected the rest of an escape"),
-                Arguments.of("\"" + HIGH + "\"", "line 1, column 2: " + half),
-                Arguments.of("\"" + LOW + "\"", "line 1, column 2: " + half),
+                Arguments.of("\"" + FACE + "\u00E9" + LOW + "\"", "line 1, column 5: " + half),
+                Arguments.of("\"" + HIGH + "\\ude00\" x", "line 1, column 11: expected the end of the text"),
                 Arguments.of("[\n1,\n  x]", "line 3, column 3: expected a value"),
                 Arguments.of("[\r\n1,\r\n  x]", "line 3, column 3: expected a value"),
                 Arguments.of("[{\"a\":".repeat(250) + "[0]" + "}]".repeat(250),
@@ -154,6 +199,8 @@ class JsonTest {
     void invalidUtf8IsReportedBeforeOtherMistakes() {
         assertFails(JsonException.class, "byte 3 is not valid UTF-8", () -> Json.parse(bytes('x', '"', 'a', 0xC0, 0x80)));
         assertFails(JsonException.class, "byte 1 is not valid UTF-8", () -> Json.parse(bytes('"', 0xED, 0xA0, 0xBD, '"')));
+        assertFails(JsonException.class, "byte 1 is not valid UTF-8", () -> Json.parse(bytes('"', 0xE0, 0x80, 0xAF, '"')));
+        assertFails(JsonException.class, "byte 1 is not valid UTF-8", () -> Json.parse(bytes('"', 0xF0, 0x80, 0x80, 0xAF, '"')));
         assertFails(JsonException.class, "byte 3 is not valid UTF-8", () -> Json.parse(bytes('"', 0xC3, 0xA9, 0xF0, 0x9F, 0x98)));
         assertFails(JsonException.class, "line 1, column 1: a byte order mark is not allowed",
                 () -> Json.parse(bytes(0xEF, 0xBB, 0xBF, '1')));
@@ -161,7 +208,7 @@ class JsonTest {
 
     @Test
     void changedTextIsRejectedOrHasAValueThatCanBeWritten() {
-        String text = "{\"a\":[-10.5e+2,0,1E-2,true,false,null],\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e9\\ud83d\\ude00" + FACE
+        String text = "{\"a\":[-10.5e+2,0,1E-2,true,false,null],\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e9\\ud83d\\ude00\u00E9\u2028" + FACE
                 + "\" : {\"b\": [ ]\r\n\t, \"c\":{ } }}";
         assertEquals(Json.parse(text), Json.parse(Json.write(Json.parse(text))));
 
@@ -176,6 +223,13 @@ class JsonTest {
             for (char replacement : "\"\\{}[],:0-e\u0001".toCharArray())
                 assertRejectedOrWritten(text.substring(0, index) + replacement + text.substring(index + 1));
         }
+    }
+
+    @Test
+    void largeBufferGrowsUpToTheLargestArray() {
+        assertEquals(2000, JsonOutput.grownLength(1000, 1001));
+        assertEquals(Integer.MAX_VALUE - 8, JsonOutput.grownLength(1 << 30, (1 << 30) + 1));
+        assertThrows(OutOfMemoryError.class, () -> JsonOutput.grownLength(1 << 30, Integer.MAX_VALUE));
     }
 
     private static void assertRejectedOrWritten(String text) {
