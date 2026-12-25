@@ -202,17 +202,25 @@ JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 It creates one isolated JSR 199 compilation task per module, without annotation processing.
 If the compiler reports an error, Jolt reads nothing. Otherwise
 [`ModuleWiring`](../src/jolt/wiring/ModuleWiring.java) reads the class files, checks them, and
-returns the model of the module with generated classes. These are class files too, so nothing is
-compiled for them. No external `javac` process and no preliminary build phase are involved.
+returns the model of the module with the source of a generated class. [`GeneratedCompiler`](../src/jolt/compile/GeneratedCompiler.java)
+writes this source to the disk and compiles it in a second task. No external `javac` process and no preliminary build phase are involved.
 
 Jolt therefore needs three things from a compiler: its error messages, the class files, and
 the names of all classes that it wrote. The class files must have their methods in the order of
 declaration, a `SourceFile` attribute, and flags on bridges and other synthetic methods.
 
 Before it reads a class, `ModuleCompiler` checks that there is a file with the name of every
-class that `javac` wrote, and it checks the generated ones after writing them. On a file system
+class that `javac` wrote, and it checks the generated ones after compiling them. On a file system
 that ignores case, `javac` writes packages or classes whose names differ only in case to the same
 place and reports success. A generated class never replaces an existing file.
+
+The second task has a class path instead of a module path, because generated code uses types that a module does not export. In the output
+of a module, its classes first have a directory of their own: beside the module declaration, javac would compile them as a part of
+that module. On a file system that ignores case, the task also checks the real name of each directory of a package.
+
+A reload copies the generated classes of the running version instead of compiling them again if their source is equal, if the fingerprints of all
+other classes of the module are equal, and if the dependencies differ at most in what a fingerprint ignores. An edit of a method therefore needs
+one task.
 
 ### 4.2 Reading and validation
 
@@ -288,16 +296,21 @@ another package with the simple name of `@Consumes` or `@Produces` can take the 
 For each module,
 [`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
 `<module>.JoltModuleBootstrap`, which does nothing if the module declares no
-service, controller, configuration record or kept resource. It and its companions are written with the class-file API of the JDK.
-Class files name every type completely, so types of the application cannot hide others, and
-neither conflicting overloads nor the types in methods limit the interfaces that can be
-forwarded. The examples in this
-section are equivalent Java. The bootstrap declares each object by its name with a direct
-constructor call:
+service, controller, configuration record or kept resource. It is one Java source, in which every other generated class is a nested one. In development,
+it is in the directory `jolt-generated-source` of the output. This name cannot be that of a package, and Java files below it are never read as sources, so the
+output can be in a source root.
+
+[`GeneratedSource`](../src/jolt/wiring/GeneratedSource.java) imports the types that the source names. An import finds a type also if
+a class of the application has the name of the first part of a package. If two types have the same simple name, only the first is imported. That is one
+whose package a variable of the generated code would hide, if there is any. The bootstrap
+declares each object by its name with a method that calls the constructor directly:
 
 ```java
-context.declare("greeting.GreetingService",
-        dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
+context.declare("greeting.GreetingService", JoltModuleBootstrap::create0);
+
+private static Object create0(Dependencies dependencies) throws Throwable {
+    return new GreetingService(dependencies.require(VisitorStore.class));
+}
 ```
 
 What the object implements and needs is in the model of the module (section 4.5).
@@ -305,18 +318,20 @@ For each distinct interface, with its type arguments, to which the constructors 
 need references, there is a class that forwards its methods:
 
 ```java
-context.declare("state.Orders",
-        dependencies -> new Orders(new JoltReference0(dependencies.reference("state.Notifier"))));
+return new Orders((Notifier) new JoltReference0(dependencies.reference("state.Notifier")));
 
-final class JoltModuleBootstrap$JoltReference0 implements state.Notifier {
-    private final Supplier<state.Notifier> implementation;
+static final class JoltReference0 implements Notifier {
+    private final Supplier<?> implementation;
     ...
-    public void send(String p0) { implementation.get().send(p0); }
+    @Override public void send(String argument0) { ((Notifier) implementation.get()).send(argument0); }
 }
 ```
 
-It has a method for every name and descriptor that the interface and its superinterfaces
-declare for callers, also for overridden declarations, because a caller can know any of them. It forwards
+It implements the interface without type arguments, because these can make two methods of it equal, which no class can implement. Each name with
+its erased parameters has one method, with the most specific result and the exceptions that all declarations allow. javac adds the bridges for the
+others. A method of an interface that is not generic has the types of its declaration, with type arguments and variables, so javac infers nothing and
+selects no other overload. An interface with a method that cannot be written this way can only be injected with `@Direct`. So can one whose type arguments give two
+different methods the same erased parameters, because one method cannot tell which of them a caller means. The class forwards
 `toString`, but not `equals` and `hashCode`, so its identity does not
 change with the implementation. A `List<Notifier>` parameter uses the same class:
 `dependencies.references("state.Notifier", JoltReference0::new)`. A parameter with
@@ -329,15 +344,17 @@ object of it after all others. The object depends on the controller and on the c
 annotations of its routes name, so a missing codec is an ordinary wiring error, which names the controller:
 
 ```java
-context.declare("web.JoltModuleBootstrap$JoltRoutes0",
-        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class)));
-
-final class JoltModuleBootstrap$JoltRoutes0 implements RouteSource {
+static final class JoltRoutes0 implements RouteSource {
     ...
-    public String module() { return "web"; }
+    @Override public String module() { return "web"; }
+
+    @Override
     public void register(RouteRegistry routes) {
-        routes.route("GET", "/api/greet", new RequestValue[0],
-                (request, bodies, values) -> bodies.writeJson(request, () -> controller.greet(request), JoltJson2.INSTANCE));
+        routes.route("GET", "/api/greet", new RequestValue[] {}, this::handle0);
+    }
+
+    private HttpResponse<byte[]> handle0(HttpRequest request, Bodies bodies, Object[] values) throws Throwable {
+        return bodies.writeJson(request, () -> controller.greet(request), (JsonCodec) JoltJson2.INSTANCE);
     }
 }
 ```
@@ -356,15 +373,14 @@ A configuration record is declared with its settings. `Settings` reads them, and
 constructor only if all are valid, so generated code needs no branches:
 
 ```java
-context.declare("mail.MailSettings", dependencies -> dependencies.settings().create("mail", "mail.MailSettings",
-        new Setting[] {Setting.of("host", ...), Setting.of("port", ...)}, JoltModuleBootstrap::construct0));
+return dependencies.settings().create("mail", "mail.MailSettings",
+        new Setting[] {Setting.of("host", ...), Setting.of("port", ...)}, JoltModuleBootstrap::construct0);
 ```
 
 A resource is declared with a call of its method, whose result must not be null:
 
 ```java
-context.declare("app.Resources#client",
-        dependencies -> Objects.requireNonNull(Resources.client(dependencies.require(ClientSettings.class)), "..."));
+return Objects.requireNonNull(Resources.client(dependencies.require(ClientSettings.class)), "...");
 ```
 
 A constructor parameter of the type `JsonCodec<X>` is no dependency. The generated code passes a constant,
@@ -372,16 +388,21 @@ A constructor parameter of the type `JsonCodec<X>` is no dependency. The generat
 and `Optional` in it, with static methods that call each other directly:
 
 ```java
-static Item read(JsonInput in) {
-    int start = in.openObject();
-    // The usual order without white space, whose names are compared as numbers of eight bytes.
-    if (in.passed(0x3A22656D616E22L, 7)) {
-        name = in.string();
+static Item read(JsonInput input) {
+    int start = input.openObject();
+    ...
+    expected: {
+        // The usual order without white space, whose names are compared as numbers of eight bytes.
+        if (!(input.passed(0x3a22656d616e22L, 7))) break expected;
+        nameValue = input.string();
         ...
+        complete = input.passedEndOfObject();
     }
     // What is left, in any order.
-    JsonMembers members = in.members(RECORD, found);
-    ...
+    if (!complete) {
+        JsonMembers members = input.members(RECORD, found);
+        ...
+    }
 }
 ```
 
@@ -390,8 +411,8 @@ contain itself. Limits for nested type arguments end types that grow without an 
 is read into an array and written by several methods, because the virtual machine does not compile a method with more than 8000
 bytes of instructions. The classes are the same in a release.
 
-The generated classes are not nestmates, so what they use of each other is package-private.
-If one exceeds a limit of class files, that is a compilation error of the module.
+If a generated class exceeds a limit of class files, that is a compilation error of the module. So is the name of a record component or a method in a
+library that Java does not allow, because no source can use it.
 
 Consequently, runtime initialization uses normal constructors and the request
 path calls a generated `HttpHandler`. It never scans runtime
@@ -1085,8 +1106,8 @@ A release has no container. The bootstrap of a module is generated in the form
 model, with its index in the name, instead of declarations.
 
 ```java
-public static Object create0(Object p0, List p1) throws Throwable {
-    return new Orders((state.Notifier) p0, (List<state.Task>) p1);
+public static Object create0(Object dependency0, List<?> dependency1) throws Throwable {
+    return new Orders((Notifier) dependency0, (List<Task>) dependency1);
 }
 ```
 
@@ -1094,13 +1115,16 @@ The parameters have types that every package can use, because the constructor ca
 type that is visible only in its module. Models, diagnostics, and the classes for routes and
 types are the same in both forms. There are no reference classes.
 
-[`ApplicationClass`](../src/jolt/release/ApplicationClass.java) generates
+[`ApplicationSource`](../src/jolt/release/ApplicationSource.java) generates the source of
 `jolt.application.Main`, which calls these methods in the creation order of the graph. It
 passes the implementation itself for an interface, and an unmodifiable list for a list. A
 module does not have to export its bootstrap, because all classes are on one class path. The
 calls are divided into several methods, because one can have at most 64 KB. The constant pool
-of the class still limits an application to roughly 20,000 objects, and that of a bootstrap
-a module to roughly 10,000.
+of the class still limits an application to roughly 40,000 objects, and that of a bootstrap
+a module to roughly 10,000. A module can have the name of a class in `java.lang`, which hides its package in the main class. A small class that
+imports its bootstrap then passes on the calls.
+
+[`SourceCopies`](../src/jolt/release/SourceCopies.java) writes the generated source to a directory beside the JAR.
 
 The alternatives were a small container that runs the bootstraps of development, and one
 generated class without bootstraps. The container would need the resolved graph at run time
@@ -1119,7 +1143,7 @@ which has no meaning on a class path.
 
 The build works in a new directory beside the target and moves the finished JAR over the
 target in one step. An interrupted build can leave the directory `.jolt-release-*` behind.
-It contains no Java files, so it is not a module if the target is in the source root. A
+Its only Java files are in directories for generated source, so it is not a module if the target is in the source root. A
 development loop that scans the root while the directory is deleted logs an error and scans
 again.
 
@@ -1180,9 +1204,8 @@ generates Java source from the result:
 - The class `JoltModuleTests` for each module, which lists its test classes.
 - The class `jolt.tests.TestMain`, which is the only main class. Its arguments select modules, classes or tests.
 
-Generated code for tests is source text, unlike that of the application. Everyone can read it in
-`work/tests`, and tests need no fast generation during a reload. Only the codecs for types of JSON files are class files, from the same `JsonGenerator` as
-for the application.
+The codecs for types of JSON files are nested classes of `JoltTestJson` in the package of the tests, from the same `JsonGenerator` as
+for the application. All generated source is in `work/tests`.
 
 This source is compiled on a class path, where it can reach bootstraps in packages that a module does not export. javac checks
 that the elements of a list of cases fit the parameter of the test.
@@ -1242,7 +1265,7 @@ directions:
 |---|---|
 | `jolt` | `config`, `http`, `library`, `lifecycle`, `release`, `reload`, `runtime`, `source`, `spi`, `test`, `testing`, `web`, `web.runtime` |
 | `jolt.testing` | `compile`, `library`, `model`, `release`, `source`, `test`, `wiring` |
-| `jolt.release` | `compile`, `launch`, `library`, `model`, `source`, `spi` |
+| `jolt.release` | `compile`, `library`, `model`, `source` |
 | `jolt.launch` | `config`, `http`, `lifecycle`, `spi`, `web`, `web.runtime`, `web.spi` |
 | `jolt.reload` | `compile`, `config`, `library`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
@@ -1270,7 +1293,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 - `ModuleDeclarations` requires the module `jolt`, and `DeclarationReader` checks that a module reads it. The manifest of the framework JAR defines
   that name, and `ReleaseBuild` that of the reduced one.
 - `ReleaseJar` lists the framework packages of a release.
-- `ApplicationClass` names the methods of `Launcher`, `Application` and `CreatedObjects`.
+- `ApplicationSource` names the types and methods of `jolt.launch` and `Settings` in source text.
 - `RunnerSource` and `MainSource` name the types and methods of `jolt.test` in source text.
 
 | Source | Responsibility |
@@ -1280,12 +1303,12 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `EndLimits` | Limits for the end of the process, and the times that follow from them |
 | `ClosingGroup` / `Failures` | Closing of objects within a limit, and the description of exceptions |
 | `Release` / `ReleaseBuild` | Command for a release, and its steps from the sources to the target |
-| `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
+| `ApplicationSource` / `SourceCopies` / `ReleaseJar` | Main class of a release, the generated source beside its JAR, and the JAR |
 | `LibraryCopies` / `PackagedLibraries` | Copies of the libraries beside a released JAR, and their check at its start |
 | `Launcher` / `Application` / `CreatedObjects` | Start of a released application, and the contracts with its main class |
 | `Tests` / `TestCommand` / `TestOptions` | Command that runs the tests of an application, and its steps |
 | `TestSources` | Files in the test directory, and the modules to which they belong |
-| `TestCompiler` | Compilation of tests as an addition to their module, and of the generated source |
+| `TestCompiler` | Compilation of tests as an addition to their module |
 | `TestWiring` / `TestReader` / `TestModel` | Tests, setups and cases from class files, and their validation |
 | `SourceText` / `JavaText` | Types, values and texts as Java source |
 | `TestBuild` / `RunnerSource` / `MainSource` | What is compiled and what a pass depends on, and the generated source |
@@ -1298,6 +1321,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ApplicationVersions` | Publication, requests of each version, and when to close replaced objects |
 | `ReplacedLoaders` / `ClassUnloading` | Report of modules whose replaced classloaders stay in memory, and the collection for it |
 | `ModuleCompiler` / `CompileErrors` | Isolated in-process compilation of one source module, and the form of its errors |
+| `GeneratedCompiler` | Compilation of generated source, and its files |
 | `CompiledModule` / `Directories` | Output, fingerprint and model of one compilation, and operations on output directories |
 | `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
@@ -1327,7 +1351,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ImplementationReference` | Implementation behind one parameter or list element |
 | `ImplementationList` | References to all implementations of an interface for one parameter |
 | `ObjectVersion` / `SwitchedValue` | Version to which a request belongs, and the values that a reload replaces |
-| `ModuleWiring` / `Wiring` | Steps from class files to the model and generated classes, and the form of the generated code |
+| `ModuleWiring` / `Wiring` | Steps from class files to the model and generated source, and the form of the generated code |
 | `ClassFinder` / `PlatformClasses` / `CompiledClass` | Class files of the module, of others, and of the JDK, the framework and libraries, and what they say |
 | `DeclarationReader` | Validation of the Java module declaration |
 | `ApplicationModelReader` / `BeanOrderer` | Validation of the objects and their dependency order |
@@ -1337,7 +1361,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `PositionReader` / `ModuleErrors` | Positions of compiled declarations, and the errors at them |
 | `BootstrapGenerator` / `RouteGenerator` / `SettingGenerator` | Classes that create and connect objects, those that call routes, and the code for settings in both |
 | `JsonTypeReader` / `JsonGenerator` | Types that are converted from and to JSON, and the classes that do it |
-| `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
+| `GeneratedSource` / `ClassTypes` | Source of a generated class with its imports, and the types of loaded classes in class files |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
 | `jolt.test` | Annotations and checks for tests of applications, and what runs in a test process |

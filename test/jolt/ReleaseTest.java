@@ -163,8 +163,8 @@ class ReleaseTest {
 
         Path jar = first.resolve("app.jar");
         assertArrayEquals(Files.readAllBytes(jar), Files.readAllBytes(other));
-        assertEquals(Set.of("app.jar", "source"), filesIn(first));
-        assertEquals(Set.of("app.jar"), filesIn(other.getParent()));
+        assertEquals(Set.of("app-source", "app.jar", "source"), filesIn(first));
+        assertEquals(Set.of("app-source", "app.jar"), filesIn(other.getParent()));
         assertEquals(Files.getPosixFilePermissions(Files.createFile(directory.resolve("ordinary"))),
                 Files.getPosixFilePermissions(jar));
         assertContent(jar);

@@ -16,6 +16,7 @@ import jolt.spi.Settings;
 
 /** Creates configuration records from one state of the sources, and collects all errors. */
 public final class SettingsReader implements Settings {
+    private static final String GENERATED_FILE = "JoltModuleBootstrap.java";
     private static final String FRAMEWORK_PACKAGE = "jolt.";
 
     private final SettingSources sources;
@@ -101,9 +102,9 @@ public final class SettingsReader implements Settings {
         if (failure instanceof VirtualMachineError fatal && !(failure instanceof StackOverflowError)) throw fatal;
     }
 
-    /** Classes of the JDK are in named modules, and generated classes have no file. */
+    /** Classes of the JDK are in named modules. */
     private static boolean isInApplication(StackTraceElement frame) {
         return frame.getModuleName() == null && frame.getFileName() != null && frame.getLineNumber() > 0
-                && !frame.getClassName().startsWith(FRAMEWORK_PACKAGE);
+                && !frame.getClassName().startsWith(FRAMEWORK_PACKAGE) && !frame.getFileName().equals(GENERATED_FILE);
     }
 }

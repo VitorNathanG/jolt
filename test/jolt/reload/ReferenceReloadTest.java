@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -301,6 +302,31 @@ class ReferenceReloadTest extends EngineTest {
         assertEquals("users orders 1 orders", get("/data"), log::toString);
     }
 
+    /** The damaged class would be copied if only the module with the reference counted, whose source is equal. */
+    @Test
+    void generatedClassesAreCompiledAgainAfterAChangeInALowerModule() throws Throwable {
+        write("state/Port.java", "package state; public interface Port { String text(); }");
+        write("state/Real.java", "package state; @jolt.api.Service public class Real implements Port { public String text() { return \"a\"; } }");
+        write("page/Page.java", """
+                package page;
+                import jolt.web.*;
+                @Controller public class Page {
+                    private final state.Port port;
+                    public Page(state.Port port) { this.port = port; }
+                    @Get("/page") public HttpResponse<byte[]> page() { return HttpResponse.text(200, port.text()); }
+                }
+                """);
+        engine.reload();
+        for (Path file : outputFiles())
+            if (file.endsWith("page/JoltModuleBootstrap.class")) Files.writeString(file, "damaged");
+
+        write("state/Port.java", "package state; public interface Port { String text(); int ADDED = 1; }");
+        write("state/Real.java", "package state; @jolt.api.Service public class Real implements Port { public String text() { return \"b\"; } }");
+        engine.reload();
+
+        assertEquals("b", get("/page"), log::toString);
+    }
+
     @Test
     void referenceForwardsEveryKindOfMethod() throws IOException {
         write("calls/Named.java", """
@@ -308,14 +334,17 @@ class ReferenceReloadTest extends EngineTest {
                 interface Named {
                     CharSequence shared() throws java.io.IOException, InterruptedException;
                     java.util.ArrayList raw();
+                    <E extends Enum<E> & Runnable> String bounded(E item) throws java.io.IOException;
+                    String order(java.util.List<Integer> numbers);
+                    String order(Iterable<String> texts);
                 }
                 """);
         write("calls/Labeled.java", "package calls; interface Labeled {"
-                + " String shared() throws Exception; java.util.List<String> raw(); }");
+                + " String shared() throws Exception; java.util.List<String> raw(); String[] array(); java.util.List<String> texts(); <E extends Enum<E> & Runnable> String bounded(E item); }");
         write("calls/Calls.java", """
                 package calls;
                 import java.util.List;
-                interface Calls<T extends Comparable<T>> extends Named, Labeled {
+                interface Calls<T extends Comparable<T>> extends Arrays, Named, Labeled {
                     T checked(T value) throws java.io.IOException;
                     default String overridden() { return "default"; }
                     default String inherited() { return hidden(); }
@@ -329,6 +358,8 @@ class ReferenceReloadTest extends EngineTest {
                     static String helper() { return "static"; }
                 }
                 """);
+        write("calls/Arrays.java", "package calls; interface Arrays { Object[] array(); java.util.List<?> texts(); }");
+        write("calls/Kind.java", "package calls; enum Kind implements Runnable { ONE; public void run() {} }");
         write("calls/RealCalls.java", """
                 package calls;
                 import java.util.List;
@@ -347,6 +378,11 @@ class ReferenceReloadTest extends EngineTest {
                     public <X extends java.io.IOException> void failing() throws X {}
                     public void remember(String text) { remembered = text; }
                     public String toString() { return remembered; }
+                    public String[] array() { return new String[] {"array"}; }
+                    public List<String> texts() { return List.of("texts"); }
+                    public <E extends Enum<E> & Runnable> String bounded(E item) { return "bounded " + item; }
+                    public String order(List<Integer> numbers) { return "numbers"; }
+                    public String order(Iterable<String> texts) { return "texts"; }
                 }
                 """);
         write("calls/Caller.java", """
@@ -369,13 +405,15 @@ class ReferenceReloadTest extends EngineTest {
                                 calls.inherited(), calls.repeat("twice").toString(), calls.join(1, "a", "b"),
                                 "" + calls.count(java.util.List.of(1, 2)), calls.raw().toString(),
                                 Calls.helper(), calls.toString(), ((Named) calls).shared(),
-                                ((Named) calls).raw().toString(), "" + calls.sum(1, 2, 3.5, "last")));
+                                ((Named) calls).raw().toString(), "" + calls.sum(1, 2, 3.5, "last"),
+                                calls.array()[0], ((Labeled) calls).texts().getFirst(), calls.bounded(Kind.ONE), calls.order(java.util.List.of(1)),
+                                calls.order((Iterable<String>) java.util.List.of("a"))));
                     }
                 }
                 """);
         engine.reload();
 
         assertEquals("shared thrown overridden private [twice, twice] 1a+b 2 [raw] static remembered"
-                + " shared [raw] 1239.0", get("/calls"), log::toString);
+                + " shared [raw] 1239.0 array texts bounded ONE numbers texts", get("/calls"), log::toString);
     }
 }

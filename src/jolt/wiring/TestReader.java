@@ -23,6 +23,7 @@ import jolt.api.Service;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
 import jolt.model.TestModel;
+import jolt.source.JavaText;
 import jolt.test.After;
 import jolt.test.AfterAll;
 import jolt.test.Before;
@@ -79,7 +80,7 @@ final class TestReader {
     private final PositionReader positions;
     private final ModuleErrors errors;
     private final Map<Path, String> caseFiles;
-    private final GeneratedClasses codecs;
+    private final Map<String, String> codecs;
     private final List<CompiledClass> own;
     private final Set<MethodKey> usedMethods = new HashSet<>();
     /** The classes whose own objects run tests, or that are disabled. */
@@ -89,7 +90,7 @@ final class TestReader {
     private final Set<String> usedExtensions = new HashSet<>();
 
     TestReader(String module, ClassFinder classes, PositionReader positions, ModuleErrors errors, Map<Path, String> caseFiles,
-               GeneratedClasses codecs) {
+               Map<String, String> codecs) {
         this.module = module;
         this.classes = classes;
         this.positions = positions;
@@ -112,7 +113,7 @@ final class TestReader {
             if (type.enclosing().isEmpty() && type.isOrdinary() && !type.isAbstract() && hasTests(type, Set.of()))
                 tests.add(packages.computeIfAbsent(type.packageName(), PackageReader::new).read(type));
         if (errors.isEmpty()) rejectWithoutEffect();
-        if (errors.isEmpty()) packages.values().forEach(reader -> reader.json.addClasses());
+        if (errors.isEmpty()) packages.values().forEach(reader -> reader.addCodecs());
         return tests;
     }
 
@@ -265,16 +266,23 @@ final class TestReader {
         private final SourceText source;
         private final ApplicationModelReader dependencies;
         private final JsonTypeReader jsonTypes;
+        private final GeneratedSource codecSource;
         private final JsonGenerator json;
 
         PackageReader(String packageName) {
             this.packageName = packageName;
             this.rules = new TypeRules(packageName, classes);
-            this.source = new SourceText(packageName, classes);
+            this.source = SourceText.withoutImports(packageName, classes);
             this.jsonTypes = new JsonTypeReader(classes, rules);
             this.dependencies = new ApplicationModelReader(rules, new ReferenceReader(classes, rules, errors),
                     new ConfigurationReader(classes, rules, positions, errors), jsonTypes, positions, errors);
-            this.json = new JsonGenerator(packageName + "." + TestModel.CODEC, jsonTypes.records(), codecs);
+            this.codecSource = new GeneratedSource(packageName, TestModel.CODECS, classes);
+            this.json = new JsonGenerator(jsonTypes.records(), codecSource);
+        }
+
+        void addCodecs() {
+            json.addClasses();
+            if (!codecSource.isEmpty()) codecs.put(codecSource.binaryName(), codecSource.write("final"));
         }
 
         TestModel read(CompiledClass type) {
@@ -567,9 +575,9 @@ final class TestReader {
             Signature list = Signature.ClassTypeSig.of(ConstantDescs.CD_List, Signature.TypeArg.of(element));
             String user = method.owner().binaryName();
             try {
-                ClassDesc codec = json.classOf(jsonTypes.read(list, user));
+                String codec = TestModel.CODECS + "." + json.codec(jsonTypes.read(list, user));
                 return new TestModel.Content.FromFile(new TestModel.CaseFile(file.get().toString(), caseFiles.get(file.get())),
-                        source.nameOf(element, user), codec.displayName());
+                        source.nameOf(element, user), codec);
             } catch (JsonTypeReader.UnsupportedTypeException e) {
                 errors.add(method, e.getMessage());
                 return new TestModel.Content.Once();

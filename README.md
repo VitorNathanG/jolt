@@ -122,7 +122,7 @@ The first command compiles all modules, connects their objects, and writes one
 executable JAR. By default it builds the demo into `work/release/app.jar`. The JAR
 has no compiler, watcher, agent, or reload code. It starts the HTTP server only if
 the application has routes. Copies of the libraries that the application uses are in
-a directory beside it. [Using Jolt](docs/USAGE.md#release-an-application)
+a directory beside it, and the generated source is in another one. [Using Jolt](docs/USAGE.md#release-an-application)
 explains the differences from development.
 
 ## Test it
@@ -296,36 +296,37 @@ scanner.
 
 ### Generated code
 
-Every module compilation produces the class `<module>.JoltModuleBootstrap`. Jolt writes
-it as a class file, without Java source. The examples show equivalent Java. The generated
-bootstrap for `state` declares how to create its service:
+Every module compilation writes the source of a class, `<module>.JoltModuleBootstrap`, and compiles it. Both
+files stay on the disk: during development in the output of the module, such as
+`work/out/run-<id>/greeting/jolt-generated-source/`, and for a release in a directory beside the JAR. The one for
+`greeting` creates its service with the object of the lower module:
 
 ```java
-return context -> {
-    context.declare("state.VisitorStore", dependencies -> new VisitorStore());
-};
+public static ModuleBootstrap create() { return JoltModuleBootstrap::initialize; }
+
+private static void initialize(ModuleContext context) {
+    context.declare("greeting.GreetingService", JoltModuleBootstrap::create0);
+}
+
+private static Object create0(Dependencies dependencies) throws Throwable {
+    return new GreetingService(dependencies.require(VisitorStore.class));
+}
 ```
 
-The `greeting` bootstrap passes the object of the lower module:
-
-```java
-return context -> {
-    context.declare("greeting.GreetingService",
-            dependencies -> new GreetingService(dependencies.require(VisitorStore.class)));
-};
-```
-
-For the routes of its controller, `web` also has a generated class. The bootstrap
+For the routes of its controller, `web` also has a nested class. The bootstrap
 declares it as one more object, which receives the controller, and each `BodyCodec` that an annotation names:
 
 ```java
-context.declare("web.JoltModuleBootstrap$JoltRoutes0",
-        dependencies -> new JoltRoutes0(dependencies.require(DashboardController.class)));
+static final class JoltRoutes0 implements RouteSource {
+    @Override
+    public void register(RouteRegistry routes) {
+        routes.route("GET", "/api/greet", new RequestValue[] {}, this::handle6);
+        ...
+    }
 
-// in JoltRoutes0
-public void register(RouteRegistry routes) {
-    routes.route("GET", "/api/greet", new RequestValue[0],
-            (request, bodies, values) -> bodies.writeJson(request, () -> controller.greet(request), JoltJson2.INSTANCE));
+    private HttpResponse<byte[]> handle6(HttpRequest request, Bodies bodies, Object[] values) throws Throwable {
+        return bodies.writeJson(request, () -> controller.greet(request), (JsonCodec) JoltJson2.INSTANCE);
+    }
 }
 ```
 
@@ -461,12 +462,12 @@ src/jolt/
   library/                       third-party libraries and their checksums
   runtime/                       classloaders, objects, JVM agent
   reload/                        reload transaction and active snapshot
-  release/                       release build: main class, JAR and copies of libraries
+  release/                       release build: main class, JAR, copies of libraries and generated source
   launch/                        start of a released application
   test/                          annotations and checks for tests of applications, and their execution
   testing/                       generated source, compilation and processes for these tests
   lifecycle/                     start and end of a process, closing of objects
-  wiring/                        objects and routes from class files, and generated classes
+  wiring/                        objects and routes from class files, and generated source
   web/                           web component: annotations, HTTP values, router
   http/                          stable HTTP transport adapter
   api/                           annotations for objects of all applications

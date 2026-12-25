@@ -2,6 +2,7 @@ package jolt.release;
 
 import jolt.compile.CompileErrors;
 import jolt.compile.Directories;
+import jolt.compile.GeneratedCompiler;
 import jolt.compile.ModuleCompiler;
 import jolt.library.Libraries;
 import jolt.library.LibraryException;
@@ -27,10 +28,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.SequencedMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.jar.Attributes;
 
-/** Builds one executable JAR from the sources of an application, and a directory with copies of its libraries. */
+/** Builds one executable JAR from the sources of an application, and directories with copies of its libraries and the generated source. */
 public final class ReleaseBuild {
     private static final Attributes.Name MODULE_NAME = new Attributes.Name("Automatic-Module-Name");
 
@@ -67,8 +69,9 @@ public final class ReleaseBuild {
         try {
             Path jar = working.resolve("application.jar");
             LibraryCopies copies = LibraryCopies.prepare(libraries, working, target);
-            build(application, copies, working, jar);
+            Map<String, String> sources = build(application, copies, working, jar);
             copies.publish();
+            new SourceCopies(target, root, notes).publish(sources);
             Files.move(jar, target, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             delete(working);
@@ -138,10 +141,11 @@ public final class ReleaseBuild {
 
     /**
      * Compiles against a JAR with the packages of a release, so that the use of any other is an error in the source, and
-     * against the copies of the libraries that the release gets.
+     * against the copies of the libraries that the release gets. Returns the generated sources by the binary names of their classes.
      */
-    private void build(ApplicationGraph application, LibraryCopies copies, Path working, Path jar)
+    private Map<String, String> build(ApplicationGraph application, LibraryCopies copies, Path working, Path jar)
             throws BuildException, IOException {
+        Map<String, String> sources = new TreeMap<>();
         ReleaseJar content = new ReleaseJar();
         content.addFramework(frameworkJar);
         Path framework = working.resolve("framework.jar");
@@ -151,11 +155,18 @@ public final class ReleaseBuild {
         List<ModuleModel> models =
                 compile(application, ModuleCompiler.forRelease(framework, copies.files()), working, outputs);
         for (Path output : outputs.values()) content.addModule(output);
-        content.addClass(ApplicationClass.NAME, ApplicationClass.generate(models, resolve(models)));
+        Map<String, String> main = ApplicationSource.generate(models, resolve(models));
+        Path mainOutput = working.resolve("main");
+        List<String> errors = new GeneratedCompiler(framework, copies.files()).compile("release", main, mainOutput, outputs.values());
+        if (!errors.isEmpty()) throw new BuildException(errors);
+        content.addModule(mainOutput);
+        sources.putAll(main);
+        for (Path output : outputs.values()) sources.putAll(GeneratedCompiler.read(ModuleCompiler.sourceIn(output)));
         SequencedMap<Attributes.Name, String> attributes = new LinkedHashMap<>();
-        attributes.put(Attributes.Name.MAIN_CLASS, ApplicationClass.NAME);
+        attributes.put(Attributes.Name.MAIN_CLASS, ApplicationSource.NAME);
         copies.classPath().ifPresent(classPath -> attributes.put(Attributes.Name.CLASS_PATH, classPath));
         content.write(jar, attributes);
+        return sources;
     }
 
     /**

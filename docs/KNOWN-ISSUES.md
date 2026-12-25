@@ -22,14 +22,6 @@ startup, and the application does not start. Rename one of them.
 Impact 8, because the application does not start. Frequency 1, because it needs two such
 modules and two different file systems.
 
-## A release with too many objects fails with a stack trace
-
-Above roughly 20,000 objects, the generated main class exceeds a limit of class files. The
-build ends without a message about the cause and keeps an existing JAR.
-
-Impact 2, because no JAR can be built, but none is damaged. Frequency 1, because few
-applications have so many objects.
-
 ## Objects stay open if the JVM cannot create a thread
 
 Replaced objects are closed in threads of their own. If the JVM cannot create one after a request, that request gets
@@ -107,11 +99,12 @@ the line appears again, something refers to the versions.
 Impact 3, because the message starts a search for a cause that does not exist. Frequency 1, because it needs several reloads
 within seconds while the application runs requests. It was observed only in a test with 200 reloads in a row.
 
-## Two releases whose names differ only in case can share a directory of libraries
+## Two releases with similar names can share directories
 
 On a file system that ignores case, a build of `App.jar` after one of `app.jar` uses the existing directory
 `app-libraries`, but the JAR refers to `App-libraries`. On a file system that distinguishes case, the application then
-reports its libraries as missing at the start. Rename the directory as in the message.
+reports its libraries as missing at the start. Rename the directory as in the message. The later build also replaces the generated
+source of the other in `app-source`, as it does for the targets `app` and `app.jar`.
 
 Impact 4, because the application does not start until the directory is renamed. Frequency 1, because it needs two such names,
 and a build and a start on different file systems.
@@ -158,13 +151,26 @@ profile shows such numbers, for example as identifiers.
 
 Impact 1, because only time is lost. Frequency 4, because some systems use identifiers with 19 digits.
 
-## A library record with a private constructor fails only when it is read
+## A few errors are reported in the generated source
 
-A `JsonCodec` checks that a record is accessible, but not its constructor. Java does not compile a public record with a private
-one, but a class file can have it. Reading then fails with an `IllegalAccessError` instead of an error of the
-compilation. Convert such a record by hand.
+Jolt checks what generated code uses before it writes it. If it misses something, such as the private constructor of a record in a
+library, the compiler reports the error for the generated class, with the line of its source, instead of at the declaration that causes
+it. The module does not compile until it is fixed. A constructor whose type variable has a second bound with other type arguments than those of the
+injected class is another example. So are two enums with the same name for settings, if one package begins with `settings` and the other with
+`routes`, which are names of variables in the generated source, and an enum in such a package
+whose name starts with `Jolt` or is also that of a type inside an injected interface. The last example is
+a method with several bounds for a type variable, or beside overloads with related parameters, that a subinterface declares again with another name for
+the variable.
 
-Impact 5, because the type cannot be read. Frequency 0, because no compiler is known that creates such records.
+Impact 4, because the place must be found from the message. Frequency 1, because all these examples are unusual.
+
+## A reference does not show the type arguments of its interface
+
+In development, the class of a reference implements `Port` and not `Port<String>`. A library that reads the type argument from the class of
+an object, such as that of a handler for events, does not find it. In a release it gets the implementation. Use `@Direct` for such an object.
+
+Impact 5, because the library rejects or ignores the object. Frequency 1, because few libraries read types from an object that is
+injected by its interface.
 
 ## A module or class with the name of a Java class cannot always have tests
 
@@ -244,8 +250,8 @@ Impact 4, because results can be confusing until then. Frequency 1, because an o
 ## Some valid parameters of tests with cases are rejected
 
 If a subclass overrides a test whose parameter has a type variable, such as `accepts(T value)` with `accepts(String value)`, Jolt sees
-two tests and rejects the one with the variable. `@CasesFrom` also rejects elements such as `String[]` for a parameter `Object[]`.
-Give the method in the subclass another name and the superclass no test, or use the exact type.
+two tests and rejects the one with the variable.
+Give the method in the subclass another name and the superclass no test.
 
 Impact 3, because the tests must be written differently. Frequency 2, because generic superclasses with cases are rare.
 

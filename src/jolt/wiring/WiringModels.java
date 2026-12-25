@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.stream.Stream;
 
@@ -67,8 +68,8 @@ record ConfigurationModel(CompiledClass origin, String prefix, List<String> inte
     }
 }
 
-/** A component with the erasure of its type. */
-record ComponentModel(String name, ComponentType type, ClassDesc erasure, Optional<String> defaultText,
+/** A component with its type in the source. */
+record ComponentModel(String name, ComponentType type, Signature declared, Optional<String> defaultText,
                       SettingModel setting) {}
 
 /** The type of the values of a component or of a route parameter. An enum has the class with its constants. */
@@ -106,7 +107,7 @@ sealed interface ArgumentModel {
 
     /** A generated codec. It is no object of the application, so nothing depends on it. */
     record Codec(JsonType type) implements ArgumentModel {
-        static final ClassDesc TYPE = Bytecode.typeOf(JsonCodec.class);
+        static final ClassDesc TYPE = ClassTypes.typeOf(JsonCodec.class);
 
         @Override public ClassDesc parameterType() { return TYPE; }
     }
@@ -138,13 +139,29 @@ sealed interface DependencyModel extends ArgumentModel {
 
 /**
  * An interface, and the methods that a reference to its implementation forwards. The text with the type arguments selects
- * the implementation, and the signature is that of the type in class files.
+ * the implementation. The hidden names are those of member types, which a class inherits from the interface, and of type variables.
  */
-record ReferenceModel(String text, ClassDesc type, Signature.ClassTypeSig signature, List<ForwardedMethod> methods) {
-    ReferenceModel { methods = List.copyOf(methods); }
+record ReferenceModel(String text, ClassDesc type, Signature.ClassTypeSig signature, List<ForwardedMethod> methods,
+                      Set<String> hiddenNames) {
+    ReferenceModel {
+        methods = List.copyOf(methods);
+        hiddenNames = Set.copyOf(hiddenNames);
+    }
 }
 
-record ForwardedMethod(String name, MethodTypeDesc descriptor) {}
+/**
+ * A method that a class must have to implement an interface without type arguments. It calls the declaration in the owner, to whose types
+ * it casts some arguments, and perhaps the result to its own.
+ */
+record ForwardedMethod(String name, List<Signature.TypeParam> variables, List<Signature> parameters, Signature result,
+                       List<Signature> exceptions, ClassDesc owner, List<Optional<ClassDesc>> casts, boolean castsResult) {
+    ForwardedMethod {
+        variables = List.copyOf(variables);
+        parameters = List.copyOf(parameters);
+        exceptions = List.copyOf(exceptions);
+        casts = List.copyOf(casts);
+    }
+}
 
 /** The routes of one controller, and the place of its declaration. */
 record ControllerModel(BeanModel bean, Position position, List<RouteModel> routes) {
@@ -189,16 +206,13 @@ record RouteModel(String httpMethod, RoutePath path, String method, boolean isSt
 
 /** What one parameter of a route receives. */
 sealed interface ParameterModel {
-    ClassDesc erasure();
+    record OfRequest() implements ParameterModel {}
 
-    record OfRequest() implements ParameterModel {
-        @Override public ClassDesc erasure() { return Bytecode.typeOf(HttpRequest.class); }
-    }
-
-    record OfBody(ClassDesc erasure, BodyConversion conversion) implements ParameterModel {}
+    /** The type is that in the source. */
+    record OfBody(Signature declared, BodyConversion conversion) implements ParameterModel {}
 
     /** The converted value with this name in a part of the request. */
-    record OfValue(RequestValue.Source source, String name, ComponentType type, ClassDesc erasure,
+    record OfValue(RequestValue.Source source, String name, ComponentType type, Signature declared,
                    Optional<String> defaultText) implements ParameterModel {}
 }
 

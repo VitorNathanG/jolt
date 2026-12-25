@@ -45,7 +45,7 @@ final class ReleaseJar {
             addClass(CompiledClasses.binaryName(output, file), Files.readAllBytes(file));
     }
 
-    void addClass(String binaryName, byte[] content) { add(binaryName.replace('.', '/') + SUFFIX, content); }
+    private void addClass(String binaryName, byte[] content) { add(binaryName.replace('.', '/') + SUFFIX, content); }
 
     private void add(String name, byte[] content) {
         if (classes.putIfAbsent(name, content) != null) throw new IllegalStateException("duplicate class " + name);

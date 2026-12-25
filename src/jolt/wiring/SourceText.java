@@ -3,31 +3,46 @@ package jolt.wiring;
 import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Stream;
 import java.util.stream.Collectors;
+import jolt.source.JavaText;
 
-/** Writes types and values as in a source of one package. */
+/** Writes types and values as in a source. */
 final class SourceText {
-    private final String packageName;
+    /** Decides how a source names a class that is not nested. */
+    @FunctionalInterface
+    interface Names {
+        String nameOf(String packageName, String simpleName);
+    }
+
+    private final Names names;
     private final ClassFinder classes;
 
-    SourceText(String packageName, ClassFinder classes) {
-        this.packageName = packageName;
+    SourceText(Names names, ClassFinder classes) {
+        this.names = names;
         this.classes = classes;
     }
 
-    String nameOf(CompiledClass type) {
-        return type.packageName().equals(packageName) ? String.join(".", type.names()) : type.qualifiedName();
+    /** A source without imports. */
+    static SourceText withoutImports(String packageName, ClassFinder classes) {
+        return new SourceText((owner, name) -> owner.equals(packageName) ? name : owner + "." + name, classes);
     }
 
-    /** The type must not have a type variable. The user is the name of the class that needs it. */
+    String nameOf(CompiledClass type) {
+        List<String> nested = type.names();
+        return Stream.concat(Stream.of(names.nameOf(type.packageName(), nested.getFirst())), nested.stream().skip(1))
+                .collect(Collectors.joining("."));
+    }
+
+    /** A type variable keeps its name. The user is the name of the class that needs it. */
     String nameOf(Signature type, String user) {
         return switch (type) {
             case Signature.BaseTypeSig base -> ClassDesc.ofDescriptor(base.signatureString()).displayName();
             case Signature.ArrayTypeSig array -> nameOf(array.componentSignature(), user) + "[]";
-            case Signature.TypeVarSig variable -> throw new IllegalArgumentException("type variable " + variable.identifier());
+            case Signature.TypeVarSig variable -> variable.identifier();
             case Signature.ClassTypeSig declared -> {
                 String name = declared.outerType().map(outer -> nameOf(outer, user) + "." + declared.className())
                         .orElseGet(() -> nameOf(classes.find(declared.classDesc(), user)));
@@ -51,7 +66,7 @@ final class SourceText {
     /** The class of the values of a primitive type, or the type itself. */
     static Signature.RefTypeSig boxed(Signature type) {
         return type instanceof Signature.BaseTypeSig base
-                ? Signature.ClassTypeSig.of(Bytecode.wrapperOf(ClassDesc.ofDescriptor(base.signatureString())))
+                ? Signature.ClassTypeSig.of(ClassTypes.wrapperOf(ClassDesc.ofDescriptor(base.signatureString())))
                 : (Signature.RefTypeSig) type;
     }
 
@@ -76,7 +91,7 @@ final class SourceText {
     private static Optional<ClassDesc> primitiveOf(ClassDesc wrapper) {
         return Stream.of(ConstantDescs.CD_boolean, ConstantDescs.CD_char, ConstantDescs.CD_byte, ConstantDescs.CD_short,
                         ConstantDescs.CD_int, ConstantDescs.CD_long, ConstantDescs.CD_float, ConstantDescs.CD_double)
-                .filter(primitive -> wrapper.equals(Bytecode.wrapperOf(primitive))).findFirst();
+                .filter(primitive -> wrapper.equals(ClassTypes.wrapperOf(primitive))).findFirst();
     }
 
     private static Optional<String> primitive(String text, ClassDesc type) {

@@ -52,7 +52,7 @@ public final class SourceContent {
         return classes;
     }
 
-    /** Generated classes and the module declaration of Jolt have none. */
+    /** The module declaration of Jolt has none. */
     private static Optional<String> sourceOf(ClassModel type) {
         return type.findAttribute(Attributes.sourceFile()).map(attribute -> attribute.sourceFile().stringValue());
     }

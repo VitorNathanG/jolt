@@ -1,27 +1,24 @@
 package jolt.compile;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Stream;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
-import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
 import jolt.source.CompilerFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 
-/** Compiles the tests of a module as an addition to it, and the sources that are generated to run them. */
+/** Compiles the tests of a module as an addition to it. */
 public final class TestCompiler {
     private final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
     private final Path frameworkJar;
@@ -63,33 +60,8 @@ public final class TestCompiler {
             boolean compiled = compiler.getTask(null, recorder, diagnostics, options, null,
                     tests.sources().stream().map(SourceFile::toFileObject).toList()).call();
             if (!compiled) return ModuleCompiler.errorsIn(diagnostics, module, Object::toString);
-            return ModuleCompiler.misnamedErrors(tests, recorder.written, outputDirectory);
+            return ModuleCompiler.misnamedErrors(module, recorder.written, outputDirectory);
         }
-    }
-
-    /** Compiles sources by the binary names of their classes on a class path, which knows no exports. Returns the errors. */
-    public List<String> compileGenerated(String module, Map<String, String> sources, Path outputDirectory,
-                                         Collection<Path> classPath) throws IOException {
-        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-        try (var files = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
-            Files.createDirectories(outputDirectory);
-            files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(outputDirectory));
-            files.setLocationFromPaths(StandardLocation.CLASS_PATH, Stream.of(classPath.stream(),
-                    Stream.of(frameworkJar), libraries.stream()).flatMap(part -> part).toList());
-            List<GeneratedSource> units = sources.entrySet().stream()
-                    .map(source -> new GeneratedSource(source.getKey(), source.getValue())).toList();
-            boolean compiled = compiler.getTask(null, new CompilerFiles(files), diagnostics,
-                    List.of("-nowarn", "-proc:none", "--add-modules", String.join(",", ModuleDeclarations.JDK_MODULES)), null,
-                    units).call();
-            return compiled ? List.of() : ModuleCompiler.errorsIn(diagnostics, module, Object::toString);
-        }
-    }
-
-    /** Writes classes by their binary names to a directory. */
-    public static void write(Map<String, byte[]> classes, Path outputDirectory) throws IOException {
-        for (String name : classes.keySet())
-            Files.createDirectories(CompiledClasses.fileOf(name, outputDirectory).getParent());
-        ModuleCompiler.write(classes, outputDirectory);
     }
 
     /** Assigns every source to one module. The standard files only know those that are in the path of the module. */
@@ -106,16 +78,5 @@ public final class TestCompiler {
             return location == StandardLocation.PATCH_MODULE_PATH
                     ? super.getLocationForModule(location, module) : super.getLocationForModule(location, file);
         }
-    }
-
-    private static final class GeneratedSource extends SimpleJavaFileObject {
-        private final String text;
-
-        GeneratedSource(String binaryName, String text) {
-            super(URI.create("generated:///" + binaryName.replace('.', '/') + Kind.SOURCE.extension), Kind.SOURCE);
-            this.text = text;
-        }
-
-        @Override public CharSequence getCharContent(boolean ignoreEncodingErrors) { return text; }
     }
 }

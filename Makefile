@@ -30,8 +30,7 @@ PACKAGE_EDGES := \
   jolt.library:jolt.source \
   jolt.launch:jolt.config jolt.launch:jolt.http jolt.launch:jolt.lifecycle jolt.launch:jolt.spi jolt.launch:jolt.web jolt.launch:jolt.web.runtime \
   jolt.launch:jolt.web.spi \
-  jolt.release:jolt.compile jolt.release:jolt.launch jolt.release:jolt.library jolt.release:jolt.model jolt.release:jolt.source \
-  jolt.release:jolt.spi \
+  jolt.release:jolt.compile jolt.release:jolt.library jolt.release:jolt.model jolt.release:jolt.source \
   jolt.reload:jolt.compile jolt.reload:jolt.config jolt.reload:jolt.library jolt.reload:jolt.lifecycle jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
   jolt.reload:jolt.spi \
   jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \

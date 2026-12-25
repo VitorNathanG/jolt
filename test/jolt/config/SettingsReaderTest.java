@@ -175,7 +175,7 @@ class SettingsReaderTest {
         failure.setStackTrace(new StackTraceElement[] {
                 new StackTraceElement(null, "java.base", "25", "java.util.Objects", "requireNonNull", "Objects.java", 1),
                 new StackTraceElement("jolt.spi.Setting", "of", "Setting.java", 2),
-                new StackTraceElement("app.JoltModuleBootstrap", "construct0", null, -1),
+                new StackTraceElement("app.JoltModuleBootstrap", "construct0", "JoltModuleBootstrap.java", 9),
                 new StackTraceElement("app.A", "<init>", "A.java", 12),
                 new StackTraceElement("app.B", "run", "B.java", 13)});
         return failure;

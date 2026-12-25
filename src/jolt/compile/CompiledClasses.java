@@ -15,7 +15,8 @@ import java.util.stream.Stream;
 /** Naming and discovery for compiled class files. */
 public final class CompiledClasses {
     private static final String SUFFIX = ".class";
-    private static final String DECLARATION = "module-info" + SUFFIX;
+    static final String DECLARATION_NAME = "module-info";
+    private static final String DECLARATION = DECLARATION_NAME + SUFFIX;
 
     private CompiledClasses() {}
 

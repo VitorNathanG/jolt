@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 import jolt.model.ModuleModel;
 import jolt.model.ObjectGraph;
 import jolt.model.TestModel;
-import jolt.wiring.JavaText;
+import jolt.source.JavaText;
 
 /** Writes the source that creates the objects for the tests of one class and calls the tests. */
 final class RunnerSource {
@@ -180,7 +180,7 @@ final class RunnerSource {
             }
             case TestModel.Content.FromFile(TestModel.CaseFile file, String element, String codec) -> {
                 line(depth, cases + "() -> jolt.test.CaseFile.<" + element + ">read(" + JavaText.literal(file.resource())
-                        + ", (jolt.json.JsonCodec<java.util.List<" + element + ">>) (jolt.json.JsonCodec) " + codec + ".INSTANCE), "
+                        + ", (jolt.json.JsonCodec<java.util.List<" + element + ">>) (jolt.json.JsonCodec) " + codec + "), "
                         + value + " -> {");
                 line(depth + 1, typed);
                 writeBody(test.method(), argument, chain, depth + 1);

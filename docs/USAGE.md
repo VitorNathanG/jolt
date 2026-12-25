@@ -108,9 +108,8 @@ source, before it compiles anything. This has some limits:
 - A variable that is named like a package can be mistaken for it: with a variable
   `state`, `state.Store` counts if the package `state` has a source `Store.java`. If
   this causes a cycle, rename the variable or write `this.state.Store`.
-- The generated class `JoltModuleBootstrap` has no source, so a qualified name of it,
-  or a static import from it, does not count in another module. The sources of its own
-  module cannot name it either, because it is generated after they are compiled.
+- The class `JoltModuleBootstrap` is generated after the sources of its module are compiled, so
+  these cannot name it. A qualified name of it, or a static import from it, does not count in another module.
 - A qualified name stops counting when the source of its type is renamed or removed.
   The compiler then reports the name as an error of the module that uses it.
 
@@ -236,12 +235,18 @@ No reference is possible to some interfaces, and Jolt reports the reason as a
 compilation error:
 
 - sealed interfaces and those that declare `finalize()`;
+- interfaces with a method that Jolt cannot write in Java: one with a parameter, result or exception of a type to which the package of the
+  module has no access or that is missing, with a name that Java does not allow, or a `clone()` with another checked exception than
+  `CloneNotSupportedException`;
+- interfaces that inherit a method from several others without a result that fits all of them;
+- interfaces that extend a generic one with a type argument that makes two of its methods equal in class files, such as
+  `put(T)` and `put(List<Integer>)` with a list for `T`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
   variables in them, and a type variable in place of the interface;
 - interfaces to which the package of the module has no access, also as type arguments.
   Another module must export their package, and a module with a declaration must also
   read that module, unless the source names a nested type through a class that inherits
-  it. The types in their methods do not need this.
+  it.
 
 ### Direct parameters
 
@@ -263,8 +268,8 @@ public final class Orders {
   and all modules that depend on it are recreated too, and so on for the objects that
   others use directly. The log names the modules that were recreated only for this
   reason.
-- The implementation is selected as for a reference. The interface can be sealed
-  or declare `finalize()`. The other restrictions remain.
+- The implementation is selected as for a reference. The interface can be sealed,
+  declare `finalize()` and have any methods. The other restrictions remain.
 - `@Direct` is an error on a class, whose object is always passed itself, and on a
   list.
 
@@ -957,8 +962,8 @@ less. The whole text is in memory. Several threads can use a codec at the same t
 | `Optional<X>`, only as the type of a component | the value, or no member |
 
 Any other type is an error of the compilation at the parameter or route, which names the component that has it. A record can contain
-itself only in a `List`, a `Map` or an `Optional`. Type arguments can have at most 20 levels and
-1000 parts, and a module can convert at most 10,000 different records.
+itself only in a `List`, a `Map` or an `Optional`. A record, its type arguments and
+enums must be accessible from the package of the module. Type arguments can have at most 20 levels and 1000 parts, and a module can convert at most 10,000 different records.
 
 When a codec reads:
 
@@ -1419,6 +1424,11 @@ If the application uses [libraries](#libraries), the build also writes copies of
   replaces damaged ones, but deletes none, because an earlier JAR can still use them. To remove old ones, delete the directory
   when no application uses it, and build again.
 
+The build also writes the source of the generated classes to a directory beside the JAR, for `app.jar` to `app-source`. It is only
+for people: the application does not read it, and the next build replaces it, but keeps files with names that Jolt does not generate. If the target is in the source root of the application, the build
+writes none, because it would become a part of the application. If the source cannot be written, the build says so and still writes the JAR.
+Jolt never reads Java files below a directory with the name `jolt-generated-source`, which it uses for its own.
+
 At its start, the application reads its [configuration](#configuration) and creates all objects. It
 then serves its routes on the configured address and port. If a value is invalid, an object
 cannot be created, or two modules have the same route, the process prints the error, closes the objects that exist, and
@@ -1450,7 +1460,7 @@ These limits apply to a release:
 
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it accepts
   connections only from its own machine.
-- An application can have roughly 20,000 objects, and a module 10,000.
+- An application can have roughly 40,000 objects, and a module 10,000.
 - The JAR contains only classes. Other files in the source root, except `libraries.txt`, are ignored.
 
 ## Validate The Repository

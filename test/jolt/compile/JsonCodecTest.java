@@ -66,7 +66,10 @@ class JsonCodecTest {
                 LocalDate date, Color color, List<Point> points, Map<String, List<Integer>> groups, JsonValue any,
                 Optional<Point> point, Page<Point> page, Page<Optional<String>> note, int aNameWithSixteenOrMoreCharacters) {}
             public record Point(int x, int y) {}
-            public record Page<T>(T value) {}
+            public record Page<T>(T value) {
+                /** Is more specific for a page with an Optional, but not the constructor of the components. */
+                @SuppressWarnings("unchecked") public Page(Optional<String> other) { this((T) (Object) "wrong"); }
+            }
             public enum Color { RED, dark_blue { @Override public String toString() { return "other"; } } }
             """;
     /** The members of a text for it, in the order of the components. */
@@ -469,18 +472,18 @@ class JsonCodecTest {
         assertMistake("line 1, column 1: the values are not allowed", () -> codec.read(object(members)));
     }
 
-    /** Other languages can use characters in names that Java does not allow. */
+    /** Other languages can use characters in names that Java does not allow, so that no source can call the accessor. */
     @Test
-    void namesInALibraryCanHaveAlmostAnyCharacter() throws Exception {
+    void componentWithANameThatJavaDoesNotAllowIsAnError() throws Exception {
         Library library = new LibraryBuilder(directory, "flags").source("base/Flags.java", "package base; public record Flags("
                 + "boolean activeQ, int aXb, java.util.Optional<String> aNameThatIsLongQ) {}").install(directory.resolve("libraries"));
         libraries = List.of(renamed(library.jar(), Map.of("activeQ", "active?", "aXb", "a,b", "LongQ", "Long?")));
-        JsonCodec<Object> codec = codec("base.Flags", "");
-        List<String> members = List.of("\"active?\":true", "\"a,b\":7", "\"aNameThatIsLong?\":\"x\"");
 
-        for (String text : List.of(object(members), withSpace(object(members)), object(members.reversed())))
-            assertEquals(object(members), codec.write(codec.read(text)));
-        assertMistake("line 1, column 9: the member active? is missing", () -> codec.read("{\"a,b\":7}"));
+        List<String> errors = compile("@Service public static class Flags { public Flags(JsonCodec<base.Flags> codec) {} }").errors();
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("base.Flags cannot be converted from and to JSON: Java does not allow the name of its"
+                + " component active?"), errors::toString);
     }
 
     /** A copy of the JAR in which other names of the same length replace those in its classes. */
@@ -618,6 +621,7 @@ class JsonCodecTest {
             "JsonObject              | jolt.json.JsonObject cannot be converted from and to JSON: use jolt.json.JsonValue",
             "Page                    | web.Web$Page cannot be converted from and to JSON: a generic record needs type arguments",
             "Hidden                  | web.Web$Hidden cannot be converted from and to JSON: it must be accessible from the generated classes of the module",
+            "Id<Hidden>              | web.Web$Id<web.Web$Hidden> cannot be converted from and to JSON: its type arguments must be accessible from the generated classes of the module",
             "Bad                     | float, the type of the component x of web.Web$Bad, cannot be converted from and to JSON: " + POSSIBLE,
             "Page<List<Bad>>         | float, the type of the component x of web.Web$Bad, cannot be converted from and to JSON: " + POSSIBLE,
             "Node                    | web.Web$Left, the type of the component left of web.Web$Right, cannot be converted from and to JSON: a value would need another one without an end, unless it is in an Optional, a List or a Map",
@@ -640,6 +644,7 @@ class JsonCodecTest {
                 public record Left(Right right) {}
                 public record Right(Left left) {}
                 private record Hidden(int x) {}
+                public record Id<T>(long value) {}
                 public record Growing<T>(Optional<Growing<List<T>>> next) {}
                 public record Two<T>(Optional<Two<List<T>>> a, Optional<Two<Map<String, T>>> b) {}
                 public record Hiding<T>(Optional<Hiding<List<? extends T>>> next) {}

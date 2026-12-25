@@ -46,7 +46,7 @@ final class LibraryCopies {
         return new LibraryCopies(directory, copies);
     }
 
-    private static String withoutSuffix(Path file) {
+    static String withoutSuffix(Path file) {
         String name = file.getFileName().toString();
         return name.endsWith(SUFFIX) ? name.substring(0, name.length() - SUFFIX.length()) : name;
     }

@@ -43,7 +43,7 @@ sealed interface Declaration {
     }
 
     private Optional<java.lang.classfile.Annotation> find(Class<? extends Annotation> type) {
-        ClassDesc name = Bytecode.typeOf(type);
+        ClassDesc name = ClassTypes.typeOf(type);
         return annotations().stream().filter(annotation -> annotation.classSymbol().equals(name)).findFirst();
     }
 }
@@ -97,6 +97,13 @@ final class CompiledClass implements Declaration {
     }
 
     Optional<CompiledClass> enclosing() { return enclosing; }
+
+    /** The simple names of the classes that it declares as members. */
+    List<String> memberTypes() {
+        return file.findAttribute(Attributes.innerClasses()).stream().flatMap(attribute -> attribute.classes().stream())
+                .filter(entry -> entry.outerClass().filter(outer -> outer.asInternalName().equals(file.thisClass().asInternalName())).isPresent())
+                .flatMap(entry -> entry.innerName().stream()).map(name -> name.stringValue()).toList();
+    }
 
     boolean isInterface() { return has(ClassFile.ACC_INTERFACE); }
     boolean isAbstract() { return has(ClassFile.ACC_ABSTRACT); }
@@ -223,7 +230,7 @@ record CompiledMethod(CompiledClass owner, MethodModel file, int index, int coun
 
     /** Whether a parameter that a source declares has the annotation. */
     boolean hasOnParameter(Class<? extends Annotation> type) {
-        ClassDesc name = Bytecode.typeOf(type);
+        ClassDesc name = ClassTypes.typeOf(type);
         return file.findAttribute(Attributes.runtimeInvisibleParameterAnnotations()).stream()
                 .flatMap(attribute -> attribute.parameterAnnotations().stream()).flatMap(List::stream)
                 .anyMatch(annotation -> annotation.classSymbol().equals(name));

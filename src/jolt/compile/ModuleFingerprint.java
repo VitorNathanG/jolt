@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Digests of a module's compiled classes and declaration, by binary class name, without the parts that can change while
@@ -57,6 +58,17 @@ public record ModuleFingerprint(Map<String, String> classDigests) {
             digests.put(CompiledClasses.binaryName(outputDirectory, classFile),
                     sha256(withoutReplaceableParts(Files.readAllBytes(classFile))));
         return new ModuleFingerprint(digests);
+    }
+
+    /** Whether the classes with accepted names are the same and have equal digests, without regard to the module declaration. */
+    boolean hasSameClasses(ModuleFingerprint other, Predicate<String> accepted) {
+        return classesWith(accepted).equals(other.classesWith(accepted));
+    }
+
+    private Map<String, String> classesWith(Predicate<String> accepted) {
+        Map<String, String> classes = new HashMap<>(classDigests);
+        classes.keySet().removeIf(name -> name.equals(CompiledClasses.DECLARATION_NAME) || !accepted.test(name));
+        return classes;
     }
 
     private static byte[] withoutReplaceableParts(byte[] classFile) {

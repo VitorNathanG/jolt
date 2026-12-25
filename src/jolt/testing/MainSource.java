@@ -6,7 +6,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import jolt.model.TestModel;
 import jolt.test.TestRun;
-import jolt.wiring.JavaText;
+import jolt.source.JavaText;
 
 /** Writes the main class of all tests, and the class of each module that it calls. */
 final class MainSource {

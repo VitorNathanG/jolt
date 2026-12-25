@@ -3,6 +3,7 @@ package jolt.wiring;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,10 +17,10 @@ import jolt.source.SourceModule;
 public final class TestWiring {
     public sealed interface Result {
         /**
-         * The classes with tests by name, whether they depend on something that Jolt cannot see, and the generated class files
+         * The classes with tests by name, whether they depend on something that Jolt cannot see, and the generated sources
          * by the binary names of their classes.
          */
-        record Found(List<TestModel> tests, boolean needEveryRun, Map<String, byte[]> codecs) implements Result {}
+        record Found(List<TestModel> tests, boolean needEveryRun, Map<String, String> codecs) implements Result {}
 
         record Rejected(List<ModuleWiring.Error> errors) implements Result {}
     }
@@ -41,13 +42,13 @@ public final class TestWiring {
             Set<String> sources = classes.ownClasses().stream().map(CompiledClass::sourceFile).collect(Collectors.toSet());
             PositionReader positions = new PositionReader(new DeclarationPlaces(tests, sources));
             ModuleErrors errors = new ModuleErrors(positions);
-            GeneratedClasses codecs = new GeneratedClasses();
+            Map<String, String> codecs = new HashMap<>();
             TestReader reader = new TestReader(tests.name(), classes, positions, errors, caseFiles, codecs);
             List<TestModel> found = reader.read();
-            return errors.isEmpty() ? new Result.Found(found, reader.needsEveryRun(), codecs.byName())
+            return errors.isEmpty() ? new Result.Found(found, reader.needsEveryRun(), codecs)
                     // Test classes can lead to the same error in a superclass that they share.
                     : new Result.Rejected(errors.all().stream().distinct().toList());
-        } catch (ClassFinder.MissingClassException | GeneratedClasses.LimitException e) {
+        } catch (ClassFinder.MissingClassException | GeneratedSource.LimitException e) {
             return rejected(e.getMessage());
         } catch (DeclarationPlaces.UnreadableException e) {
             return rejected("Jolt cannot read the compiled tests: " + e.getMessage());

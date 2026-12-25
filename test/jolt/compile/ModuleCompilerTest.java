@@ -193,6 +193,23 @@ class ModuleCompilerTest {
     }
 
     @Test
+    void missingClassInAMethodOfAnInjectedInterfaceNeedsDirect() throws Exception {
+        Library library = new LibraryBuilder(directory, "base")
+                .source("base/Gone.java", "package base; public class Gone {}")
+                .source("base/Api.java", "package base; public interface Api { Gone find(); }")
+                .without("base/Gone.class").install(directory.resolve("libraries"));
+        String source = "package state; @jolt.api.Service public class Store { public Store(%sbase.Api api) {} }";
+
+        List<String> errors = compile(directory.resolve("out"), List.of(library.jar()), new SourceFile(source(), source.formatted("")));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("Store.java:1: error: cannot find the class base.Gone, which base.Api needs; add its library or use @Direct"),
+                errors::toString);
+        assertEquals(List.of(), compile(directory.resolve("direct"), List.of(library.jar()),
+                new SourceFile(source(), source.formatted("@jolt.api.Direct "))));
+    }
+
+    @Test
     void typeOfALibraryCanUseAModuleOfTheJdkThatTheModuleDoesNotRequire() throws Exception {
         Library library = new LibraryBuilder(directory, "base").source("base/Wrapper.java", """
                 package base;

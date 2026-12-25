@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.Set;
 import java.util.stream.Stream;
+import javax.lang.model.SourceVersion;
 import jolt.json.JsonValue;
 
 /** Reads the types that generated code converts from and to JSON, with the components of all records in them. */
@@ -49,7 +50,7 @@ final class JsonTypeReader {
     private static final int LARGEST_NESTING = 20;
     private static final int MOST_PARTS = 1000;
     private static final int MOST_RECORDS = 10_000;
-    private static final ClassDesc VALUE = Bytecode.typeOf(JsonValue.class);
+    private static final ClassDesc VALUE = ClassTypes.typeOf(JsonValue.class);
 
     private final ClassFinder classes;
     private final TypeRules rules;
@@ -149,7 +150,12 @@ final class JsonTypeReader {
         if (!found.isEnum() && !found.isRecord()) throw use.unsupported(type, POSSIBLE);
         if (!rules.isAccessible(found))
             throw use.unsupported(type, "it must be accessible from the generated classes of the module");
+        if (!rules.isAccessible(declared, use.user()))
+            throw use.unsupported(type, "its type arguments must be accessible from the generated classes of the module");
         if (found.isEnum()) return new JsonType.OfEnum(found.type());
+        for (CompiledComponent component : found.components())
+            if (!SourceVersion.isName(component.name()))
+                throw use.unsupported(type, "Java does not allow the name of its component " + component.name());
 
         List<TypeParam> variables = found.signature().typeParameters();
         if (variables.size() != arguments.size()) throw use.unsupported(type, "a generic record needs type arguments");

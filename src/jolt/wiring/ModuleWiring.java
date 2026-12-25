@@ -16,14 +16,14 @@ import jolt.source.DeclarationPlaces;
 import jolt.source.SourceModule;
 import jolt.web.Controller;
 
-/** Finds the objects of compiled modules, and generates the classes that create and connect them. */
+/** Finds the objects of compiled modules, and generates the source that creates and connects them. */
 public final class ModuleWiring {
     /** Why a module cannot be used. The position is in one of its sources, if one of them has the cause. */
     public record Error(String message, Optional<Position> position) {}
 
     public sealed interface Result {
-        /** The objects, and the generated class files by the binary names of their classes. */
-        record Generated(ModuleModel model, Map<String, byte[]> classes) implements Result {}
+        /** The objects, and the generated sources by the binary names of their classes. */
+        record Generated(ModuleModel model, Map<String, String> sources) implements Result {}
 
         record Rejected(List<Error> errors) implements Result {}
     }
@@ -46,7 +46,7 @@ public final class ModuleWiring {
             new DeclarationReader(errors).validate(module.name(), files, dependencies);
             return errors.isEmpty() ? read(module, new ClassFinder(module.name(), files, dependencies, platform))
                     : new Result.Rejected(errors.all());
-        } catch (ClassFinder.MissingClassException | GeneratedClasses.LimitException e) {
+        } catch (ClassFinder.MissingClassException | GeneratedSource.LimitException e) {
             return rejected(e.getMessage());
         } catch (DeclarationPlaces.UnreadableException e) {
             return rejected("Jolt cannot read the compiled classes: " + e.getMessage());
@@ -83,8 +83,8 @@ public final class ModuleWiring {
         List<BeanModel> orderedBeans = new BeanOrderer(errors).order(beans);
         if (!errors.isEmpty()) return new Result.Rejected(errors.all());
         BootstrapGenerator generator =
-                new BootstrapGenerator(module.name(), configurations, resources, orderedBeans, controllers, json.records());
-        return new Result.Generated(generator.model(), generator.generate(wiring).byName());
+                new BootstrapGenerator(module.name(), classes, configurations, resources, orderedBeans, controllers, json.records());
+        return new Result.Generated(generator.model(), generator.generate(wiring));
     }
 
     private static void rejectReservedNames(String module, List<CompiledClass> classes, ModuleErrors errors) {

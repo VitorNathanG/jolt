@@ -9,8 +9,8 @@ import java.util.stream.Stream;
  * calls are written as in a source of the same package.
  */
 public record TestModel(String packageName, Group tests) {
-    /** The simple names of generated classes that read JSON files for tests begin with this. */
-    public static final String CODEC = "JoltTestJson";
+    /** The simple name of the generated class in each package that reads JSON files for tests. */
+    public static final String CODECS = "JoltTestJson";
 
     /**
      * The tests of one class.

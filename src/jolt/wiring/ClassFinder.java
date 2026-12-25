@@ -69,6 +69,12 @@ final class ClassFinder {
         });
     }
 
+    /** Whether a module of the application has the class. */
+    boolean contains(String packageName, String simpleName) {
+        String name = packageName + "." + simpleName;
+        return own.containsKey(name) || inDependencies(name, packageName).isPresent();
+    }
+
     /** The user is the name of the class that needs the type. */
     CompiledClass find(ClassDesc type, String user) {
         String name = TypeRules.binaryNameOf(type);

@@ -1,6 +1,6 @@
 package jolt.wiring;
 
-/** What the generated class of a module contains to create its objects. */
+/** What the generated source of a module contains to create its objects. */
 public enum Wiring {
     /** Declarations for a container, with references whose targets a reload can change. */
     DEVELOPMENT,

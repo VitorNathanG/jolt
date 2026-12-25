@@ -19,6 +19,7 @@ import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
 import jolt.library.LibraryRepository;
+import jolt.source.SourceFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,7 +115,7 @@ class ReleaseBuildTest {
         build(target.toString());
         assertEquals(List.of(first, second).stream().map(library -> "base-1.0-" + library.checksum().substring(0, 12) + ".jar")
                 .sorted().toList(), filesIn(copies));
-        assertEquals(List.of("app-libraries", "app.jar"), filesIn(target.getParent()));
+        assertEquals(List.of("app-libraries", "app-source", "app.jar"), filesIn(target.getParent()));
     }
 
     private Library library(String text, String file) throws IOException {
@@ -180,7 +181,43 @@ class ReleaseBuildTest {
 
         assertEquals(-1, Files.mismatch(target, root.resolve("state/app.jar")));
         assertEquals(List.of("Store.java", "app.jar"), filesIn(root.resolve("state")));
+        assertEquals(List.of("did not write the generated source to " + root.resolve("state/app-source")
+                + ", because the source root of the application is there"), notes);
         assertFalse(Files.exists(directory.resolve("missing")));
+    }
+
+    /** An interrupted build leaves its working directory. */
+    @Test
+    void generatedSourceInTheRootIsNoSourceOfTheApplication() throws Exception {
+        write("state/Store.java", STORE);
+        write(".jolt-release-1/module-0/" + SourceFile.GENERATED + "/state/JoltModuleBootstrap.java", "package state; class JoltModuleBootstrap {}");
+
+        build(target.toString());
+
+        assertTrue(Files.size(target) > 1_000);
+    }
+
+    @Test
+    void generatedSourceIsNotWrittenIntoTheRootThroughALink() throws Exception {
+        write("state/Store.java", STORE);
+        Files.createSymbolicLink(target.resolveSibling("app-source"), root);
+
+        build(target.toString());
+
+        assertEquals(List.of("state"), filesIn(root));
+    }
+
+    @Test
+    void fileInPlaceOfTheGeneratedSourceStays() throws Exception {
+        write("state/Store.java", STORE);
+        Path file = Files.writeString(target.resolveSibling("app-source"), "own").toRealPath();
+
+        build(target.toString());
+
+        assertEquals("own", Files.readString(file));
+        assertTrue(Files.size(target) > 1_000);
+        assertEquals(1, notes.size(), notes::toString);
+        assertTrue(notes.getFirst().startsWith("did not write all of the generated source to " + file + ": "), notes::toString);
     }
 
     @Test
@@ -221,7 +258,28 @@ class ReleaseBuildTest {
         assertFalse(Files.isSymbolicLink(link));
         assertTrue(Files.size(link) > 1_000);
         assertEquals("previous", Files.readString(target));
-        assertEquals(List.of("app.jar", "link.jar"), filesIn(target.getParent()));
+        assertEquals(List.of("app.jar", "link-source", "link.jar"), filesIn(target.getParent()));
+    }
+
+    /** Everything else that is in the directory belongs to someone else. */
+    @Test
+    void generatedSourceBesideTheTargetIsThatOfTheLastBuild() throws Exception {
+        write("state/Store.java", STORE);
+        write("web/Page.java", "package web;\n@jolt.api.Service public class Page { public Page(state.Store store) {} }\n");
+        build(target.toString());
+        Path source = target.resolveSibling("app-source");
+        assertTrue(Files.readString(source.resolve("web/JoltModuleBootstrap.java")).contains("return new Page((Store) dependency0);"));
+        Files.writeString(source.resolve("web/notes.txt"), "kept");
+        Files.writeString(source.resolve("jolt/application/Module0.java"), "earlier");
+        Files.delete(root.resolve("web/Page.java"));
+        Files.delete(root.resolve("web"));
+
+        build(target.toString());
+
+        assertEquals(List.of("notes.txt"), filesIn(source.resolve("web")));
+        assertEquals(List.of("JoltModuleBootstrap.java"), filesIn(source.resolve("state")));
+        assertEquals(List.of("Main.java"), filesIn(source.resolve("jolt/application")));
+        assertTrue(Files.readString(source.resolve("jolt/application/Main.java")).contains("state.JoltModuleBootstrap.create0("));
     }
 
     @Test

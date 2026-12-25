@@ -412,7 +412,10 @@ public final class ReloadEngine<V> {
                 .toList();
         Path output = Directories.recreate(stagingRoot.resolve(module + "-" + System.nanoTime()));
         long phase = System.nanoTime();
-        ModuleCompiler.CompilationResult compilation = compiler.compile(candidate.module(module), output, dependencies);
+        boolean compatible = staged.entrySet().stream().allMatch(entry -> hasEqualFingerprint(entry.getKey(), entry.getValue(), current));
+        ModuleCompiler.CompilationResult compilation = compiler.compile(candidate.module(module), output, dependencies,
+                compatible && hasSameDependencies(module, current, candidate)
+                        ? Optional.ofNullable(current.layers().compiledOf(module)) : Optional.empty());
         profile.compiledSince(phase);
         if (!compilation.errors().isEmpty()) {
             compilation.errors().forEach(log);
@@ -422,6 +425,16 @@ public final class ReloadEngine<V> {
         staged.put(module, new CompiledModule(output, ModuleFingerprint.of(output), modelIn(compilation)));
         profile.fingerprintedSince(phase);
         return true;
+    }
+
+    private static <V> boolean hasEqualFingerprint(String module, CompiledModule staged, ActiveState<V> current) {
+        CompiledModule running = current.layers().compiledOf(module);
+        return running != null && running.fingerprint().equals(staged.fingerprint());
+    }
+
+    private static <V> boolean hasSameDependencies(String module, ActiveState<V> current, ApplicationGraph candidate) {
+        return current.graph().names().contains(module)
+                && current.graph().dependenciesOf(module).equals(candidate.dependenciesOf(module));
     }
 
     private void applyTierOne(Candidate<V> attempt, List<String> changed, Map<String, CompiledModule> staged,

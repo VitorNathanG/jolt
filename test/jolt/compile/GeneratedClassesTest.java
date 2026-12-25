@@ -5,14 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.lang.classfile.Attributes;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassModel;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import jolt.model.ModuleModel;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -36,33 +40,83 @@ class GeneratedClassesTest {
     @TempDir
     private Path directory;
 
-    @Test
-    void referenceForwardsEachNameAndDescriptorOnce() throws Exception {
-        assertEquals(List.of(), compile(Form.DEVELOPMENT, "out", """
+    /** A class in another file cannot implement these. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Port       | Port { Hidden use(); }                        | use of an injected interface uses web.Web.Hidden, which must be accessible from
+            Port       | Port { void use(Hidden[] items); }            | use of an injected interface uses web.Web.Hidden, which must be accessible from
+            Port       | Port { <T extends Hidden> void use(T item); } | use of an injected interface uses web.Web.Hidden, which must be accessible from
+            Port       | Port { <T extends Runnable & Hidden> void use(T item); } | use of an injected interface has a type variable whose bounds must be accessible
+            Port       | Port { Object clone() throws Exception; }     | clone of an injected interface declares a checked exception other than CloneNotSupportedException
+            Port       | Port extends Both<List<String>> {}            | put of an injected interface has two declarations that its type arguments make equal
+            Port       | Port extends Lower<List<String>> {}           | put of an injected interface has two declarations that its type arguments make equal
+            Port<Long> | Port<I extends Number & Comparable<I>> extends HasId<I> { I id(); } | id of an injected interface has no declaration whose result fits all others
+            """)
+    void interfaceThatNoSourceCanImplementNeedsDirect(String type, String declaration, String error) throws Exception {
+        String source = """
+                package web;
+                import java.util.List;
+                @jolt.api.Service public class Web {
+                    private interface Hidden {} interface Upper<T> { void put(T item); }
+                    interface Both<T> { void put(T item); void put(List<Integer> items); }
+                    interface Middle<T> extends Upper<T> { void put(List<Integer> items); }
+                    interface Lower<T> extends Middle<T> {}
+                    interface HasId<I extends Comparable<I>> { I id(); }
+                    interface %s
+                    public Web(%s%s port) {}
+                }
+                """;
+
+        List<String> errors = compile(Form.DEVELOPMENT, "out", source.formatted(declaration, "", type));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("Web.java:10: error: the method " + error), errors::toString);
+        assertEquals(List.of(), compile(Form.DEVELOPMENT, "direct", source.formatted(declaration, "@jolt.api.Direct ", type)));
+    }
+
+    /** People can read what runs. The directory cannot be a package, so that no class of an application is in it. */
+    @ParameterizedTest
+    @EnumSource(Form.class)
+    void sourceIsBesideTheClassesThatAreCompiledFromIt(Form form) throws Exception {
+        assertEquals(List.of(), compile(form, "out",
+                "package web;\n@jolt.api.Service public class Web { public Web(jolt.json.JsonCodec<String> texts) {} }"));
+
+        Path output = directory.resolve("out");
+        Path source = ModuleCompiler.sourceIn(output).resolve("web/JoltModuleBootstrap.java");
+        assertTrue(Files.readString(source).contains("return new Web(JoltJson0.INSTANCE);"));
+        assertTrue(Files.isRegularFile(output.resolve("web/JoltModuleBootstrap$JoltJson0.class")));
+        try (var files = Files.list(output)) {
+            assertEquals(Set.of("jolt-generated-source", "module-info.class", "web"),
+                    files.map(file -> file.getFileName().toString()).collect(Collectors.toSet()));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "return 1 | return 2 | true",
+            "int size | long size | false",
+            "set(String text) | set(Integer text) | false"})
+    void earlierClassesAreUsedOnlyIfTheCompilerWouldSeeTheSame(String before, String after, boolean used) throws Exception {
+        String source = """
                 package web;
                 @jolt.api.Service public class Web {
-                    interface Base<T> { Object same(); void put(T value); String toString(); }
-                    public interface Port<T> extends Base<T> {
-                        String same();
-                        boolean equals(Object other);
-                        int hashCode();
-                        default long add(long first, int second) { return first + second; }
-                        private void hidden() {}
-                        static void helper() {}
-                    }
-                    public Web(Port<java.util.List<String>> port) {}
+                    public int size() { return 1; }
+                    public Web() {}
+                    void set(String text) {}
                 }
-                """));
+                """;
+        assertEquals(List.of(), compile(Form.DEVELOPMENT, "first", source));
+        Path earlier = directory.resolve("first");
+        Path generated = earlier.resolve("web/JoltModuleBootstrap.class");
+        ModuleFingerprint fingerprint = ModuleFingerprint.of(earlier);
+        // Only a copy has this content.
+        Files.writeString(generated, "copied");
 
-        ClassModel reference = ClassFile.of().parse(directory.resolve("out/web/JoltModuleBootstrap$JoltReference0.class"));
+        assertEquals(List.of(), Form.DEVELOPMENT.compiler().compile(module(source.replace(before, after)), directory.resolve("second"),
+                List.of(), Optional.of(new CompiledModule(earlier, fingerprint, new ModuleModel("web", List.of())))).errors());
 
-        assertEquals(List.of("add(JI)J", "put(Ljava/lang/Object;)V", "same()Ljava/lang/Object;",
-                        "same()Ljava/lang/String;", "toString()Ljava/lang/String;"),
-                reference.methods().stream()
-                        .map(method -> method.methodName().stringValue() + method.methodType().stringValue())
-                        .filter(method -> !method.startsWith("<init>")).toList());
-        assertEquals("Ljava/lang/Object;Lweb/Web$Port<Ljava/util/List<Ljava/lang/String;>;>;",
-                reference.findAttribute(Attributes.signature()).orElseThrow().signature().stringValue());
+        assertEquals(used, Files.readString(directory.resolve("second/web/JoltModuleBootstrap.class"), StandardCharsets.ISO_8859_1)
+                .equals("copied"));
     }
 
     @Test
@@ -153,12 +207,37 @@ class GeneratedClassesTest {
         assertTrue(errors.getFirst().contains("web.JoltModuleBootstrap has no class file with its name"), errors::toString);
     }
 
-    /** Class files name every type with its package, unlike sources, in which this type hides the package. */
+    /**
+     * In a source, a type can hide a package or a type of Java, and a variable a package. Of two types with the same name, the
+     * generated source can import only one, and its variables settings and routes hide a package of the others.
+     */
     @ParameterizedTest
     @EnumSource(Form.class)
-    void typeCanHaveTheNameOfAPackage(Form form) throws Exception {
-        assertEquals(List.of(), compile(form, "out",
-                "package web;\n@jolt.api.Service public class Web { public Web(Runnable task) {} }\nclass java {}"));
+    void namesOfTheApplicationDoNotHideOthers(Form form) throws Exception {
+        List<SourceFile> sources = Stream.of(
+                "package web; class java {}", "package web; class Override {}", "package web; class Object {}", "package web; class List {}",
+                "package other; public enum State { ON }", "package settings; public enum State { ON }", "package other; public enum Mode { ON }", "package other; public enum CONSTANTS { ON }", "package other; public enum Kind { ON }", "package routes; public enum Mode { ON }",
+                "package web; @jolt.api.Config(\"conf\") public record Conf(other.State first, settings.State second) {}",
+                "package web; import java.util.Map; public interface Port { enum Kind { OFF } void set(other.Kind kind); <Web extends Number & Runnable> Web use(Web item, Map<Web, other.State> all); }",
+                """
+                package web;
+                import java.util.List;
+                import jolt.web.*;
+                @Controller public class Web {
+                    public Web(Conf conf, @jolt.api.Direct Runnable task, Port port, jolt.json.JsonCodec<List<other.CONSTANTS>> constants) {}
+                    @Get("/") public HttpResponse<List<String>> get(@QueryValue("a") other.Mode a, @QueryValue("b") routes.Mode b) { return null; }
+                }
+                """).map(this::file).toList();
+
+        assertEquals(List.of(), form.compiler().compile(new SourceModule("web", sources, Set.of()), directory.resolve("out"), List.of())
+                .errors());
+    }
+
+    /** A public type needs a file with its name. */
+    private SourceFile file(String text) {
+        Matcher type = Pattern.compile("package (\\w+);.*?(?:class|enum|record|interface) (\\w+)", Pattern.DOTALL).matcher(text);
+        assertTrue(type.find());
+        return new SourceFile(directory.resolve(type.group(1) + "/" + type.group(2) + ".java"), text);
     }
 
     /** The virtual machine allows 255 arguments, one of which is the new object. */
@@ -189,8 +268,10 @@ class GeneratedClassesTest {
     }
 
     private List<String> compile(Form form, String output, String source) throws URISyntaxException {
-        SourceModule module = new SourceModule("web",
-                List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
-        return form.compiler().compile(module, directory.resolve(output), List.of()).errors();
+        return form.compiler().compile(module(source), directory.resolve(output), List.of()).errors();
+    }
+
+    private SourceModule module(String source) {
+        return new SourceModule("web", List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
     }
 }

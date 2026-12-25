@@ -52,9 +52,9 @@ import jolt.web.spi.RouteSource;
 
 /** Reads and validates the routes of the controllers of a module. */
 final class RouteReader {
-    private static final ClassDesc REQUEST = Bytecode.typeOf(HttpRequest.class);
-    private static final ClassDesc RESPONSE = Bytecode.typeOf(HttpResponse.class);
-    private static final ClassDesc ROUTE_SOURCE = Bytecode.typeOf(RouteSource.class);
+    private static final ClassDesc REQUEST = ClassTypes.typeOf(HttpRequest.class);
+    private static final ClassDesc RESPONSE = ClassTypes.typeOf(HttpResponse.class);
+    private static final ClassDesc ROUTE_SOURCE = ClassTypes.typeOf(RouteSource.class);
     private static final List<RouteAnnotation> ROUTES = List.of(
             new RouteAnnotation("GET", Get.class),
             new RouteAnnotation("POST", Post.class),
@@ -233,7 +233,7 @@ final class RouteReader {
         if (!isAccessible(type.get()))
             return error(parameter, "the enum of a path value must be accessible from the generated module bootstrap");
         if (parameter.has(Default.class)) return error(parameter, "a path value cannot have a default");
-        return Optional.of(new ParameterModel.OfValue(RequestValue.Source.PATH, name, type.get(), parameter.erasure(),
+        return Optional.of(new ParameterModel.OfValue(RequestValue.Source.PATH, name, type.get(), parameter.type(),
                 Optional.empty()));
     }
 
@@ -260,7 +260,7 @@ final class RouteReader {
         Optional<String> problem = defaultText.flatMap(text -> type.problemWithDefault(name, text));
         if (problem.isPresent())
             return error(parameter, "the default of " + source.describe(name) + " " + problem.get());
-        return Optional.of(new ParameterModel.OfValue(source, name, type, parameter.erasure(), defaultText));
+        return Optional.of(new ParameterModel.OfValue(source, name, type, parameter.type(), defaultText));
     }
 
     /** The type of a parameter that a text can have. A client must not choose files, so a Path cannot. */
@@ -283,7 +283,7 @@ final class RouteReader {
                 return error(parameter, "@Body types must be accessible from the generated module bootstrap");
             else conversion = Optional.of(new BodyConversion.ByCodec(consumes, TypeRules.bodyTypeOf(type)));
         }
-        return conversion.map(found -> new ParameterModel.OfBody(parameter.erasure(), found));
+        return conversion.map(found -> new ParameterModel.OfBody(parameter.type(), found));
     }
 
     /** Is empty after reporting why no code can be generated. */

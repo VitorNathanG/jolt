@@ -23,7 +23,7 @@ sealed interface JsonType {
     default JsonType boxed() { return this; }
 
     record Basic(BasicJson basic, ClassDesc type) implements JsonType {
-        @Override public JsonType boxed() { return type.isPrimitive() ? new Basic(basic, Bytecode.wrapperOf(type)) : this; }
+        @Override public JsonType boxed() { return type.isPrimitive() ? new Basic(basic, ClassTypes.wrapperOf(type)) : this; }
     }
 
     record OfEnum(ClassDesc type) implements JsonType {}
@@ -45,7 +45,7 @@ sealed interface JsonType {
     }
 
     record OfOptional(JsonType value) implements JsonType {
-        static final ClassDesc TYPE = Bytecode.typeOf(Optional.class);
+        static final ClassDesc TYPE = ClassTypes.typeOf(Optional.class);
 
         @Override public ClassDesc type() { return TYPE; }
     }
@@ -63,13 +63,13 @@ enum BasicJson {
     INT("intValue", "integer", ConstantDescs.CD_int, ConstantDescs.CD_long),
     LONG("longValue", "integer", ConstantDescs.CD_long, ConstantDescs.CD_long),
     DOUBLE("doubleValue", "number", ConstantDescs.CD_double, ConstantDescs.CD_double),
-    DECIMAL("decimal", "decimal", Bytecode.typeOf(BigDecimal.class), Bytecode.typeOf(BigDecimal.class)),
-    UNIQUE_ID("uuid", "text", Bytecode.typeOf(UUID.class), ConstantDescs.CD_Object),
-    ADDRESS("uri", "text", Bytecode.typeOf(URI.class), ConstantDescs.CD_Object),
-    DURATION("duration", "text", Bytecode.typeOf(Duration.class), ConstantDescs.CD_Object),
-    INSTANT("instant", "text", Bytecode.typeOf(Instant.class), ConstantDescs.CD_Object),
-    DATE("date", "text", Bytecode.typeOf(LocalDate.class), ConstantDescs.CD_Object),
-    VALUE("value", "value", Bytecode.typeOf(JsonValue.class), Bytecode.typeOf(JsonValue.class));
+    DECIMAL("decimal", "decimal", ClassTypes.typeOf(BigDecimal.class), ClassTypes.typeOf(BigDecimal.class)),
+    UNIQUE_ID("uuid", "text", ClassTypes.typeOf(UUID.class), ConstantDescs.CD_Object),
+    ADDRESS("uri", "text", ClassTypes.typeOf(URI.class), ConstantDescs.CD_Object),
+    DURATION("duration", "text", ClassTypes.typeOf(Duration.class), ConstantDescs.CD_Object),
+    INSTANT("instant", "text", ClassTypes.typeOf(Instant.class), ConstantDescs.CD_Object),
+    DATE("date", "text", ClassTypes.typeOf(LocalDate.class), ConstantDescs.CD_Object),
+    VALUE("value", "value", ClassTypes.typeOf(JsonValue.class), ClassTypes.typeOf(JsonValue.class));
 
     private static final Map<ClassDesc, BasicJson> WRAPPERS = Map.of(ConstantDescs.CD_Boolean, BOOLEAN,
             ConstantDescs.CD_Integer, INT, ConstantDescs.CD_Long, LONG, ConstantDescs.CD_Double, DOUBLE);

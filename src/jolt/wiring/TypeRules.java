@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.lang.model.SourceVersion;
 import jolt.cache.Cache;
 import jolt.source.ReservedPackages;
 
@@ -32,7 +33,9 @@ final class TypeRules {
         static Argument unbounded(String boundOfVariable) { return new Argument("?", upperBound(boundOfVariable), true); }
     }
 
-    private static final ClassDesc CACHE = Bytecode.typeOf(Cache.class);
+    private static final Set<ClassDesc> ARRAY_INTERFACES =
+            Set.of(ClassTypes.typeOf(Cloneable.class), ClassTypes.typeOf(java.io.Serializable.class));
+    private static final ClassDesc CACHE = ClassTypes.typeOf(Cache.class);
 
     private final String generatedPackage;
     private final ClassFinder classes;
@@ -155,7 +158,7 @@ final class TypeRules {
     }
 
     /**
-     * Whether the modifiers allow the use, and the virtual machine does not hide the package. It does not enforce the
+     * Whether a source can name the type, the modifiers allow the use, and the virtual machine does not hide the package. It does not enforce the
      * exports of application modules, which the compiler checks where a source names a type.
      */
     boolean isAccessible(CompiledClass type) {
@@ -163,7 +166,8 @@ final class TypeRules {
             CompiledClass checked = current.get();
             if (checked.isPrivate() || !checked.isPublic() && !checked.packageName().equals(generatedPackage)) return false;
         }
-        return !PlatformClasses.isHidden(type);
+        // Other languages can use names that Java does not allow.
+        return SourceVersion.isName(type.qualifiedName()) && !PlatformClasses.isHidden(type);
     }
 
     boolean isInterface(ClassDesc type, String user) {
@@ -187,6 +191,8 @@ final class TypeRules {
 
     boolean isSubtype(ClassDesc type, ClassDesc supertype, String user) {
         if (type.equals(supertype) || supertype.equals(ConstantDescs.CD_Object)) return true;
+        if (type.isArray()) return ARRAY_INTERFACES.contains(supertype)
+                || supertype.isArray() && !type.componentType().isPrimitive() && isSubtype(type.componentType(), supertype.componentType(), user);
         if (!type.isClassOrInterface()) return false;
         CompiledClass declared = classes.find(type, user);
         return declared.supertypes().stream()

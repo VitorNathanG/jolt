@@ -1,4 +1,4 @@
-package jolt.wiring;
+package jolt.source;
 
 import java.util.stream.Collectors;
 
@@ -11,7 +11,7 @@ public final class JavaText {
         return text.chars().mapToObj(character -> escaped((char) character)).collect(Collectors.joining("", "\"", "\""));
     }
 
-    static String literal(char character) { return "'" + escaped(character) + "'"; }
+    public static String literal(char character) { return "'" + escaped(character) + "'"; }
 
     private static String escaped(char character) {
         return switch (character) {

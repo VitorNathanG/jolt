@@ -87,6 +87,21 @@ class DevLoopTest {
         }
     }
 
+    /** The work directory of the loop is then in the source root, with the source that Jolt generates. */
+    @Test
+    void loopCanRunInItsSourceRoot() throws Exception {
+        Path store = directory.resolve("state/Store.java");
+        Files.createDirectories(store.getParent());
+        Files.writeString(store, STORE.formatted(""));
+        try (JavaProcess process = run(List.of(), List.of("."))) {
+            process.await("sources match the running application");
+
+            Files.writeString(store, STORE.formatted("int edited = 1;"));
+
+            process.await("tier 2: changes in [state]");
+        }
+    }
+
     @Test
     void fatalErrorDuringTheStartEndsTheProcessWithoutClosing() throws Exception {
         Path root = directory.resolve("source");

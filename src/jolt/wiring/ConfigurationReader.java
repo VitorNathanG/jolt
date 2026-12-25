@@ -35,10 +35,10 @@ final class ConfigurationReader {
             "os", "path", "stderr", "stdin", "stdout", "sun", "user");
     static final String MISPLACED_DEFAULT = "@Default needs a record with @Config or a query, header or cookie value of a route";
     private static final String FRAMEWORK_VARIABLES = "JOLT_";
-    private static final ClassDesc OPTIONAL = Bytecode.typeOf(Optional.class);
+    private static final ClassDesc OPTIONAL = ClassTypes.typeOf(Optional.class);
     private static final Map<ClassDesc, Basic> OBJECTS = Map.of(ConstantDescs.CD_String, Basic.STRING,
-            Bytecode.typeOf(Duration.class), Basic.DURATION, Bytecode.typeOf(Path.class), Basic.PATH,
-            Bytecode.typeOf(URI.class), Basic.URI, Bytecode.typeOf(UUID.class), Basic.UUID);
+            ClassTypes.typeOf(Duration.class), Basic.DURATION, ClassTypes.typeOf(Path.class), Basic.PATH,
+            ClassTypes.typeOf(URI.class), Basic.URI, ClassTypes.typeOf(UUID.class), Basic.UUID);
     private static final Map<ClassDesc, Basic> PRIMITIVES = Map.of(ConstantDescs.CD_boolean, Basic.BOOLEAN,
             ConstantDescs.CD_int, Basic.INT, ConstantDescs.CD_long, Basic.LONG, ConstantDescs.CD_double, Basic.DOUBLE);
     private static final Map<ClassDesc, Basic> WRAPPERS = Map.of(ConstantDescs.CD_Boolean, Basic.BOOLEAN,
@@ -84,7 +84,7 @@ final class ConfigurationReader {
             return Optional.of("a configuration record must be accessible from the generated module bootstrap");
         if (type.isGeneric()) return Optional.of("a configuration record must not be generic");
         if (type.components().isEmpty()) return Optional.of("a configuration record must have at least one component");
-        if (rules.isSubtype(type.type(), Bytecode.typeOf(RouteSource.class), type.binaryName()))
+        if (rules.isSubtype(type.type(), ClassTypes.typeOf(RouteSource.class), type.binaryName()))
             return Optional.of("a configuration record cannot implement " + RouteSource.class.getName());
         return rules.problemWithSupertypes(type)
                 .or(() -> problemWithPrefix(type.textOf(Config.class).orElseThrow()));
@@ -122,7 +122,7 @@ final class ConfigurationReader {
             return error(component, "an Optional cannot have a default");
         Optional<String> problem = defaultText.flatMap(text -> type.problemWithDefault(component.name(), text));
         if (problem.isPresent()) return error(component, "the default of " + key + " " + problem.get());
-        return Optional.of(new ComponentModel(component.name(), type, component.erasure(), defaultText,
+        return Optional.of(new ComponentModel(component.name(), type, component.type(), defaultText,
                 new SettingModel(key, variable, positions.nameOf(component))));
     }
 

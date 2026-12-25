@@ -1,26 +1,16 @@
 package jolt.wiring;
 
-import java.lang.classfile.ClassBuilder;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.CodeBuilder;
-import java.lang.classfile.Label;
-import java.lang.classfile.TypeKind;
-import java.lang.classfile.instruction.SwitchCase;
-import java.lang.constant.ClassDesc;
-import java.lang.constant.ConstantDescs;
-import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
-import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import jolt.json.JsonCodec;
 import jolt.json.JsonException;
 import jolt.json.JsonInput;
@@ -28,593 +18,404 @@ import jolt.json.JsonMembers;
 import jolt.json.JsonOutput;
 import jolt.json.JsonRecord;
 import jolt.json.JsonWriteException;
+import jolt.source.JavaText;
 
 /**
- * Generates a class for each record, enum, List, Map and Optional, and for each type that a codec is asked for. It is a codec, and has
- * static methods to read and write its type, which the classes of other types call directly.
+ * Generates a nested class for each record, enum, List, Map and Optional, and for each type that a codec is asked for. It is a codec,
+ * and has static methods to read and write its type, which the classes of other types call directly.
  *
  * <p>A record is read by comparing the start of each expected member as a whole. From the first difference on, a general loop reads the
  * members in any order.
  */
 final class JsonGenerator {
-    private static final ClassDesc IN = Bytecode.typeOf(JsonInput.class);
-    private static final ClassDesc OUT = Bytecode.typeOf(JsonOutput.class);
-    private static final ClassDesc CODEC = Bytecode.typeOf(JsonCodec.class);
-    private static final ClassDesc MEMBERS = Bytecode.typeOf(JsonMembers.class);
-    private static final ClassDesc RECORD = Bytecode.typeOf(JsonRecord.class);
-    private static final ClassDesc MISTAKE = Bytecode.typeOf(JsonException.class);
-    private static final ClassDesc FAILURE = Bytecode.typeOf(JsonWriteException.class);
-    private static final ClassDesc REJECTION = Bytecode.typeOf(RuntimeException.class);
-    private static final ClassDesc ITERATOR = Bytecode.typeOf(Iterator.class);
-    private static final ClassDesc ENTRY = Bytecode.typeOf(Map.Entry.class);
-    private static final ClassDesc LINKED_MAP = Bytecode.typeOf(LinkedHashMap.class);
-    private static final ClassDesc ENUM = Bytecode.typeOf(Enum.class);
-    private static final ClassDesc OPTIONAL = JsonType.OfOptional.TYPE;
-    private static final ClassDesc OBJECT = ConstantDescs.CD_Object;
-    private static final ClassDesc OBJECTS = OBJECT.arrayType();
-    private static final ClassDesc INT = ConstantDescs.CD_int;
-    private static final ClassDesc LONG = ConstantDescs.CD_long;
-    private static final ClassDesc BOOLEAN = ConstantDescs.CD_boolean;
-    private static final ClassDesc VOID = ConstantDescs.CD_void;
     /**
      * A larger record is read into an array, and written by several methods. The virtual machine does not compile methods with more than
      * 8000 bytes, and many local variables or arguments would use much of the stack in nested records.
      */
     private static final int MOST_LOCAL_COMPONENTS = 32;
 
-    private final String prefix;
+    private final GeneratedSource source;
     private final Map<JsonType.OfRecord, List<JsonComponent>> records;
-    private final GeneratedClasses classes;
-    private final Map<JsonType, ClassDesc> generated = new HashMap<>();
+    private final Map<JsonType, String> generated = new HashMap<>();
     private final Deque<JsonType> pending = new ArrayDeque<>();
 
-    /** The names of the classes start with the prefix. Gets the components of all records that the types contain. */
-    JsonGenerator(String prefix, Map<JsonType.OfRecord, List<JsonComponent>> records, GeneratedClasses classes) {
-        this.prefix = prefix;
+    /** Gets the components of all records that the types contain. */
+    JsonGenerator(Map<JsonType.OfRecord, List<JsonComponent>> records, GeneratedSource source) {
         this.records = records;
-        this.classes = classes;
+        this.source = source;
     }
 
-    /** Puts the codec for the type on the stack. */
-    void loadCodec(CodeBuilder code, JsonType type) {
-        ClassDesc codec = classOf(type);
-        code.getstatic(codec, "INSTANCE", codec);
-    }
+    /** An expression with the codec for the type. */
+    String codec(JsonType type) { return classOf(type) + ".INSTANCE"; }
 
-    /** Adds the classes of all codecs that were loaded, and those that they need. */
+    /** Adds the classes of all codecs that were used, and those that they need. */
     void addClasses() {
         while (!pending.isEmpty()) add(pending.remove());
     }
 
     /** The class of the codec for the type. The classes have their numbers in the order of their first use. */
-    ClassDesc classOf(JsonType type) {
-        ClassDesc known = generated.get(type);
+    private String classOf(JsonType type) {
+        String known = generated.get(type);
         if (known != null) return known;
-        ClassDesc added = ClassDesc.of(prefix + generated.size());
+        String added = "JoltJson" + generated.size();
         generated.put(type, added);
         pending.add(type);
         return added;
     }
 
+    private String nameOf(Class<?> type) { return source.nameOf(type); }
+
+    /** The type of a value, with its type arguments. */
+    private String nameOf(JsonType type) {
+        return switch (type) {
+            case JsonType.Basic _, JsonType.OfEnum _ -> source.nameOf(type.type());
+            case JsonType.OfRecord record -> source.nameOf(record.typeSignature());
+            case JsonType.OfList(JsonType element) -> nameOf(List.class) + "<" + nameOf(element) + ">";
+            case JsonType.OfMap(JsonType value) -> nameOf(Map.class) + "<" + nameOf(String.class) + ", " + nameOf(value) + ">";
+            case JsonType.OfOptional(JsonType value) -> source.nameOf(JsonType.OfOptional.TYPE) + "<" + nameOf(value) + ">";
+        };
+    }
+
     private void add(JsonType type) {
-        ClassDesc self = classOf(type);
-        ClassDesc values = type.type();
-        classes.add(TypeRules.binaryNameOf(self), builder -> {
-            builder.withFlags(ClassFile.ACC_FINAL | ClassFile.ACC_SUPER)
-                    .withSuperclass(CODEC)
-                    .withField("INSTANCE", self, ClassFile.ACC_STATIC | ClassFile.ACC_FINAL)
-                    .withMethodBody(ConstantDescs.INIT_NAME, ConstantDescs.MTD_void, ClassFile.ACC_PRIVATE, code -> code
-                            .aload(0).invokespecial(CODEC, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void).return_())
-                    .withMethodBody("readValue", MethodTypeDesc.of(OBJECT, IN), ClassFile.ACC_PROTECTED, code -> {
-                        read(code, type, 1);
-                        code.areturn();
-                    })
-                    .withMethodBody("writeValue", MethodTypeDesc.of(VOID, OUT, OBJECT), ClassFile.ACC_PROTECTED, code -> {
-                        code.aload(1).aload(2).checkcast(values);
-                        write(code, type);
-                        code.return_();
-                    });
-            switch (type) {
-                case JsonType.Basic _ -> addInitializer(builder, self, _ -> {});
-                case JsonType.OfEnum _ -> addEnum(builder, self, values);
-                case JsonType.OfList(JsonType element) -> addList(builder, self, element);
-                case JsonType.OfMap(JsonType value) -> addMap(builder, self, value);
-                case JsonType.OfOptional(JsonType value) -> addOptional(builder, self, value);
-                case JsonType.OfRecord record -> addRecord(builder, self, values, records.get(record));
-            }
-        });
-    }
-
-    private static void addInitializer(ClassBuilder builder, ClassDesc self, Consumer<CodeBuilder> others) {
-        builder.withMethodBody(ConstantDescs.CLASS_INIT_NAME, ConstantDescs.MTD_void, ClassFile.ACC_STATIC, code -> {
-            code.new_(self).dup().invokespecial(self, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void)
-                    .putstatic(self, "INSTANCE", self);
-            others.accept(code);
-            code.return_();
-        });
-    }
-
-    /** Local variable 0 has the input. */
-    private static void addReader(ClassBuilder builder, ClassDesc values, Consumer<CodeBuilder> content) {
-        builder.withMethodBody("read", MethodTypeDesc.of(values, IN), ClassFile.ACC_STATIC, content);
-    }
-
-    /** Local variable 0 has the output, and 1 the value. The content does not return. */
-    private static void addWriter(ClassBuilder builder, ClassDesc values, String name, Consumer<CodeBuilder> content) {
-        builder.withMethodBody(name, MethodTypeDesc.of(VOID, OUT, values), ClassFile.ACC_STATIC, code -> {
-            content.accept(code);
-            code.return_();
-        });
-    }
-
-    /** Puts a value on the stack that is read from the input in the local variable. */
-    private void read(CodeBuilder code, JsonType type, int input) {
-        code.aload(input);
-        if (type instanceof JsonType.Basic(BasicJson basic, ClassDesc values)) {
-            code.invokevirtual(IN, basic.reader, MethodTypeDesc.of(basic.read));
-            if (!values.equals(basic.read)) Bytecode.box(code, basic.read);
-        } else code.invokestatic(classOf(type), "read", MethodTypeDesc.of(type.type(), IN));
-    }
-
-    /** Writes the value on the stack to the output below it. */
-    private void write(CodeBuilder code, JsonType type) {
-        if (type instanceof JsonType.Basic(BasicJson basic, ClassDesc values)) {
-            if (!values.equals(basic.read)) {
-                required(code);
-                Bytecode.cast(code, basic.read);
-            }
-            if (basic == BasicJson.INT) code.i2l();
-            code.invokevirtual(OUT, basic.writer, MethodTypeDesc.of(VOID, basic.written));
-        } else code.invokestatic(classOf(type), "write", MethodTypeDesc.of(VOID, OUT, type.type()));
-    }
-
-    private static void required(CodeBuilder code) { code.invokestatic(OUT, "required", MethodTypeDesc.of(OBJECT, OBJECT)); }
-
-    private static void addEnum(ClassBuilder builder, ClassDesc self, ClassDesc values) {
-        builder.withField("CONSTANTS", ConstantDescs.CD_Map, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL);
-        addInitializer(builder, self, code -> code
-                .invokestatic(values, "values", MethodTypeDesc.of(values.arrayType()))
-                .invokestatic(IN, "constants", MethodTypeDesc.of(ConstantDescs.CD_Map, ENUM.arrayType()))
-                .putstatic(self, "CONSTANTS", ConstantDescs.CD_Map));
-        addReader(builder, values, code -> code.aload(0).getstatic(self, "CONSTANTS", ConstantDescs.CD_Map)
-                .invokevirtual(IN, "constant", MethodTypeDesc.of(ENUM, ConstantDescs.CD_Map)).checkcast(values).areturn());
-        addWriter(builder, values, "write", code -> code.aload(0).aload(1)
-                .invokevirtual(OUT, "constant", MethodTypeDesc.of(VOID, ENUM)));
-    }
-
-    private void addOptional(ClassBuilder builder, ClassDesc self, JsonType value) {
-        addInitializer(builder, self, _ -> {});
-        addReader(builder, OPTIONAL, code -> {
-            Label present = code.newLabel();
-            code.aload(0).invokevirtual(IN, "passedNull", MethodTypeDesc.of(BOOLEAN)).ifeq(present);
-            loadEmpty(code);
-            code.areturn().labelBinding(present);
-            read(code, value, 0);
-            code.invokestatic(OPTIONAL, "of", MethodTypeDesc.of(OPTIONAL, OBJECT)).areturn();
-        });
-        // Only a present value is written.
-        addWriter(builder, OPTIONAL, "write", code -> {
-            code.aload(0).aload(1).invokevirtual(OPTIONAL, "get", MethodTypeDesc.of(OBJECT)).checkcast(value.type());
-            write(code, value);
-        });
-    }
-
-    private static void loadEmpty(CodeBuilder code) { code.invokestatic(OPTIONAL, "empty", MethodTypeDesc.of(OPTIONAL)); }
-
-    private void addList(ClassBuilder builder, ClassDesc self, JsonType element) {
-        addInitializer(builder, self, _ -> {});
-        addReader(builder, ConstantDescs.CD_List, code -> readElements(code, element));
-        addWriter(builder, ConstantDescs.CD_List, "write", code -> {
-            int start = 2;
-            int iterator = 3;
-            int index = 4;
-            requireValue(code);
-            code.aload(0).invokevirtual(OUT, "open", MethodTypeDesc.of(INT)).istore(start)
-                    .aload(1).invokeinterface(ConstantDescs.CD_List, "iterator", MethodTypeDesc.of(ITERATOR)).astore(iterator)
-                    .iconst_0().istore(index);
-            Label next = code.newBoundLabel();
-            Label done = code.newLabel();
-            hasNext(code, iterator, done);
-            code.aload(0).invokevirtual(OUT, "element", ConstantDescs.MTD_void)
-                    .aload(0).aload(iterator).invokeinterface(ITERATOR, "next", MethodTypeDesc.of(OBJECT)).checkcast(element.type());
-            write(code, element);
-            code.iinc(index, 1).goto_(next);
-            handle(code, next, FAILURE, () -> code.iload(index)
-                    .invokestatic(OUT, "atElement", MethodTypeDesc.of(FAILURE, FAILURE, INT)));
-            code.labelBinding(done).aload(0).iload(start).invokevirtual(OUT, "closeArray", MethodTypeDesc.of(VOID, INT));
-        });
-    }
-
-    /** The first two elements need no array, because most lists are short. */
-    private void readElements(CodeBuilder code, JsonType element) {
-        // The index of the element that is being read, or -1 between two of them.
-        int index = 1;
-        int elements = 2;
-        int size = 3;
-        int[] first = {4, 5};
-        code.aload(0).invokevirtual(IN, "openArray", ConstantDescs.MTD_void).iconst_m1().istore(index);
-        Label start = code.newBoundLabel();
-        for (int count = 0; count < first.length; count++) {
-            Label hasElement = code.newLabel();
-            code.aload(0).loadConstant(count).invokevirtual(IN, "hasElement", MethodTypeDesc.of(BOOLEAN, INT)).ifne(hasElement);
-            for (int earlier = 0; earlier < count; earlier++) code.aload(first[earlier]);
-            code.invokestatic(ConstantDescs.CD_List, "of",
-                            MethodTypeDesc.of(ConstantDescs.CD_List, Collections.nCopies(count, OBJECT)), true)
-                    .areturn().labelBinding(hasElement).loadConstant(count).istore(index);
-            read(code, element, 0);
-            code.astore(first[count]).iconst_m1().istore(index);
-        }
-        code.loadConstant(8).anewarray(OBJECT).astore(elements).loadConstant(first.length).istore(size);
-        for (int count = 0; count < first.length; count++)
-            code.aload(elements).loadConstant(count).aload(first[count]).aastore();
-        Label next = code.newBoundLabel();
-        Label done = code.newLabel();
-        Label hasRoom = code.newLabel();
-        code.aload(0).iload(size).invokevirtual(IN, "hasElement", MethodTypeDesc.of(BOOLEAN, INT)).ifeq(done)
-                .iload(size).istore(index)
-                .iload(size).aload(elements).arraylength().if_icmplt(hasRoom)
-                .aload(elements).invokestatic(IN, "grown", MethodTypeDesc.of(OBJECTS, OBJECTS)).astore(elements)
-                .labelBinding(hasRoom).aload(elements).iload(size);
-        read(code, element, 0);
-        code.aastore().iinc(size, 1).iconst_m1().istore(index).goto_(next);
-        handle(code, start, MISTAKE, () -> code.iload(index)
-                .invokestatic(IN, "atElement", MethodTypeDesc.of(MISTAKE, MISTAKE, INT)));
-        code.labelBinding(done).aload(elements).iload(size)
-                .invokestatic(IN, "list", MethodTypeDesc.of(ConstantDescs.CD_List, OBJECTS, INT)).areturn();
-    }
-
-    private void addMap(ClassBuilder builder, ClassDesc self, JsonType value) {
-        addInitializer(builder, self, _ -> {});
-        addReader(builder, ConstantDescs.CD_Map, code -> readEntries(code, value));
-        addWriter(builder, ConstantDescs.CD_Map, "write", code -> {
-            int start = 2;
-            int iterator = 3;
-            int entry = 4;
-            requireValue(code);
-            code.aload(0).invokevirtual(OUT, "open", MethodTypeDesc.of(INT)).istore(start)
-                    .aload(1).invokeinterface(ConstantDescs.CD_Map, "entrySet", MethodTypeDesc.of(ConstantDescs.CD_Set))
-                    .invokeinterface(ConstantDescs.CD_Set, "iterator", MethodTypeDesc.of(ITERATOR)).astore(iterator);
-            Label next = code.newBoundLabel();
-            Label done = code.newLabel();
-            hasNext(code, iterator, done);
-            code.aload(iterator).invokeinterface(ITERATOR, "next", MethodTypeDesc.of(OBJECT)).checkcast(ENTRY).astore(entry)
-                    .aload(0).aload(entry).invokeinterface(ENTRY, "getKey", MethodTypeDesc.of(OBJECT))
-                    .checkcast(ConstantDescs.CD_String)
-                    .invokevirtual(OUT, "name", MethodTypeDesc.of(VOID, ConstantDescs.CD_String))
-                    .aload(0).aload(entry).invokeinterface(ENTRY, "getValue", MethodTypeDesc.of(OBJECT)).checkcast(value.type());
-            write(code, value);
-            code.goto_(next);
-            handle(code, next, FAILURE, () -> code.invokestatic(OUT, "atMember", MethodTypeDesc.of(FAILURE, FAILURE)));
-            code.labelBinding(done).aload(0).iload(start).invokevirtual(OUT, "closeObject", MethodTypeDesc.of(VOID, INT));
-        });
-    }
-
-    private void readEntries(CodeBuilder code, JsonType value) {
-        int entries = 1;
-        // Negative unless a value is being read.
-        int member = 2;
-        code.aload(0).invokevirtual(IN, "openObject", MethodTypeDesc.of(INT)).pop()
-                .new_(LINKED_MAP).dup().invokespecial(LINKED_MAP, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void).astore(entries)
-                .iconst_m1().istore(member);
-        Label next = code.newBoundLabel();
-        Label done = code.newLabel();
-        code.aload(0).aload(entries).invokevirtual(IN, "hasMember", MethodTypeDesc.of(BOOLEAN, ConstantDescs.CD_Map)).ifeq(done)
-                .aload(entries).aload(0).aload(entries)
-                .invokevirtual(IN, "name", MethodTypeDesc.of(ConstantDescs.CD_String, ConstantDescs.CD_Map))
-                .iconst_0().istore(member);
-        read(code, value, 0);
-        code.invokevirtual(LINKED_MAP, "put", MethodTypeDesc.of(OBJECT, OBJECT, OBJECT)).pop()
-                .iconst_m1().istore(member).goto_(next);
-        handle(code, next, MISTAKE, () -> code.iload(member)
-                .invokestatic(IN, "atMember", MethodTypeDesc.of(MISTAKE, MISTAKE, INT)));
-        code.labelBinding(done).aload(entries)
-                .invokestatic(Bytecode.typeOf(Collections.class), "unmodifiableMap", MethodTypeDesc.of(ConstantDescs.CD_Map, ConstantDescs.CD_Map)).areturn();
-    }
-
-    private static void requireValue(CodeBuilder code) {
-        code.aload(1);
-        required(code);
-        code.pop();
-    }
-
-    private static void hasNext(CodeBuilder code, int iterator, Label done) {
-        code.aload(iterator).invokeinterface(ITERATOR, "hasNext", MethodTypeDesc.of(BOOLEAN)).ifeq(done);
-    }
-
-    /** Throws what the content makes of an exception from the instructions since the label. No path reaches this place. */
-    private static void handle(CodeBuilder code, Label from, ClassDesc exception, Runnable content) {
-        Label handler = code.newBoundLabel();
-        code.exceptionCatch(from, handler, handler, exception);
-        content.run();
-        code.athrow();
-    }
-
-    private void addRecord(ClassBuilder builder, ClassDesc self, ClassDesc values, List<JsonComponent> components) {
-        builder.withField("RECORD", RECORD, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL);
-        String names = components.stream().map(component -> component.name() + (component.isOptional() ? JsonRecord.OPTIONAL : ""))
-                .collect(Collectors.joining(JsonRecord.SEPARATOR));
-        addInitializer(builder, self, code -> code.new_(RECORD).dup().loadConstant(names)
-                .invokespecial(RECORD, ConstantDescs.INIT_NAME, MethodTypeDesc.of(VOID, ConstantDescs.CD_String))
-                .putstatic(self, "RECORD", RECORD));
-        RecordCode record = new RecordCode(self, values, components);
-        if (components.size() <= MOST_LOCAL_COMPONENTS) addReader(builder, values, record::readIntoVariables);
-        else {
-            addReader(builder, values, record::readIntoArray);
-            builder.withMethodBody("readMember", MethodTypeDesc.of(OBJECT, IN, INT),
-                            ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, record::readMember)
-                    .withMethodBody("create", MethodTypeDesc.of(values, OBJECTS), ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
-                            record::createFromArray);
-        }
+        String self = classOf(type);
+        String values = nameOf(type);
         List<String> parts = new ArrayList<>();
-        for (int from = 0; from < components.size(); from += MOST_LOCAL_COMPONENTS) {
-            int first = from;
-            int end = Math.min(from + MOST_LOCAL_COMPONENTS, components.size());
-            String name = "writeFrom" + from;
-            parts.add(name);
-            addWriter(builder, values, name, code -> record.writeMembers(code, first, end));
+        parts.add("static final " + self + " INSTANCE = new " + self + "();");
+        parts.add("""
+                %6$s protected %1$s readValue(%2$s input) { return %3$s; }
+                %6$s protected void writeValue(%4$s output, %1$s value) { %5$s; }"""
+                .formatted(values, nameOf(JsonInput.class), read(type), nameOf(JsonOutput.class), write(type, "value"),
+                        source.overrideAnnotation()));
+        switch (type) {
+            case JsonType.Basic _ -> {}
+            case JsonType.OfEnum _ -> addEnum(parts, values);
+            case JsonType.OfList(JsonType element) -> addList(parts, values, element);
+            case JsonType.OfMap(JsonType value) -> addMap(parts, values, value);
+            case JsonType.OfOptional(JsonType value) -> addOptional(parts, values, value);
+            case JsonType.OfRecord record -> new RecordSource(record, values).add(parts);
         }
-        addWriter(builder, values, "write", code -> {
-            requireValue(code);
-            code.aload(0).invokevirtual(OUT, "open", MethodTypeDesc.of(INT)).istore(2);
-            for (String part : parts) code.aload(0).aload(1).invokestatic(self, part, MethodTypeDesc.of(VOID, OUT, values));
-            code.aload(0).iload(2).invokevirtual(OUT, "closeObject", MethodTypeDesc.of(VOID, INT));
-        });
+        source.add("static final class " + self + " extends " + nameOf(JsonCodec.class) + "<" + values + "> {\n"
+                + parts.stream().map(part -> GeneratedSource.indented(1, part)).collect(Collectors.joining("\n\n")) + "\n}");
+    }
+
+    private void addReader(List<String> parts, String values, String content) {
+        parts.add("static " + values + " read(" + nameOf(JsonInput.class) + " input) {\n" + GeneratedSource.indented(1, content) + "\n}");
+    }
+
+    private void addWriter(List<String> parts, String values, String name, String content) {
+        parts.add("static void " + name + "(" + nameOf(JsonOutput.class) + " output, " + values + " value) {\n"
+                + GeneratedSource.indented(1, content) + "\n}");
+    }
+
+    /** An expression that reads a value. */
+    private String read(JsonType type) {
+        return type instanceof JsonType.Basic(BasicJson basic, var _) ? "input." + basic.reader + "()" : classOf(type) + ".read(input)";
+    }
+
+    /** A call that writes the value of the expression. */
+    private String write(JsonType type, String value) {
+        if (!(type instanceof JsonType.Basic(BasicJson basic, var values))) return classOf(type) + ".write(output, " + value + ")";
+        return "output." + basic.writer + "("
+                + (values.equals(basic.read) ? value : nameOf(JsonOutput.class) + ".required(" + value + ")") + ")";
+    }
+
+    private void addEnum(List<String> parts, String values) {
+        parts.add(1, "private static final " + nameOf(Map.class) + "<" + nameOf(String.class) + ", " + values + "> CONSTANTS = "
+                + nameOf(JsonInput.class) + ".constants(" + values + ".values());");
+        addReader(parts, values, "return input.constant(CONSTANTS);");
+        addWriter(parts, values, "write", "output.constant(value);");
+    }
+
+    private void addOptional(List<String> parts, String values, JsonType value) {
+        String optional = source.nameOf(JsonType.OfOptional.TYPE);
+        addReader(parts, values, "return input.passedNull() ? " + optional + ".empty() : " + optional + ".of(" + read(value) + ");");
+        addWriter(parts, values, "write", "// Only a present value is written.\n" + write(value, "value.get()") + ";");
+    }
+
+    private void addList(List<String> parts, String values, JsonType element) {
+        addReader(parts, values, """
+                input.openArray();
+                // The index of the element that is being read, or -1 between two of them.
+                int index = -1;
+                try {
+                    // The first two elements need no array, because most lists are short.
+                    if (!input.hasElement(0)) return %1$s.of();
+                    index = 0;
+                    %2$s first = %3$s;
+                    index = -1;
+                    if (!input.hasElement(1)) return %1$s.of(first);
+                    index = 1;
+                    %2$s second = %3$s;
+                    index = -1;
+                    %4$s[] elements = new %4$s[8];
+                    elements[0] = first;
+                    elements[1] = second;
+                    int size = 2;
+                    while (input.hasElement(size)) {
+                        index = size;
+                        if (size == elements.length) elements = %5$s.grown(elements);
+                        elements[size] = %3$s;
+                        size++;
+                        index = -1;
+                    }
+                    return (%6$s) %5$s.list(elements, size);
+                } catch (%7$s mistake) {
+                    throw %5$s.atElement(mistake, index);
+                }""".formatted(nameOf(List.class), nameOf(element), read(element), nameOf(Object.class), nameOf(JsonInput.class), values,
+                nameOf(JsonException.class)));
+        addWriter(parts, values, "write", """
+                %1$s.required(value);
+                int start = output.open();
+                int index = 0;
+                try {
+                    for (%2$s element : value) {
+                        output.element();
+                        %3$s;
+                        index++;
+                    }
+                } catch (%4$s failure) {
+                    throw %1$s.atElement(failure, index);
+                }
+                output.closeArray(start);""".formatted(nameOf(JsonOutput.class), nameOf(element), write(element, "element"),
+                nameOf(JsonWriteException.class)));
+    }
+
+    private void addMap(List<String> parts, String values, JsonType value) {
+        addReader(parts, values, """
+                input.openObject();
+                %1$s entries = new %2$s<>();
+                // Negative unless a value is being read.
+                int member = -1;
+                try {
+                    while (input.hasMember(entries)) {
+                        %3$s name = input.name(entries);
+                        member = 0;
+                        entries.put(name, %4$s);
+                        member = -1;
+                    }
+                } catch (%5$s mistake) {
+                    throw %6$s.atMember(mistake, member);
+                }
+                return %7$s.unmodifiableMap(entries);""".formatted(values, nameOf(LinkedHashMap.class), nameOf(String.class), read(value),
+                nameOf(JsonException.class), nameOf(JsonInput.class), nameOf(Collections.class)));
+        addWriter(parts, values, "write", """
+                %1$s.required(value);
+                int start = output.open();
+                try {
+                    for (%2$s<%3$s, %4$s> entry : value.entrySet()) {
+                        output.name(entry.getKey());
+                        %5$s;
+                    }
+                } catch (%6$s failure) {
+                    throw %1$s.atMember(failure);
+                }
+                output.closeObject(start);""".formatted(nameOf(JsonOutput.class), nameOf(Map.Entry.class), nameOf(String.class),
+                nameOf(value), write(value, "entry.getValue()"), nameOf(JsonWriteException.class)));
     }
 
     /** The methods for one record. */
-    private final class RecordCode {
-        /** Local variables of both ways to read. The member is the index of the one that is being read, or -1 between two of them. */
-        private static final int START = 1;
-        private static final int MEMBER = 2;
-        private static final int MEMBERS_LEFT = 3;
-        /** The array, or a set of bits with the members that are found. */
-        private static final int VALUES = 4;
-        private static final int FOUND = 4;
-        private static final int FIRST_COMPONENT = 6;
-
-        private final ClassDesc self;
-        private final ClassDesc values;
+    private final class RecordSource {
+        private final JsonType.OfRecord record;
+        private final String values;
         private final List<JsonComponent> components;
 
-        RecordCode(ClassDesc self, ClassDesc values, List<JsonComponent> components) {
-            this.self = self;
+        RecordSource(JsonType.OfRecord record, String values) {
+            this.record = record;
             this.values = values;
-            this.components = components;
+            this.components = records.get(record);
         }
 
-        private void begin(CodeBuilder code) {
-            code.aload(0).invokevirtual(IN, "openObject", MethodTypeDesc.of(INT)).istore(START).iconst_m1().istore(MEMBER);
-        }
-
-        void readIntoVariables(CodeBuilder code) {
-            begin(code);
-            code.lconst_0().lstore(FOUND);
-            int[] variables = new int[components.size()];
-            int next = FIRST_COMPONENT;
-            for (int index = 0; index < variables.length; index++) {
-                variables[index] = next;
-                TypeKind kind = kindOf(index);
-                next += kind.slotSize();
-                loadDefault(code, index);
-                code.storeLocal(kind, variables[index]);
-            }
-            Label from = code.newBoundLabel();
-            Label general = code.newLabel();
-            Label construct = code.newLabel();
-            boolean certain = false;
-            for (int index = 0; index < variables.length; index++) {
-                boolean optional = components.get(index).isOptional();
-                Label following = code.newLabel();
-                passStart(code, index, certain, optional ? following : general);
-                code.loadConstant(index).istore(MEMBER);
-                readInto(code, index, variables[index]);
-                code.lload(FOUND).loadConstant(1L << index).lor().lstore(FOUND).labelBinding(following);
-                certain |= !optional;
-            }
-            code.aload(0).invokevirtual(IN, "passedEndOfObject", MethodTypeDesc.of(BOOLEAN)).ifne(construct)
-                    .labelBinding(general);
-            loadMembers(code, () -> code.lload(FOUND));
-            Label nextMember = code.newBoundLabel();
-            passToNextMember(code, construct);
-            if (!components.isEmpty()) choose(code, MEMBER, index -> {
-                readInto(code, index, variables[index]);
-                code.goto_(nextMember);
-            });
-            else code.goto_(nextMember);
-            addMemberToMistakes(code, from);
-            code.labelBinding(construct);
-            rejectValues(code, () -> create(code, index -> code.loadLocal(kindOf(index), variables[index])));
-        }
-
-        private TypeKind kindOf(int index) { return TypeKind.from(components.get(index).type().type()); }
-
-        private void loadDefault(CodeBuilder code, int index) {
-            if (components.get(index).isOptional()) loadEmpty(code);
-            else switch (kindOf(index)) {
-                case REFERENCE -> code.aconst_null();
-                case LONG -> code.lconst_0();
-                case DOUBLE -> code.dconst_0();
-                default -> code.iconst_0();
-            }
-        }
-
-        private void readInto(CodeBuilder code, int index, int variable) {
-            read(code, components.get(index).type(), 0);
-            code.storeLocal(kindOf(index), variable);
-        }
-
-        /** Jumps to the label if the member is not next. A comma is before it if a member is found, which is certain or not. */
-        private void passStart(CodeBuilder code, int index, boolean certain, Label otherwise) {
-            if (certain) {
-                passStart(code, index, false);
-                code.ifeq(otherwise);
-                return;
-            }
-            if (index == 0) {
-                passStart(code, index, true);
-                code.ifeq(otherwise);
-                return;
-            }
-            Label withComma = code.newLabel();
-            Label passed = code.newLabel();
-            code.lload(FOUND).lconst_0().lcmp().ifne(withComma);
-            passStart(code, index, true);
-            code.ifeq(otherwise).goto_(passed).labelBinding(withComma);
-            passStart(code, index, false);
-            code.ifeq(otherwise).labelBinding(passed);
-        }
-
-        private void passStart(CodeBuilder code, int index, boolean first) {
-            byte[] start = JsonRecord.startOf(components.get(index).name());
-            int from = first ? 1 : 0;
-            int length = start.length - from;
-            code.aload(0);
-            if (length <= 8) code.loadConstant(word(start, from)).loadConstant(length)
-                    .invokevirtual(IN, "passed", MethodTypeDesc.of(BOOLEAN, LONG, INT));
-            else if (length <= 16) code.loadConstant(word(start, from)).loadConstant(word(start, from + 8)).loadConstant(length)
-                    .invokevirtual(IN, "passed", MethodTypeDesc.of(BOOLEAN, LONG, LONG, INT));
+        void add(List<String> parts) {
+            String names = components.stream().map(component -> component.name() + (component.isOptional() ? JsonRecord.OPTIONAL : ""))
+                    .collect(Collectors.joining(JsonRecord.SEPARATOR));
+            String type = nameOf(JsonRecord.class);
+            parts.add(1, "private static final " + type + " RECORD = new " + type + "(" + JavaText.literal(names) + ");");
+            if (components.size() <= MOST_LOCAL_COMPONENTS) addReader(parts, values, readIntoVariables());
             else {
-                loadRecord(code);
-                code.loadConstant(index).loadConstant(from).invokevirtual(IN, "passed", MethodTypeDesc.of(BOOLEAN, RECORD, INT, BOOLEAN));
+                addReader(parts, values, readIntoArray());
+                String object = nameOf(Object.class);
+                parts.add("private static " + object + " readMember(" + nameOf(JsonInput.class) + " input, int member) {\n"
+                        + "    return switch (member) {\n"
+                        + GeneratedSource.indented(2, cases(index -> read(components.get(index).type())))
+                        + "\n    };\n}");
+                parts.add("private static " + values + " create(" + object + "[] values) {\n    return "
+                        + create(index -> "(" + typeOf(index) + ") values[" + index + "]") + ";\n}");
             }
+            addWriters(parts);
         }
 
-        void readIntoArray(CodeBuilder code) {
-            begin(code);
-            loadRecord(code);
-            code.invokevirtual(RECORD, "values", MethodTypeDesc.of(OBJECTS)).astore(VALUES);
-            loadMembers(code, code::lconst_0);
-            Label nextMember = code.newBoundLabel();
-            Label construct = code.newLabel();
-            passToNextMember(code, construct);
-            code.aload(VALUES).iload(MEMBER).aload(0).iload(MEMBER)
-                    .invokestatic(self, "readMember", MethodTypeDesc.of(OBJECT, IN, INT)).aastore().goto_(nextMember);
-            addMemberToMistakes(code, nextMember);
-            code.labelBinding(construct);
-            rejectValues(code, () -> code.aload(VALUES).invokestatic(self, "create", MethodTypeDesc.of(values, OBJECTS)));
-        }
+        private String typeOf(int index) { return nameOf(components.get(index).type()); }
 
-        /** Local variable 0 has the values. Their types are accessible, which those that the constructor declares need not be. */
-        void createFromArray(CodeBuilder code) {
-            create(code, index -> Bytecode.cast(code.aload(0).loadConstant(index).aaload(), components.get(index).type().type()));
-            code.areturn();
-        }
+        /** No other variable has a name with this end. */
+        private String variable(int index) { return components.get(index).name() + "Value"; }
 
-        /** Local variable 1 has the index of the member. */
-        void readMember(CodeBuilder code) {
-            choose(code, 1, index -> {
-                JsonType type = components.get(index).type();
-                read(code, type, 0);
-                if (type.type().isPrimitive()) Bytecode.box(code, type.type());
-                code.areturn();
-            });
-        }
-
-        private void loadMembers(CodeBuilder code, Runnable loadFound) {
-            code.aload(0);
-            loadRecord(code);
-            loadFound.run();
-            code.invokevirtual(IN, "members", MethodTypeDesc.of(MEMBERS, RECORD, LONG)).astore(MEMBERS_LEFT);
-        }
-
-        /** Jumps to the label after the last one. */
-        private void passToNextMember(CodeBuilder code, Label end) {
-            code.iconst_m1().istore(MEMBER).aload(MEMBERS_LEFT).invokevirtual(MEMBERS, "next", MethodTypeDesc.of(INT))
-                    .istore(MEMBER).iload(MEMBER).iflt(end);
-        }
-
-        /** Runs the code for the component whose index is in the local variable. */
-        private void choose(CodeBuilder code, int variable, IntConsumer content) {
-            List<SwitchCase> cases = new ArrayList<>();
-            for (int index = 0; index < components.size(); index++) cases.add(SwitchCase.of(index, code.newLabel()));
-            code.iload(variable).tableswitch(cases.getLast().target(), cases);
-            for (SwitchCase choice : cases) {
-                code.labelBinding(choice.target());
-                content.accept(choice.caseValue());
+        private String readIntoVariables() {
+            StringBuilder variables = new StringBuilder();
+            StringBuilder expected = new StringBuilder();
+            boolean certain = false;
+            for (int index = 0; index < components.size(); index++) {
+                JsonComponent component = components.get(index);
+                variables.append(typeOf(index)).append(' ').append(variable(index)).append(" = ")
+                        .append(defaultOf(component)).append(";\n");
+                String content = "member = " + index + ";\n" + variable(index) + " = " + read(component.type()) + ";\n"
+                        + "found |= 0x" + Long.toHexString(1L << index) + "L;\n";
+                String passed = passed(index, certain);
+                if (component.isOptional())
+                    expected.append("if (").append(passed).append(") {\n").append(GeneratedSource.indented(1, content)).append("\n}\n");
+                else expected.append("if (!(").append(passed).append(")) break expected;\n").append(content);
+                certain |= !component.isOptional();
             }
+            return """
+                    int start = input.openObject();
+                    // The index of the member that is being read, or -1 between two of them.
+                    int member = -1;
+                    // A bit for each member that was read.
+                    long found = 0;
+                    %1$stry {
+                        boolean complete = false;
+                        // Most texts have the members in the order of the components.
+                        expected: {
+                    %2$s
+                            complete = input.passedEndOfObject();
+                        }
+                        if (!complete) {
+                            %3$s members = input.members(RECORD, found);
+                            while (true) {
+                                member = -1;
+                                member = members.next();
+                                if (member < 0) break;
+                    %4$s
+                            }
+                        }
+                    } catch (%5$s mistake) {
+                        throw RECORD.at(mistake, member);
+                    }
+                    %6$s""".formatted(variables, GeneratedSource.indented(2, expected.toString()), nameOf(JsonMembers.class),
+                    components.isEmpty() ? "" : GeneratedSource.indented(3, "switch (member) {\n" + GeneratedSource.indented(1,
+                            cases(index -> variable(index) + " = " + read(components.get(index).type()))) + "\n}"),
+                    nameOf(JsonException.class), rejectValues(create(this::variable)));
         }
 
-        private void addMemberToMistakes(CodeBuilder code, Label from) {
-            handle(code, from, MISTAKE, () -> {
-                loadRecord(code);
-                code.swap().iload(MEMBER).invokevirtual(RECORD, "at", MethodTypeDesc.of(MISTAKE, MISTAKE, INT));
-            });
+        /** The index is always that of a component, so the last case needs no check. */
+        private String cases(IntFunction<String> content) {
+            int last = components.size() - 1;
+            return IntStream.rangeClosed(0, last).mapToObj(index -> (index == last ? "default" : "case " + index) + " -> "
+                    + content.apply(index) + ";").collect(Collectors.joining("\n"));
         }
 
-        /** Calls the canonical constructor. */
-        private void create(CodeBuilder code, IntConsumer loadComponent) {
-            code.new_(values).dup();
-            for (int index = 0; index < components.size(); index++) loadComponent.accept(index);
-            code.invokespecial(values, ConstantDescs.INIT_NAME, MethodTypeDesc.of(VOID,
-                    components.stream().map(JsonComponent::erasure).toList()));
+        private String defaultOf(JsonComponent component) {
+            if (component.isOptional()) return source.nameOf(JsonType.OfOptional.TYPE) + ".empty()";
+            if (!component.type().type().isPrimitive()) return "null";
+            return component.type() instanceof JsonType.Basic(BasicJson basic, var _) && basic == BasicJson.BOOLEAN ? "false" : "0";
         }
 
-        /** Returns the record that the code creates, or reports that its constructor does not allow the values. */
-        private void rejectValues(CodeBuilder code, Runnable createRecord) {
-            Label from = code.newBoundLabel();
-            createRecord.run();
-            code.areturn();
-            handle(code, from, REJECTION, () -> code.astore(MEMBERS_LEFT).aload(0).iload(START).aload(MEMBERS_LEFT)
-                    .invokevirtual(IN, "rejected", MethodTypeDesc.of(REJECTION, INT, REJECTION)));
+        /** A condition that passes the start of the member. A comma is before it if a member is found, which is certain or not. */
+        private String passed(int index, boolean certain) {
+            if (certain) return passedStart(index, false);
+            return index == 0 ? passedStart(index, true)
+                    : "found == 0 ? " + passedStart(index, true) + " : " + passedStart(index, false);
         }
 
-        private void loadRecord(CodeBuilder code) { code.getstatic(self, "RECORD", RECORD); }
+        private String passedStart(int index, boolean first) {
+            byte[] start = JsonRecord.startOf(components.get(index).name());
+            return "input.passed(" + startOf(start, first ? 1 : 0, "RECORD, " + index + ", " + first) + ")";
+        }
 
-        void writeMembers(CodeBuilder code, int first, int end) {
-            int member = 2;
-            int optional = 3;
-            Label from = code.newLabel();
-            code.loadConstant(first).istore(member).labelBinding(from);
+        /** Arguments with the bytes from the place on, or others if there are too many. */
+        private static String startOf(byte[] start, int from, String others) {
+            int length = start.length - from;
+            if (length <= 8) return word(start, from) + ", " + length;
+            return length <= 16 ? word(start, from) + ", " + word(start, from + 8) + ", " + length : others;
+        }
+
+        private String readIntoArray() {
+            return """
+                    int start = input.openObject();
+                    // The index of the member that is being read, or -1 between two of them.
+                    int member = -1;
+                    %1$s[] values = RECORD.values();
+                    %2$s members = input.members(RECORD, 0);
+                    try {
+                        while (true) {
+                            member = -1;
+                            member = members.next();
+                            if (member < 0) break;
+                            values[member] = readMember(input, member);
+                        }
+                    } catch (%3$s mistake) {
+                        throw RECORD.at(mistake, member);
+                    }
+                    %4$s""".formatted(nameOf(Object.class), nameOf(JsonMembers.class), nameOf(JsonException.class),
+                    rejectValues("create(values)"));
+        }
+
+        /** Returns the record, or reports that its constructor does not allow the values. */
+        private String rejectValues(String create) {
+            return """
+                    try {
+                        return %s;
+                    } catch (%s failure) {
+                        throw input.rejected(start, failure);
+                    }""".formatted(create, nameOf(RuntimeException.class));
+        }
+
+        /**
+         * Calls the canonical constructor. Type arguments can make another one equal to it, so that only the erased types of the
+         * parameters tell them apart.
+         */
+        private String create(IntFunction<String> value) {
+            boolean generic = components.stream().anyMatch(component -> !component.erasure().equals(component.type().type()));
+            boolean erased = generic && source.find(record.type()).constructors().stream()
+                    .filter(constructor -> constructor.file().methodTypeSymbol().parameterCount() == components.size()).count() > 1;
+            return "new " + (erased ? source.nameOf(record.type()) : values) + "(" + GeneratedSource.arguments(
+                    IntStream.range(0, components.size()).mapToObj(index -> erased
+                            ? "(" + source.nameOf(components.get(index).erasure()) + ") " + value.apply(index) : value.apply(index)).toList()) + ")";
+        }
+
+        private void addWriters(List<String> parts) {
+            List<String> writers = new ArrayList<>();
+            StringBuilder content = new StringBuilder();
+            for (int from = 0; from < components.size(); from += MOST_LOCAL_COMPONENTS) {
+                String name = "writeFrom" + from;
+                content.append(name).append("(output, value);\n");
+                addWriter(writers, values, name, writeMembers(from, Math.min(from + MOST_LOCAL_COMPONENTS, components.size())));
+            }
+            addWriter(parts, values, "write", """
+                    %s.required(value);
+                    int start = output.open();
+                    %soutput.closeObject(start);""".formatted(nameOf(JsonOutput.class), content));
+            parts.addAll(writers);
+        }
+
+        private String writeMembers(int first, int end) {
+            StringBuilder content = new StringBuilder();
             for (int index = first; index < end; index++) {
                 JsonComponent component = components.get(index);
-                Label following = code.newLabel();
-                if (index > first) code.loadConstant(index).istore(member);
+                if (index > first) content.append("member = ").append(index).append(";\n");
+                String start = "output.member(" + startOf(JsonRecord.startOf(component.name()), 0, "RECORD, " + index) + ");\n";
+                String value = "value." + component.name() + "()";
                 if (component.isOptional()) {
-                    loadComponent(code, component);
-                    code.astore(optional).aload(optional)
-                            .invokestatic(OUT, "isPresent", MethodTypeDesc.of(BOOLEAN, OPTIONAL)).ifeq(following);
-                    writeStart(code, index);
-                    code.aload(0).aload(optional);
-                } else {
-                    code.aload(0);
-                    loadComponent(code, component);
-                    writeStart(code, index);
+                    // The accessor is called once, because its results can differ.
+                    content.append(typeOf(index)).append(' ').append(variable(index)).append(" = ").append(value).append(";\n")
+                            .append("if (").append(nameOf(JsonOutput.class)).append(".isPresent(").append(variable(index)).append(")) {\n")
+                            .append(GeneratedSource.indented(1, start + write(component.type(), variable(index)) + ";")).append("\n}\n");
                 }
-                write(code, component.type());
-                code.labelBinding(following);
+                else content.append(start).append(write(component.type(), value)).append(";\n");
             }
-            Label done = code.newLabel();
-            code.goto_(done);
-            handle(code, from, FAILURE, () -> {
-                loadRecord(code);
-                code.swap().iload(member).invokevirtual(RECORD, "at", MethodTypeDesc.of(FAILURE, FAILURE, INT));
-            });
-            code.labelBinding(done);
-        }
-
-        private void loadComponent(CodeBuilder code, JsonComponent component) {
-            code.aload(1).invokevirtual(values, component.name(), MethodTypeDesc.of(component.erasure()));
-            if (!component.erasure().equals(component.type().type())) code.checkcast(component.type().type());
-        }
-
-        private void writeStart(CodeBuilder code, int index) {
-            byte[] start = JsonRecord.startOf(components.get(index).name());
-            code.aload(0);
-            if (start.length <= 8) code.loadConstant(word(start, 0)).loadConstant(start.length)
-                    .invokevirtual(OUT, "member", MethodTypeDesc.of(VOID, LONG, INT));
-            else if (start.length <= 16) code.loadConstant(word(start, 0)).loadConstant(word(start, 8)).loadConstant(start.length)
-                    .invokevirtual(OUT, "member", MethodTypeDesc.of(VOID, LONG, LONG, INT));
-            else {
-                loadRecord(code);
-                code.loadConstant(index).invokevirtual(OUT, "member", MethodTypeDesc.of(VOID, RECORD, INT));
-            }
+            return """
+                    int member = %d;
+                    try {
+                    %s
+                    } catch (%s failure) {
+                        throw RECORD.at(failure, member);
+                    }""".formatted(first, GeneratedSource.indented(1, content.toString()), nameOf(JsonWriteException.class));
         }
     }
 
     /** Up to 8 bytes from the place on, of which the first one is the lowest of the word. */
-    private static long word(byte[] bytes, int from) {
+    private static String word(byte[] bytes, int from) {
         long word = 0;
         for (int index = from; index < Math.min(from + 8, bytes.length); index++) word |= (bytes[index] & 0xFFL) << (index - from) * 8;
-        return word;
+        return "0x" + Long.toHexString(word) + "L";
     }
 }

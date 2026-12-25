@@ -22,6 +22,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import jolt.compile.CompileErrors;
 import jolt.compile.CompiledClasses;
+import jolt.compile.GeneratedCompiler;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
 import jolt.compile.TestCompiler;
@@ -44,7 +45,7 @@ import jolt.wiring.TestWiring;
 final class TestBuild {
     private static final String CLASSES = "classes";
     private static final String GENERATED = "generated";
-    private static final String CODECS = "codecs";
+    private static final String SOURCE = "source";
     private static final String DATA = "data";
     private static final String FINGERPRINT = "fingerprint";
     private static final String FRAMEWORK = "framework.jar";
@@ -88,6 +89,7 @@ final class TestBuild {
     private final Map<String, Compiled> modules = new LinkedHashMap<>();
     private final Map<String, RunnerSource.Factory> factories = new HashMap<>();
     private final TestCompiler compiler;
+    private final GeneratedCompiler generatedCompiler;
     private final TestWiring wiring;
     private ObjectGraph graph;
     /** The first part of the name of each package, which a variable would hide. */
@@ -108,6 +110,7 @@ final class TestBuild {
                 .add(ModuleLayer.boot().modules().stream().map(Module::getName).sorted().toList())
                 .add(libraries.all().stream().map(Libraries.Library::checksum).toList()).value();
         this.compiler = new TestCompiler(frameworkJar, libraries.jars());
+        this.generatedCompiler = new GeneratedCompiler(frameworkJar, libraries.jars());
         this.wiring = new TestWiring(frameworkJar, libraries.jars());
     }
 
@@ -185,7 +188,8 @@ final class TestBuild {
             compilations.accept("compiled " + module.name());
             Path classes = directory.resolve(CLASSES);
             ModuleCompiler.CompilationResult written =
-                    moduleCompiler.compile(module, classes, directory.resolve(GENERATED), used);
+                    moduleCompiler.compile(module,
+                            new ModuleCompiler.Output(classes, directory.resolve(GENERATED), directory.resolve(SOURCE)), used);
             written.model().ifPresent(compiled::add);
             if (written.errors().isEmpty()) Files.writeString(directory.resolve(FINGERPRINT), fingerprintOf(classes));
             return written.errors();
@@ -274,12 +278,14 @@ final class TestBuild {
         runners.put(module + "." + MainSource.MODULE_CLASS,
                 MainSource.moduleOf(module, found.tests(), reserved(typesIn(module, allNames))));
 
+        runners.putAll(found.codecs());
+
         Set<String> needed = new TreeSet<>(visible);
         for (String name : created) needed.addAll(with(name, application.dependenciesOf(name)));
         OutputStore.Output runnerOutput = compileRunners(module, runners, found, compiled, needed);
 
-        List<Path> classPath = new ArrayList<>(List.of(runnerOutput.resolve(CLASSES), runnerOutput.resolve(CODECS),
-                runnerOutput.resolve(DATA), compiled.resolve(CLASSES)));
+        List<Path> classPath = new ArrayList<>(List.of(runnerOutput.resolve(CLASSES), runnerOutput.resolve(DATA),
+                compiled.resolve(CLASSES)));
         Key run = new Key("run").add(environment).add(runnerOutput.digest()).add(compiled.digest());
         for (String name : needed) {
             Compiled used = modules.get(name);
@@ -329,7 +335,7 @@ final class TestBuild {
     }
 
     private static boolean isGeneratedForTests(String simpleName) {
-        return simpleName.startsWith(TestModel.CODEC) || simpleName.equals(MainSource.MODULE_CLASS);
+        return simpleName.startsWith(TestModel.CODECS) || simpleName.equals(MainSource.MODULE_CLASS);
     }
 
     private static void rejectNamesOfRunners(String module, Set<String> names, List<TestModel> tests) throws ModuleException {
@@ -410,7 +416,6 @@ final class TestBuild {
                                               OutputStore.Output tests, Set<String> needed) throws ModuleException, IOException {
         Key key = new Key("runners").add(environment).add(module).add(tests.digest());
         runners.forEach((name, text) -> key.add(name).add(text));
-        new TreeMap<>(found.codecs()).forEach((name, content) -> key.add(name).add(content));
         SortedMap<String, byte[]> data = new TreeMap<>();
         for (TestModel.CaseFile file : filesIn(found.tests()))
             data.put(file.resource(), sources.caseFiles().get(Path.of(file.path())));
@@ -418,28 +423,17 @@ final class TestBuild {
         addFingerprints(key.add("modules"), needed);
         return require(store.get(module + "/runner", key.value(), directory -> {
             compilations.accept("compiled the generated source for " + module);
-            Path codecs = Files.createDirectories(directory.resolve(CODECS));
-            TestCompiler.write(found.codecs(), codecs);
             Path files = Files.createDirectories(directory.resolve(DATA));
             for (var file : data.entrySet()) {
                 Path target = files.resolve(file.getKey());
                 Files.createDirectories(target.getParent());
                 Files.write(target, file.getValue());
             }
-            writeSources(runners, directory.resolve("source"));
-            List<Path> classPath = new ArrayList<>(List.of(codecs, tests.resolve(CLASSES)));
+            GeneratedCompiler.write(runners, directory.resolve(SOURCE));
+            List<Path> classPath = new ArrayList<>(List.of(tests.resolve(CLASSES)));
             for (String name : needed) classPath.addAll(List.of(modules.get(name).classes(), modules.get(name).generated()));
-            return compiler.compileGenerated(module, runners, directory.resolve(CLASSES), classPath);
+            return generatedCompiler.compile(module, runners, directory.resolve(CLASSES), classPath);
         }));
-    }
-
-    /** The sources are only for people. */
-    private static void writeSources(Map<String, String> sources, Path directory) throws IOException {
-        for (var source : sources.entrySet()) {
-            Path file = directory.resolve(source.getKey().replace('.', '/') + ".java");
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, source.getValue());
-        }
     }
 
     private static List<DisabledTest> disabled(List<TestModel> tests, Selection selection) {
@@ -453,8 +447,8 @@ final class TestBuild {
         Map<String, String> source = Map.of(MainSource.NAME, MainSource.mainOf(List.copyOf(moduleClasses.keySet())));
         return available(store.get("main", new Key("main").add(environment).add(source.values()).value(), directory -> {
             compilations.accept("compiled the main class of the tests");
-            writeSources(source, directory.resolve("source"));
-            return compiler.compileGenerated("tests", source, directory.resolve(CLASSES), moduleClasses.values());
+            GeneratedCompiler.write(source, directory.resolve(SOURCE));
+            return generatedCompiler.compile("tests", source, directory.resolve(CLASSES), moduleClasses.values());
         })).resolve(CLASSES);
     }
 }
