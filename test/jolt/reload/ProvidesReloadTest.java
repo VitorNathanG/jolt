@@ -25,7 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * The module pool has the resource with one of its records and depends on conf, which has the other, and on help. The module
  * user receives the resource and depends on none of them. The module state survives all reloads and has the events.
  */
-class KeptReloadTest extends EngineTest {
+class ProvidesReloadTest extends EngineTest {
     /** Each stream passes every close on to an object that records it. */
     private static final String CALLS = """
             package state;
@@ -67,7 +67,7 @@ class KeptReloadTest extends EngineTest {
             package pool;
             import java.util.zip.CheckedInputStream;
             public final class Resources {
-                @jolt.api.Kept public static CheckedInputStream stream(conf.Settings settings, Own own) throws java.io.IOException {
+                @jolt.api.Provides public static CheckedInputStream stream(conf.Settings settings, Own own) throws java.io.IOException {
                     Object nested = new Object() { public String toString() { return "nested"; } };
                     return state.Calls.open("stream" + Suffix.of() + settings.size() + help.Help.CONSTANT.length() + help.Help.text());
                 }
@@ -100,7 +100,7 @@ class KeptReloadTest extends EngineTest {
             package pool;
             import java.util.zip.CheckedInputStream;
             public final class Resources {
-                @jolt.api.Kept public static CheckedInputStream stream() throws java.io.IOException { %s }
+                @jolt.api.Provides public static CheckedInputStream stream() throws java.io.IOException { %s }
             }
             """;
 
@@ -171,8 +171,8 @@ class KeptReloadTest extends EngineTest {
     }
 
     private void assertResources(String reused, String opened, String removed) {
-        assertEquals("kept resources: reused=[" + reused + "], opened=[" + opened + "], removed=[" + removed + "]",
-                log.stream().filter(line -> line.startsWith("kept resources: ")).reduce((_, last) -> last).orElse(""));
+        assertEquals("provided resources: reused=[" + reused + "], opened=[" + opened + "], removed=[" + removed + "]",
+                log.stream().filter(line -> line.startsWith("provided resources: ")).reduce((_, last) -> last).orElse(""));
     }
 
     @Test
@@ -224,7 +224,7 @@ class KeptReloadTest extends EngineTest {
 
         assertNotSame(resource, resource());
         assertResources("", "pool.Resources#stream", "");
-        assertTrue(log.contains("recreated for replaced kept resources: [app, user]"), log::toString);
+        assertTrue(log.contains("recreated for replaced provided resources: [app, user]"), log::toString);
     }
 
     @ParameterizedTest
@@ -323,7 +323,7 @@ class KeptReloadTest extends EngineTest {
                 package two;
                 import java.io.Closeable;
                 public final class %1$s {
-                    @jolt.api.Kept public static Closeable %2$s() { return state.Calls.open("%2$s"); }
+                    @jolt.api.Provides public static Closeable %2$s() { return state.Calls.open("%2$s"); }
                 }
                 """;
         write("two/First.java", two.formatted("First", "first"));
@@ -338,7 +338,7 @@ class KeptReloadTest extends EngineTest {
         write("one/Part.java", PART.formatted("one"));
         write("one/One.java", """
                 package one;
-                public interface One { @jolt.api.Kept static Appendable text() { return new StringBuilder("one"); } }
+                public interface One { @jolt.api.Provides static Appendable text() { return new StringBuilder("one"); } }
                 """);
         write("list/User.java", USER.formatted("list", "java.util.List<java.io.Closeable>"));
         write("single/User.java", USER.formatted("single", "Appendable"));
@@ -366,11 +366,11 @@ class KeptReloadTest extends EngineTest {
         write("two/Second.java", two.formatted("Second", "second").replace("(\"second", "(\"third"));
         write("one/One.java", """
                 package one;
-                public interface One { @jolt.api.Kept static Appendable text() { return new StringBuilder("two"); } }
+                public interface One { @jolt.api.Provides static Appendable text() { return new StringBuilder("two"); } }
                 """);
         reload("tier-2");
         assertResources("two.First#first", "one.One#text, two.Second#second", "");
-        assertTrue(log.contains("recreated for replaced kept resources: [direct]"), log::toString);
+        assertTrue(log.contains("recreated for replaced provided resources: [direct]"), log::toString);
         assertEquals(elements, List.copyOf(list));
         assertSame(reference, suppliedBy("single.User"));
         assertEquals("two", reference.toString());
@@ -416,7 +416,7 @@ class KeptReloadTest extends EngineTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "throw new java.io.IOException(\"not opened\"); | not opened | false",
-        "return null; | the resource pool.Resources#stream is null; a @Kept method must return an object | false",
+        "return null; | the resource pool.Resources#stream is null; a @Provides method must return an object | false",
         "return new CheckedInputStream(state.Calls.open(\"rejected\"), null) {}; | the resource pool.Resources#stream has the"
                 + " application class pool.Resources$1; return an object of a class of the JDK or a library, or a"
                 + " jolt.cache.Cache | true"})
@@ -448,7 +448,7 @@ class KeptReloadTest extends EngineTest {
         reload("reload-error");
 
         assertRejectedFor("the resources pool.Resources#stream and pool.Resources#stream are the same object, which Jolt would"
-                + " close twice; a @Kept method must open a new one at each call");
+                + " close twice; a @Provides method must open a new one at each call");
         assertSame(resource, resource());
         assertEquals(List.of(), events());
     }
@@ -477,7 +477,7 @@ class KeptReloadTest extends EngineTest {
 
     @Test
     void sharedObjectThatIsNotClosedCanBeReturnedAgain() throws Throwable {
-        String clock = "package time; public class Times { @jolt.api.Kept public static java.time.Clock clock() { return java.time.Clock.systemUTC(); } }";
+        String clock = "package time; public class Times { @jolt.api.Provides public static java.time.Clock clock() { return java.time.Clock.systemUTC(); } }";
         write("time/Times.java", clock);
         application.initialize();
 
@@ -494,8 +494,8 @@ class KeptReloadTest extends EngineTest {
                 package twice;
                 public final class Twice {
                     private static final java.util.zip.CheckedInputStream SHARED = state.Calls.open("shared");
-                    @jolt.api.Kept public static java.io.Closeable a() { return SHARED; }
-                    @jolt.api.Kept public static java.io.InputStream b() { return SHARED; }
+                    @jolt.api.Provides public static java.io.Closeable a() { return SHARED; }
+                    @jolt.api.Provides public static java.io.InputStream b() { return SHARED; }
                 }
                 """);
         reload("reload-error");
@@ -538,7 +538,7 @@ class KeptReloadTest extends EngineTest {
 
     @Test
     void reusedResourceDoesNotKeepTheClassloaderOfItsModule() throws Throwable {
-        write("pool/Resources.java", "package pool; public class Resources { @jolt.api.Kept public static StringBuilder text() { return new StringBuilder(); } }");
+        write("pool/Resources.java", "package pool; public class Resources { @jolt.api.Provides public static StringBuilder text() { return new StringBuilder(); } }");
         String loader = """
                 package pool;
                 @jolt.api.Service public class Loader implements java.util.function.Supplier<ClassLoader> {
@@ -560,9 +560,9 @@ class KeptReloadTest extends EngineTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "java.io.FilterInputStream | no bean of type java.io.FilterInputStream required by bad.User; declare a @Kept method with"
+        "java.io.FilterInputStream | no bean of type java.io.FilterInputStream required by bad.User; declare a @Provides method with"
                 + " exactly this result type",
-        "java.io.Closeable | no bean implements java.io.Closeable required by bad.User; declare a @Kept method with exactly this"
+        "java.io.Closeable | no bean implements java.io.Closeable required by bad.User; declare a @Provides method with exactly this"
                 + " result type",
         "String | no bean of type java.lang.String required by bad.User; a setting belongs in a record with @Config",
         "java.util.concurrent.TimeUnit | no bean of type java.util.concurrent.TimeUnit required by bad.User; a setting belongs"
@@ -573,10 +573,10 @@ class KeptReloadTest extends EngineTest {
         "StringBuilder | several resources have the type java.lang.StringBuilder required by bad.User: bad.Texts#a, bad.Texts#b;"
                 + " give them different result types or keep only one",
         "java.util.concurrent.atomic.AtomicReference<String> | no bean of type"
-                + " java.util.concurrent.atomic.AtomicReference<java.lang.String> required by bad.User; declare a @Kept method with"
+                + " java.util.concurrent.atomic.AtomicReference<java.lang.String> required by bad.User; declare a @Provides method with"
                 + " exactly this result type",
         "java.util.function.Supplier<String> | no bean implements java.util.function.Supplier<java.lang.String> required by"
-                + " bad.User; declare a @Kept method with exactly this result type",
+                + " bad.User; declare a @Provides method with exactly this result type",
         "ThreadLocal<String> | several resources have the type java.lang.ThreadLocal<java.lang.String> required by bad.User:"
                 + " bad.Texts#d, bad.Texts#e; give them different result types or keep only one",
         "Appendable | several beans implement java.lang.Appendable required by bad.User: bad.Own, bad.Texts#c"})
@@ -585,15 +585,15 @@ class KeptReloadTest extends EngineTest {
         write("bad/Texts.java", """
                 package bad;
                 public class Texts {
-                    @jolt.api.Kept public static StringBuilder b() { return new StringBuilder(); }
-                    @jolt.api.Kept public static StringBuilder a() { return new StringBuilder(); }
-                    @jolt.api.Kept public static Appendable c() { return new StringBuilder(); }
-                    @jolt.api.Kept public static ThreadLocal<String> d() { return new ThreadLocal<>(); }
-                    @jolt.api.Kept public static ThreadLocal<String> e() { return new ThreadLocal<>(); }
-                    @jolt.api.Kept public static java.util.concurrent.atomic.AtomicReference<Integer> f() {
+                    @jolt.api.Provides public static StringBuilder b() { return new StringBuilder(); }
+                    @jolt.api.Provides public static StringBuilder a() { return new StringBuilder(); }
+                    @jolt.api.Provides public static Appendable c() { return new StringBuilder(); }
+                    @jolt.api.Provides public static ThreadLocal<String> d() { return new ThreadLocal<>(); }
+                    @jolt.api.Provides public static ThreadLocal<String> e() { return new ThreadLocal<>(); }
+                    @jolt.api.Provides public static java.util.concurrent.atomic.AtomicReference<Integer> f() {
                         return new java.util.concurrent.atomic.AtomicReference<>();
                     }
-                    @jolt.api.Kept public static java.util.function.Supplier<Integer> g() { return () -> 1; }
+                    @jolt.api.Provides public static java.util.function.Supplier<Integer> g() { return () -> 1; }
                 }
                 """);
         write("bad/Own.java", """

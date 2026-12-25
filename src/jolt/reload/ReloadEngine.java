@@ -518,7 +518,7 @@ public final class ReloadEngine<V> {
                 + (attempt.changes().removed().isEmpty() ? "" : ", removed=" + attempt.changes().removed()));
         if (!changedSettings.isEmpty()) log.accept("recreated for changed settings: " + changedSettings);
         if (!attempt.changes().resourceFiles().isEmpty()) log.accept("recreated for changed resource files: " + attempt.changes().resourceFiles());
-        if (!forResources.isEmpty()) log.accept("recreated for replaced kept resources: " + forResources);
+        if (!forResources.isEmpty()) log.accept("recreated for replaced provided resources: " + forResources);
         Set<String> added = new TreeSet<>(recreated);
         added.removeAll(selected);
         if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);

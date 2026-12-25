@@ -255,7 +255,7 @@ class ProcessEndTest {
                         package state;
                         import java.util.concurrent.*;
                         public class Resources {
-                            @jolt.api.Kept public static ExecutorService executor() { return Executors.newCachedThreadPool(); }
+                            @jolt.api.Provides public static ExecutorService executor() { return Executors.newCachedThreadPool(); }
                         }
                         """,
                 "state/A.java", """

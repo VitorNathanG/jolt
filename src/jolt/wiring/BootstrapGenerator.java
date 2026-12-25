@@ -128,7 +128,7 @@ final class BootstrapGenerator {
                     case ResourceModel resource -> source.nameOf(Objects.class) + ".requireNonNull("
                             + source.nameOf(resource.method().owner().type()) + "." + resource.method().name() + "("
                             + GeneratedSource.arguments(arguments(resource.dependencies(), dependency)) + "),\n        "
-                            + JavaText.literal("the resource " + resource.model().name() + " is null; a @Kept method must return an object") + ")";
+                            + JavaText.literal("the resource " + resource.model().name() + " is null; a @Provides method must return an object") + ")";
                     case ConfigurationModel configuration -> create(configuration, settings, "construct" + index);
                 } + ";\n}");
         if (object instanceof ConfigurationModel configuration) source.add("private static " + source.nameOf(Object.class) + " construct" + index

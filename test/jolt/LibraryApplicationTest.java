@@ -91,9 +91,9 @@ class LibraryApplicationTest {
             "state/Resources.java", """
                     package state;
                     public final class Resources {
-                        @jolt.api.Kept public static javax.sql.DataSource source() { return new driver.Pooled(); }
-                        @jolt.api.Kept public static driver.Pooled pool() { return new driver.Pooled(); }
-                        @jolt.api.Kept public static base.Named named() { return new base.ZFirst(); }
+                        @jolt.api.Provides public static javax.sql.DataSource source() { return new driver.Pooled(); }
+                        @jolt.api.Provides public static driver.Pooled pool() { return new driver.Pooled(); }
+                        @jolt.api.Provides public static base.Named named() { return new base.ZFirst(); }
                     }
                     """,
             "web/module-info.java", "module web { requires jolt; requires state; requires java.sql; requires jdk.compiler; "

@@ -23,7 +23,7 @@ public record Dependency(Kind kind, String type, Position position, Remedy remed
     public enum Remedy {
         UNKNOWN(""),
         SETTING("; a setting belongs in a record with @Config"),
-        RESOURCE("; declare a @Kept method with exactly this result type");
+        RESOURCE("; declare a @Provides method with exactly this result type");
 
         private final String text;
 

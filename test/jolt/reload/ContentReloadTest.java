@@ -578,7 +578,7 @@ class ContentReloadTest {
         engine.reload();
 
         EngineTest.assertWiringRejected(log, "web/Web.java:8",
-                "no bean of type java.lang.StringBuilder required by web.Web; declare a @Kept method with exactly this"
+                "no bean of type java.lang.StringBuilder required by web.Web; declare a @Provides method with exactly this"
                         + " result type\n");
         assertUnusedOutputs("greeting", "web");
         assertEquals("hello 2 2 2", get("/web"), log::toString);

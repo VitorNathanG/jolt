@@ -70,7 +70,7 @@ nor the recreation of a module.
 
 - [ ] Build Jolt's own HTTP server. The one of the JDK remains in use until then.
 - [ ] Report during the end of the process that it accepts no more requests.
-- [ ] Add a connection pool, and allow its type as the result of a `@Kept` method. It
+- [ ] Add a connection pool, and allow its type as the result of a `@Provides` method. It
   rolls back unfinished transactions when a connection is returned.
 
 ### Demo
@@ -170,7 +170,7 @@ the edited module.
   helper process or files.
 - [ ] DI qualifiers, until references between modules and the whole-application
   graph are established.
-- [ ] Provider or factory bindings for objects of libraries, beyond kept
+- [ ] Provider or factory bindings for objects of libraries, beyond provided
   resources.
 - [ ] Explicit `HEAD` and `OPTIONS` route annotations.
 - [ ] Production-server features such as TLS, authentication frameworks,

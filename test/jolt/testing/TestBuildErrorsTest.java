@@ -131,7 +131,7 @@ class TestBuildErrorsTest {
                 mistake("@jolt.api.Service class Other {}", "a class of the tests is no object of the application"),
                 mistake("@jolt.api.Config(\"other\") record Other(int a) {}", "a class of the tests is no object of the application"),
                 mistake("@jolt.web.Controller class Other {}", "a class of the tests is no object of the application"),
-                mistake("class Other { @jolt.api.Kept static StringBuilder a() { return null; } }",
+                mistake("class Other { @jolt.api.Provides static StringBuilder a() { return null; } }",
                         "a method of the tests provides no object of the application"),
                 mistake("abstract class Base { @Test void a() {} } class Other extends Base { @Override void a() {} }",
                         "the method overrides one with @Test, so it needs the annotation too"),

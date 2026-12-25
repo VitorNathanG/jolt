@@ -21,7 +21,7 @@ import jolt.model.ObjectModel.SourceClass;
 import jolt.model.SettingModel;
 
 /**
- * What a reload does with the kept resources, by their names. One that is replaced is only among those that are opened.
+ * What a reload does with the provided resources, by their names. One that is replaced is only among those that are opened.
  */
 record ResourceChanges(SortedSet<String> reused, SortedSet<String> opened, SortedSet<String> removed) {
     /** The models and settings of one version of the application, and the directory with the classes of each module. */
@@ -87,5 +87,5 @@ record ResourceChanges(SortedSet<String> reused, SortedSet<String> opened, Sorte
     boolean isEmpty() { return opened.isEmpty() && removed.isEmpty(); }
 
     @Override
-    public String toString() { return "kept resources: reused=" + reused + ", opened=" + opened + ", removed=" + removed; }
+    public String toString() { return "provided resources: reused=" + reused + ", opened=" + opened + ", removed=" + removed; }
 }

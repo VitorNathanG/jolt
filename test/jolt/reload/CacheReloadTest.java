@@ -29,7 +29,7 @@ class CacheReloadTest extends EngineTest {
                     """,
             "pool/Texts.java", """
                     package pool;
-                    public class Texts { @jolt.api.Kept public static StringBuilder text() { return new StringBuilder("a"); } }
+                    public class Texts { @jolt.api.Provides public static StringBuilder text() { return new StringBuilder("a"); } }
                     """,
             "price/Price.java", """
                     package price;
@@ -48,11 +48,11 @@ class CacheReloadTest extends EngineTest {
             "cache/Caches.java", """
                     package cache;
                     import java.util.concurrent.*;
-                    import jolt.api.Kept;
+                    import jolt.api.Provides;
                     import price.Price;
                     public class Caches {
-                        @Kept public static ConcurrentMap<base.Base, Price> prices() { return new ConcurrentHashMap<>(); }
-                        @Kept public static ConcurrentHashMap<String, String> names() { return new ConcurrentHashMap<>(); }
+                        @Provides public static ConcurrentMap<base.Base, Price> prices() { return new ConcurrentHashMap<>(); }
+                        @Provides public static ConcurrentHashMap<String, String> names() { return new ConcurrentHashMap<>(); }
                     }
                     """,
             "cache/Other.java", "package cache; class Other { static final int VERSION = help.Help.VERSION; }",
@@ -102,8 +102,8 @@ class CacheReloadTest extends EngineTest {
     }
 
     private void assertResources(String reused, String opened) {
-        assertEquals("kept resources: reused=[" + reused + "], opened=[" + opened + "], removed=[]",
-                log.stream().filter(line -> line.startsWith("kept resources: ")).reduce((_, last) -> last).orElse(""));
+        assertEquals("provided resources: reused=[" + reused + "], opened=[" + opened + "], removed=[]",
+                log.stream().filter(line -> line.startsWith("provided resources: ")).reduce((_, last) -> last).orElse(""));
     }
 
     @ParameterizedTest
@@ -126,8 +126,8 @@ class CacheReloadTest extends EngineTest {
         boolean resource = file.startsWith("pool");
         assertResources("cache.Caches#names" + (resource ? "" : ", pool.Texts#text"),
                 "cache.Caches#prices" + (resource ? ", pool.Texts#text" : ""));
-        assertEquals(resource ? List.of("recreated for replaced kept resources: [cache, price, shop]") : List.of(),
-                log.stream().filter(line -> line.startsWith("recreated for replaced kept resources")).toList());
+        assertEquals(resource ? List.of("recreated for replaced provided resources: [cache, price, shop]") : List.of(),
+                log.stream().filter(line -> line.startsWith("recreated for replaced provided resources")).toList());
         awaitRelease(replaced);
     }
 
@@ -161,7 +161,7 @@ class CacheReloadTest extends EngineTest {
                 import java.time.Duration;
                 import jolt.cache.Cache;
                 public class Caches {
-                    @jolt.api.Kept public static Cache<String, price.Price> prices() { return new Cache<>(9, Duration.ofDays(1)); }
+                    @jolt.api.Provides public static Cache<String, price.Price> prices() { return new Cache<>(9, Duration.ofDays(1)); }
                 }
                 """);
         write("shop/Shop.java", """
@@ -216,10 +216,10 @@ class CacheReloadTest extends EngineTest {
                 import java.util.concurrent.*;
                 import jolt.api.*;
                 public class Maps {
-                    @Kept public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(Map.of("a", 1)); }
-                    @Kept public static ConcurrentHashMap<String, String> texts() { return new ConcurrentHashMap<>(Map.of("a", "class")); }
-                    @Kept public static ConcurrentMap<String, String> shared() { return new ConcurrentHashMap<>(Map.of("a", "interface")); }
-                    @Kept public static ConcurrentMap<String, Integer> other() { return new ConcurrentHashMap<>(); }
+                    @Provides public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(Map.of("a", 1)); }
+                    @Provides public static ConcurrentHashMap<String, String> texts() { return new ConcurrentHashMap<>(Map.of("a", "class")); }
+                    @Provides public static ConcurrentMap<String, String> shared() { return new ConcurrentHashMap<>(Map.of("a", "interface")); }
+                    @Provides public static ConcurrentMap<String, Integer> other() { return new ConcurrentHashMap<>(); }
                     @Service public static class Box<T> { public String toString() { return "box"; } }
                 }
                 """);
@@ -250,7 +250,7 @@ class CacheReloadTest extends EngineTest {
                 import java.util.concurrent.atomic.AtomicReference;
                 import jolt.api.*;
                 public class Caches {
-                    @Kept public static AtomicReference<%1$s> item() { return new AtomicReference<>(new %1$s()); }
+                    @Provides public static AtomicReference<%1$s> item() { return new AtomicReference<>(new %1$s()); }
                     @Service public static class User implements java.util.function.Supplier<Object> {
                         private final Object item;
                         public User(AtomicReference<%1$s> item) { this.item = item.get(); }
@@ -279,7 +279,7 @@ class CacheReloadTest extends EngineTest {
         write("bad/User.java", """
                 package bad;
                 @jolt.api.Service public class User<T extends %s> {
-                    @jolt.api.Kept public static java.util.concurrent.atomic.AtomicReference<String> text() { return null; }
+                    @jolt.api.Provides public static java.util.concurrent.atomic.AtomicReference<String> text() { return null; }
                     public User(T value) {}
                 }
                 """.formatted(bound));

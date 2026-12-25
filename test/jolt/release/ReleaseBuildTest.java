@@ -48,7 +48,7 @@ class ReleaseBuildTest {
         write("web/Page.java", "package web;\n@jolt.api.Service public class Page { public Page(Runnable task) {} }\n");
 
         assertEquals(List.of("compile error [web] " + ModuleFiles.source(root, "web/Page.java") + ":2: error: "
-                        + "no bean implements java.lang.Runnable required by web.Page; declare a @Kept method with exactly this result"
+                        + "no bean implements java.lang.Runnable required by web.Page; declare a @Provides method with exactly this result"
                         + " type\n"
                         + "@jolt.api.Service public class Page { public Page(Runnable task) {} }\n"
                         + " ".repeat(50) + "^"),

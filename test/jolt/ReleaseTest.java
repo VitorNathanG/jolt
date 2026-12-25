@@ -296,22 +296,22 @@ class ReleaseTest {
                         import jolt.api.*;
                         public class Resources {
                             @Config("pool") public record Settings(@Default("3") int size) {}
-                            @Kept public static ThreadPoolExecutor workers(Settings settings) {
+                            @Provides public static ThreadPoolExecutor workers(Settings settings) {
                                 System.out.println("opened workers " + settings.size());
                                 return new ThreadPoolExecutor(settings.size(), 9, 1, TimeUnit.SECONDS, new SynchronousQueue<>());
                             }
-                            @Kept public static AutoCloseable stream() {
+                            @Provides public static AutoCloseable stream() {
                                 System.out.println("opened stream");
                                 return java.io.InputStream.nullInputStream();
                             }
-                            @Kept public static ConcurrentHashMap<String, String> texts() {
+                            @Provides public static ConcurrentHashMap<String, String> texts() {
                                 return new ConcurrentHashMap<>(java.util.Map.of("a", "class"));
                             }
-                            @Kept public static jolt.cache.Cache<String, String> cache() {
+                            @Provides public static jolt.cache.Cache<String, String> cache() {
                                 return new jolt.cache.Cache<>(1, java.time.Duration.ofDays(1));
                             }
-                            @Kept public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(); }
-                            @Kept public static ConcurrentMap<String, String> shared() {
+                            @Provides public static ConcurrentHashMap<String, Integer> numbers() { return new ConcurrentHashMap<>(); }
+                            @Provides public static ConcurrentMap<String, String> shared() {
                                 return new ConcurrentHashMap<>(java.util.Map.of("a", "interface"));
                             }
                         }
@@ -334,7 +334,7 @@ class ReleaseTest {
                 "app/Task.java", """
                         package app;
                         public interface Task {
-                            @jolt.api.Kept static Runnable task() {
+                            @jolt.api.Provides static Runnable task() {
                                 System.out.println("opened task");
                                 return new java.util.concurrent.FutureTask<>(() -> null);
                             }
@@ -357,15 +357,15 @@ class ReleaseTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "throw new java.io.IOException(\"no pool\"); | java.io.IOException: no pool",
-            "return null; | java.lang.NullPointerException: the resource state.Resources#second is null; a @Kept method must"
+            "return null; | java.lang.NullPointerException: the resource state.Resources#second is null; a @Provides method must"
                     + " return an object"})
     void resourceThatCannotBeOpenedEndsTheStart(String body, String reason) throws Exception {
         Path jar = JavaProcess.build(directory, Map.of("state/Resources.java", """
                 package state;
                 import java.io.*;
                 public class Resources {
-                    @jolt.api.Kept public static InputStream first() { return InputStream.nullInputStream(); }
-                    @jolt.api.Kept public static Reader second() throws IOException { %s }
+                    @jolt.api.Provides public static InputStream first() { return InputStream.nullInputStream(); }
+                    @jolt.api.Provides public static Reader second() throws IOException { %s }
                 }
                 """.formatted(body)));
 

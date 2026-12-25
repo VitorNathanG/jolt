@@ -68,7 +68,7 @@ Construction happens dependencies-first: `state`, `greeting`, `web`. Dropping
 happens in reverse. An upper object can reference a lower object directly. A lower
 object can use an upper one only through an interface. It receives a reference that
 survives the replacement of the upper module, or the object itself, and is then
-replaced together with it. A kept resource is an object of the JDK, a library or Jolt, so every module can also receive it by its class.
+replaced together with it. A provided resource is an object of the JDK, a library or Jolt, so every module can also receive it by its class.
 
 ## 3. Application programming model
 
@@ -84,11 +84,11 @@ and body formats are described by annotations:
 - `@Direct` asks for the implementation of an interface instead of a reference.
 - `@Config` marks a record that receives settings, and `@Default` gives one of them, or a query,
   header or cookie value, a default.
-- `@Kept` marks a static method that opens a resource, which survives the replacement of its module.
+- `@Provides` marks a static method that opens a resource, which survives the replacement of its module.
 
 Dependencies are public constructor parameters. `ModuleWiring`
 orders same-module construction, generates typed access to dependencies from
-lower modules, to kept resources, and to one or all implementations of interfaces from any module, and
+lower modules, to provided resources, and to one or all implementations of interfaces from any module, and
 generates a class with direct calls for the routes of each controller.
 
 ### 3.1 `VisitorStore`
@@ -260,7 +260,7 @@ in the modules below it, in the JDK, in the framework, or in a library. No class
   implementation can be selected;
 - no service, controller or configuration record implements `RouteSource`, which only generated classes do;
 - configuration records have a valid prefix, supported types, and defaults that can be converted;
-- `@Kept` methods are public and static, have names that differ within a class, a public type of the JDK or a library or `jolt.cache.Cache` as their
+- `@Provides` methods are public and static, have names that differ within a class, a public type of the JDK or a library or `jolt.cache.Cache` as their
   result, which is not a `List` and has accessible type arguments that are not wildcards if it is generic, and only configuration records as parameters;
 - route annotations belong to a controller;
 - route methods are public;
@@ -286,7 +286,7 @@ modules of the application, the compiler checks each name in a source.
 Class files have no positions of declarations. When one is needed, for a dependency or an error,
 [`DeclarationPlaces`](../src/jolt/source/DeclarationPlaces.java) parses the source and finds the
 declaration by its names, and an overloaded method by its place among those with its name. The
-sources of all services, controllers, configuration records and classes with `@Kept` methods of a module are parsed in one task, because the start of
+sources of all services, controllers, configuration records and classes with `@Provides` methods of a module are parsed in one task, because the start of
 the parser takes longer than a small source. A method that the compiler added, such as an accessor
 of a record, has the position of its class, and so do all methods with its name. An annotation of
 another package with the simple name of `@Consumes` or `@Produces` can take the position of that one.
@@ -296,7 +296,7 @@ another package with the simple name of `@Consumes` or `@Produces` can take the 
 For each module,
 [`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
 `JoltModuleBootstrap` in the main package of the module, which does nothing if the module declares no
-service, controller, configuration record or kept resource. It is one Java source, in which every other generated class is a nested one. In development,
+service, controller, configuration record or provided resource. It is one Java source, in which every other generated class is a nested one. In development,
 it is in the directory `jolt-generated-source` of the output. This name cannot be that of a package, and Java files below it are never read as sources, so the
 output can be in a source root.
 
@@ -433,7 +433,7 @@ a changed wiring elsewhere. It does, because everything from which the wiring is
 in a class of the module or of one below it: annotations, signatures, descriptors, access, and
 supertypes. A changed route path or constructor therefore forces Tier 2, and so does an edit of
 an annotation that leaves the wiring equal, such as another order. Changes only inside an
-application method remain eligible for Tier 1, unless its source file decides whether a kept resource is
+application method remain eligible for Tier 1, unless its source file decides whether a provided resource is
 reused (section 11.3). Two compilations of a module with equal fingerprints have
 models that differ at most in positions and in the names of the modules below it that contain the
 classes. These names change only if a package moves, which changes the fingerprints of those modules.
@@ -883,7 +883,7 @@ the changed modules to staging, dependencies first. After each one it computes t
 module declaration, taken after removing the
 parts that can change while existing objects and compiled importers stay valid.
 
-- If the fingerprints of all changed modules are equal, they use Tier 1 together, unless a kept resource must be
+- If the fingerprints of all changed modules are equal, they use Tier 1 together, unless a provided resource must be
   opened again (section 11.3), or a resource file or a setting changed.
 - The first different fingerprint selects Tier 2 for all changed modules and their
   dependents. The remaining ones are compiled against the staged outputs.
@@ -907,7 +907,7 @@ from which it was generated (section 4.4).
 
 Known limits:
 
-- A constructor, initializer or `@Kept` method may call a method or lambda of any module, also of
+- A constructor, initializer or `@Provides` method may call a method or lambda of any module, also of
   an upper one through an interface. If a Tier 1 reload changes that method,
   lambda, or a private constant it uses, existing objects and static fields keep
   the old result.
@@ -994,7 +994,7 @@ differs, or the file is gone, the reload publishes nothing and fails like one th
 mixture of files that were not read together, and later edits do not reach running requests. The start copies the files before the
 first compilation, because that takes the longest time.
 
-The modules added for settings, resource files, kept resources and direct parameters are not compiled. The candidate contains
+The modules added for settings, resource files, provided resources and direct parameters are not compiled. The candidate contains
 their running sources and those of their dependencies, so new loaders read their
 running outputs. The graph of the candidate decides which modules are added, because an
 edit can move an implementation to another module. All are known before the first loader
@@ -1005,7 +1005,7 @@ Modules compiled before Tier 2 was selected are reused. Jolt compiles the same
 version of a module only once in one reload, unless holding another module back
 changes its imports or those of its dependencies.
 
-### 11.3 Kept resources
+### 11.3 Provided resources
 
 [`ResourceChanges`](../src/jolt/reload/ResourceChanges.java) compares the resources of the running version and the candidate
 before staged outputs are moved. A resource is reused if the candidate has one with the same name, and all of these are equal:
@@ -1198,7 +1198,7 @@ right after its creation, a resource with its name. The launcher keeps them reac
   hook only waits for that. After an end, no server starts any more, and a failure is not reported.
 - After a fatal error of the JVM, the process halts with status 1 without closing anything.
 
-An interrupted release refuses further objects, so its start stops after at most one more constructor of a service or controller, or `@Kept` method. In
+An interrupted release refuses further objects, so its start stops after at most one more constructor of a service or controller, or `@Provides` method. In
 development, the objects belong to the engine only once they are published or the start has failed.
 
 The JVM loads each class at its first use. An error in the wiring still cannot appear then,
@@ -1427,7 +1427,7 @@ The development loop depends on these invariants:
    keeps the values of all references and lists of preserved objects before any of them changes, and
    the snapshot is published after all changes. Tier 1 keeps the version.
 10. The current version, its container and its loaders refer to nothing that only an earlier version uses, unless the
-    application gave it to a kept resource or a preserved object.
+    application gave it to a provided resource or a preserved object.
 11. An object is closed at most once, after all requests on the versions that contain it, and no request starts on a version
     whose objects may be closed. The end of the process breaks the first part only when its limit is reached.
 12. The HTTP socket is owned outside the reloadable graph.

@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import jolt.api.Config;
 import jolt.api.Direct;
-import jolt.api.Kept;
+import jolt.api.Provides;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
 import jolt.model.ObjectModel.SourceClass;
@@ -36,7 +36,7 @@ final class ResourceReader {
     }
 
     static boolean hasResources(CompiledClass type) {
-        return type.methods().stream().anyMatch(method -> method.has(Kept.class));
+        return type.methods().stream().anyMatch(method -> method.has(Provides.class));
     }
 
     List<ResourceModel> read(List<CompiledClass> ownClasses) {
@@ -44,9 +44,9 @@ final class ResourceReader {
         for (CompiledClass type : ownClasses) {
             Set<String> names = new HashSet<>();
             for (CompiledMethod method : type.methods()) {
-                if (!method.has(Kept.class)) continue;
+                if (!method.has(Provides.class)) continue;
                 Optional<String> problem = names.add(method.name()) ? problemWith(method)
-                        : Optional.of("a class cannot have two @Kept methods with the same name");
+                        : Optional.of("a class cannot have two @Provides methods with the same name");
                 if (problem.isPresent()) errors.add(method, problem.get());
                 else read(method).ifPresent(resources::add);
             }
@@ -55,27 +55,27 @@ final class ResourceReader {
     }
 
     private Optional<String> problemWith(CompiledMethod method) {
-        if (!method.isPublic() || !method.isStatic()) return Optional.of("a @Kept method must be public and static");
+        if (!method.isPublic() || !method.isStatic()) return Optional.of("a @Provides method must be public and static");
         if (!method.signature().typeParameters().isEmpty())
-            return Optional.of("a @Kept method must not have type parameters");
+            return Optional.of("a @Provides method must not have type parameters");
         if (!rules.isAccessible(method.owner()))
-            return Optional.of("the class of a @Kept method must be " + rules.accessible());
+            return Optional.of("the class of a @Provides method must be " + rules.accessible());
         return problemWithResult(method.signature().result(), method.file().methodTypeSymbol().returnType(),
                 method.owner().binaryName());
     }
 
     private Optional<String> problemWithResult(Signature type, ClassDesc erasure, String user) {
         if (!rules.canBeResource(erasure, user))
-            return Optional.of("the result of a @Kept method must be a public class or interface of the JDK or a library, or a"
+            return Optional.of("the result of a @Provides method must be a public class or interface of the JDK or a library, or a"
                     + " jolt.cache.Cache; an object of an application class would keep the classloader of its module");
         if (erasure.equals(ConstantDescs.CD_List))
-            return Optional.of("the result of a @Kept method must not be a List, because a List parameter receives all"
+            return Optional.of("the result of a @Provides method must not be a List, because a List parameter receives all"
                     + " implementations");
         List<Signature.TypeArg> arguments = ((Signature.ClassTypeSig) type).typeArgs();
         if (arguments.isEmpty() ? rules.isGeneric(erasure, user) : arguments.stream().anyMatch(TypeRules::isWildcard))
-            return Optional.of("a generic result of a @Kept method needs type arguments that are not wildcards");
+            return Optional.of("a generic result of a @Provides method needs type arguments that are not wildcards");
         return rules.isAccessible(type, user) ? Optional.empty()
-                : Optional.of("the type arguments of a @Kept method must be " + rules.accessible());
+                : Optional.of("the type arguments of a @Provides method must be " + rules.accessible());
     }
 
     private Optional<ResourceModel> read(CompiledMethod method) {
@@ -107,14 +107,14 @@ final class ResourceReader {
 
     private Optional<CompiledClass> recordOf(CompiledParameter parameter) {
         if (parameter.has(Direct.class)) {
-            errors.add(parameter, "@Direct cannot be used on a parameter of a @Kept method");
+            errors.add(parameter, "@Direct cannot be used on a parameter of a @Provides method");
             return Optional.empty();
         }
         Optional<CompiledClass> record = parameter.erasure().isClassOrInterface()
                 ? Optional.of(classes.find(parameter.erasure(), parameter.method().owner().binaryName()))
                         .filter(type -> type.isRecord() && type.has(Config.class)) : Optional.empty();
         if (record.isEmpty())
-            errors.add(parameter, "a parameter of a @Kept method must be a record with @Config; a resource cannot use other"
+            errors.add(parameter, "a parameter of a @Provides method must be a record with @Config; a resource cannot use other"
                     + " objects");
         return record;
     }

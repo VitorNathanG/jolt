@@ -108,7 +108,7 @@ final class RuntimeApplication implements ApplicationObjects {
     private static void requireDistinct(String name, Object existing, String added, Object instance) {
         if (existing == instance)
             throw new IllegalStateException("the resources " + name + " and " + added + " are the same object, which Jolt would"
-                    + " close twice; a @Kept method must open a new one at each call");
+                    + " close twice; a @Provides method must open a new one at each call");
     }
 
     /**

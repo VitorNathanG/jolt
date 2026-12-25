@@ -276,7 +276,7 @@ class TestExecutionTest {
                             @Service public static class A implements Port { public String name() { return "a"; } }
                             @Config("other") public record Others(@Default("1") int count) {}
                             @Config("shop") public record Limits(int items, @Default("none") String note) {}
-                            @Kept public static StringBuilder text(Limits limits) { return new StringBuilder("kept" + limits.items()); }
+                            @Provides public static StringBuilder text(Limits limits) { return new StringBuilder("kept" + limits.items()); }
                         }
                         """)
                 .module("base/Task.java", "package base; public interface Task { int number(); }")

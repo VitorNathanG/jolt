@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import jolt.api.Config;
-import jolt.api.Kept;
+import jolt.api.Provides;
 import jolt.api.Service;
 import jolt.model.ObjectModel;
 import jolt.model.Position;
@@ -131,7 +131,7 @@ final class TestReader {
 
     /** Checks what does not depend on the class that inherits the method. */
     private void validate(CompiledMethod method) {
-        if (method.has(Kept.class)) errors.add(method, "a method of the tests provides no object of the application");
+        if (method.has(Provides.class)) errors.add(method, "a method of the tests provides no object of the application");
         List<Role> roles = rolesOf(method);
         boolean hasDetails = DETAILS.stream().anyMatch(method::has);
         if (roles.isEmpty()) {
@@ -246,7 +246,7 @@ final class TestReader {
     }
 
     private static boolean hasAnnotation(CompiledMethod method) {
-        return roleOf(method).isPresent() || DETAILS.stream().anyMatch(method::has) || method.has(Kept.class);
+        return roleOf(method).isPresent() || DETAILS.stream().anyMatch(method::has) || method.has(Provides.class);
     }
 
     /** Whether an object of the class would have tests, which can also be inherited or in a nested class. */

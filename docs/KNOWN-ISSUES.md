@@ -64,9 +64,9 @@ connect and gets no response until the process ends.
 Impact 2, because the connection fails late, by default after a few seconds. Frequency 1, because the signal must arrive
 within a moment.
 
-## Kept resources in large packages are compared slowly
+## Provided resources in large packages are compared slowly
 
-For each source file that decides whether a kept resource is reused, a reload reads all classes in the same package
+For each source file that decides whether a provided resource is reused, a reload reads all classes in the same package
 of the old and the new output. It does so twice if only the resource prevents the replacement of methods in place.
 
 Impact 2, because the reload takes longer. Frequency 2, because it needs a package with many classes. The time was not measured.
@@ -74,7 +74,7 @@ Impact 2, because the reload takes longer. Frequency 2, because it needs a packa
 ## An error about a method of a record can have the position of the record
 
 If a record has a method with the name of one of its components and does not declare the accessor itself, an error
-about that method, such as an invalid `@Kept` method, is reported at the record.
+about that method, such as an invalid `@Provides` method, is reported at the record.
 
 Impact 1, because the error is in the right file. Frequency 1, because it needs an invalid method with such a name.
 
@@ -161,7 +161,7 @@ within seconds after a download.
 ## The hint for an inner class of a generic class cannot be followed
 
 If a constructor asks for a type such as `Outer<String>.Inner` of the JDK or a library and nothing provides it, the error
-suggests a `@Kept` method with this result type. Jolt rejects such a method, with the message that type arguments are missing.
+suggests a `@Provides` method with this result type. Jolt rejects such a method, with the message that type arguments are missing.
 Let the method return another type, or let a service own the object.
 
 Impact 2, because one error leads to another. Frequency 1, because few libraries have such classes for objects that are kept.

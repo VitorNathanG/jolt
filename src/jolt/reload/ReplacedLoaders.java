@@ -95,7 +95,7 @@ final class ReplacedLoaders {
         String modules = remaining.entrySet().stream().filter(module -> module.getValue() >= REPORTED)
                 .map(module -> module.getKey() + " (" + module.getValue() + " versions)").collect(Collectors.joining(", "));
         log.accept("ERROR replaced versions of modules are still in memory: " + modules + ". Something still refers to them,"
-                + " not necessarily in these modules: for example a running thread, or a listener or an entry in a kept"
+                + " not necessarily in these modules: for example a running thread, or a listener or an entry in a provided"
                 + " resource or in a module that was not recreated. End or remove it in close, or do not store it there."
                 + " Then restart Jolt to free them");
     }

@@ -310,7 +310,7 @@ class ResourceReloadTest extends EngineTest {
         write("base/Pool.java", """
                 package base;
                 public class Pool {
-                    @jolt.api.Kept public static java.util.concurrent.ConcurrentLinkedQueue<String> queue() {
+                    @jolt.api.Provides public static java.util.concurrent.ConcurrentLinkedQueue<String> queue() {
                         return new java.util.concurrent.ConcurrentLinkedQueue<>(java.util.List.of(Reader.text("base/text.txt")));
                     }
                 }
@@ -332,6 +332,6 @@ class ResourceReloadTest extends EngineTest {
 
         assertSame(queue, call("web.Page"));
         assertEquals("[b1]", queue.toString());
-        assertFalse(log.stream().anyMatch(line -> line.startsWith("recreated for replaced kept resources")), log::toString);
+        assertFalse(log.stream().anyMatch(line -> line.startsWith("recreated for replaced provided resources")), log::toString);
     }
 }

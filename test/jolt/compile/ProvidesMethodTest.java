@@ -20,15 +20,15 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Which methods can open a resource, and what the model has about them. */
-class KeptMethodTest {
-    private static final String RESULT = "the result of a @Kept method must be a public class or interface of the JDK or a"
+class ProvidesMethodTest {
+    private static final String RESULT = "the result of a @Provides method must be a public class or interface of the JDK or a"
             + " library, or a jolt.cache.Cache; an object of an application class would keep the classloader of its module";
-    private static final String LIST = "the result of a @Kept method must not be a List, because a List parameter receives all"
+    private static final String LIST = "the result of a @Provides method must not be a List, because a List parameter receives all"
             + " implementations";
-    private static final String ARGUMENTS = "a generic result of a @Kept method needs type arguments that are not wildcards";
-    private static final String ACCESS = "the type arguments of a @Kept method must be accessible from the generated"
+    private static final String ARGUMENTS = "a generic result of a @Provides method needs type arguments that are not wildcards";
+    private static final String ACCESS = "the type arguments of a @Provides method must be accessible from the generated"
             + " classes in the package web";
-    private static final String PARAMETER = "a parameter of a @Kept method must be a record with @Config; a resource cannot use"
+    private static final String PARAMETER = "a parameter of a @Provides method must be a record with @Config; a resource cannot use"
             + " other objects";
 
     @TempDir
@@ -36,30 +36,30 @@ class KeptMethodTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "static Timer open() { return null; }                | a @Kept method must be public and static",
-            "public Timer open() { return null; }                | a @Kept method must be public and static",
-            "public static <T> Timer open() { return null; }     | a @Kept method must not have type parameters"})
+            "static Timer open() { return null; }                | a @Provides method must be public and static",
+            "public Timer open() { return null; }                | a @Provides method must be public and static",
+            "public static <T> Timer open() { return null; }     | a @Provides method must not have type parameters"})
     void invalidMethodIsOneError(String method, String reason) throws URISyntaxException {
-        assertOneError("@Kept\n" + method, 8, reason);
+        assertOneError("@Provides\n" + method, 8, reason);
     }
 
     @Test
     void classOfTheMethodMustBeAccessible() throws URISyntaxException {
-        assertOneError("private static class Outer {\n@Kept public static Timer open() { return null; } }", 8,
-                "the class of a @Kept method must be accessible from the generated classes in the package web");
+        assertOneError("private static class Outer {\n@Provides public static Timer open() { return null; } }", 8,
+                "the class of a @Provides method must be accessible from the generated classes in the package web");
     }
 
     @Test
     void secondMethodWithTheSameNameIsTheError() throws URISyntaxException {
-        assertOneError("@Kept public static Timer open() { return null; }\n"
-                        + "@Kept public static Random open(Settings settings) { return null; }", 8,
-                "a class cannot have two @Kept methods with the same name");
+        assertOneError("@Provides public static Timer open() { return null; }\n"
+                        + "@Provides public static Random open(Settings settings) { return null; }", 8,
+                "a class cannot have two @Provides methods with the same name");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"void", "int", "String[]", "Settings", "Port", "jolt.web.BodyCodec"})
     void unusableResultTypeIsOneError(String type) throws URISyntaxException {
-        assertOneError("@Kept\npublic static " + type + " open() { throw null; }", 8, RESULT);
+        assertOneError("@Provides\npublic static " + type + " open() { throw null; }", 8, RESULT);
     }
 
     @ParameterizedTest
@@ -74,7 +74,7 @@ class KeptMethodTest {
             "Map<String, Hidden>     | " + ACCESS,
             "Map<String, Set<Hidden[]>> | " + ACCESS})
     void unusableGenericResultIsOneError(String type, String reason) throws URISyntaxException {
-        assertOneError("private static class Hidden {}\n@Kept\npublic static " + type + " open() { throw null; }", 9, reason);
+        assertOneError("private static class Hidden {}\n@Provides\npublic static " + type + " open() { throw null; }", 9, reason);
     }
 
     @ParameterizedTest
@@ -90,7 +90,7 @@ class KeptMethodTest {
             "Set<Class<? extends Plain>>    | true  | java.util.Set<java.lang.Class<? extends web.Web$Plain>>",
             "Set<Comparator<? super Plain>> | true  | java.util.Set<java.util.Comparator<? super web.Web$Plain>>"})
     void typeArgumentsNameTheModulesOfTheirClasses(String type, boolean application, String text) throws URISyntaxException {
-        ModuleCompiler.CompilationResult result = compile("@Kept public static " + type + " open() { return null; }");
+        ModuleCompiler.CompilationResult result = compile("@Provides public static " + type + " open() { return null; }");
 
         assertEquals(List.of(), result.errors());
         ObjectModel.Resource resource = (ObjectModel.Resource) result.model().orElseThrow().objects().stream()
@@ -133,7 +133,7 @@ class KeptMethodTest {
                         + "protected static class Guarded {} }")
                 .source("base/Box.java", "package base; public class Box<T> {}").install(directory.resolve("libraries")).jar();
         return compile("@Service public static class User extends base.Pool { public User(" + parameter
-                + " needed) {}\n@Kept public static " + result + " open() { return null; } }", List.of(library));
+                + " needed) {}\n@Provides public static " + result + " open() { return null; } }", List.of(library));
     }
 
     @ParameterizedTest
@@ -141,20 +141,20 @@ class KeptMethodTest {
             "int size               | " + PARAMETER,
             "Timer timer            | " + PARAMETER,
             "Plain plain            | " + PARAMETER,
-            "@Direct Settings all   | @Direct cannot be used on a parameter of a @Kept method"})
+            "@Direct Settings all   | @Direct cannot be used on a parameter of a @Provides method"})
     void invalidParameterIsOneError(String parameter, String reason) throws URISyntaxException {
-        assertOneError("@Kept public static Timer open(Settings settings,\n" + parameter + ") { return null; }", 8, reason);
+        assertOneError("@Provides public static Timer open(Settings settings,\n" + parameter + ") { return null; }", 8, reason);
     }
 
     @Test
     void validMethodsAreObjectsBetweenTheRecordsAndTheServices() throws URISyntaxException {
         ModuleCompiler.CompilationResult result = compile("""
                 @Service public static class A { public A(Timer timer) {} }
-                @Kept public static Timer second(Settings settings) throws java.io.IOException { return null; }
-                @Kept public static Runnable first() { return null; }
+                @Provides public static Timer second(Settings settings) throws java.io.IOException { return null; }
+                @Provides public static Runnable first() { return null; }
                 public static Timer second() { return null; }
-                public interface Inner { @Kept static Random random() { return null; } }
-                void run() { class Local { @Kept static int ignored() { return 1; } } }
+                public interface Inner { @Provides static Random random() { return null; } }
+                void run() { class Local { @Provides static int ignored() { return 1; } } }
                 """);
 
         assertEquals(List.of(), result.errors());
