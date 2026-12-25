@@ -14,12 +14,11 @@ final class PackageOwners {
     private final Map<String, String> owners = new HashMap<>();
     private final Map<String, Set<String>> fileNames = new HashMap<>();
 
-    /** Fails if a package has more than one owner. */
-    PackageOwners(Map<String, List<SourceFile>> modules) {
+    /** Fails if a package has more than one owner, or if one is the main package of several modules. */
+    PackageOwners(Map<String, List<SourceFile>> modules, Map<String, String> mainPackages) {
         Map<String, Set<String>> claims = new TreeMap<>();
         modules.forEach((module, sources) -> {
-            // The generated bootstrap is in the package with the name of the module.
-            if (SourceModule.isPossibleName(module)) add(claims, module, module);
+            add(claims, mainPackages.get(module), module);
             for (SourceFile source : sources)
                 source.names().declaredPackage().ifPresent(name -> {
                     add(claims, name, module);
@@ -29,8 +28,11 @@ final class PackageOwners {
         claims.forEach((name, claimants) -> {
             if (claimants.size() > 1)
                 throw new SourceGraph.ConflictException(
-                        "package " + name + " is in more than one module: " + String.join(", ", claimants));
-            owners.put(name, claimants.iterator().next());
+                        "package " + name + " is in more than one module: " + String.join(", ", claimants)
+                                + (claimants.stream().allMatch(module -> SourceModule.packagesOf(modules.get(module)).contains(name)) ? ""
+                                : " — Jolt generates a class of each module in the package that all its sources share"));
+            // No name can lead to a main package without sources.
+            if (fileNames.containsKey(name)) owners.put(name, claimants.iterator().next());
         });
     }
 

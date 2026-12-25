@@ -287,7 +287,7 @@ class TestExecutionTest {
                             @jolt.api.Service public static class Two implements base.Task { public int number() { return 2; } }
                         }
                         """)
-                .testFile("application.properties", "shop.items=7\n");
+                .testFile("application-test.properties", "shop.items=7\n");
         test("""
                 private final String text;
                 CartTest(Cart cart, Port port, List<base.Task> tasks, Ports.Limits limits, Ports.Others others, StringBuilder kept) {
@@ -296,16 +296,16 @@ class TestExecutionTest {
                 @Test void allAreThere() { assertEquals("0a[1, 2]7nonekept7", text); }
                 """);
         application.run().requirePassed();
-        application.testFile("application.properties", "shop.note=x\nother.count=many\n");
+        application.testFile("application-test.properties", "shop.note=x\nother.count=many\n");
         TestedApplication.Run run = application.run().requireFailed("  CartTest.allAreThere\n    configuration error: shop.items (int) is missing;"
-                + " looked at " + application.tests.resolve("application.properties"), "is not a valid int");
+                + " looked at " + application.source.resolve("application-test.properties"), "is not a valid int");
         assertFalse(run.text().contains("SHOP_ITEMS"), run::text);
     }
 
     @Test
     void changedSystemPropertiesDoNotChangeTheSettings() throws Exception {
         application.module("shop/Limits.java", "package shop; @jolt.api.Config(\"shop\") public record Limits(int items) {}")
-                .testFile("application.properties", "shop.items=7\n")
+                .testFile("application-test.properties", "shop.items=7\n")
                 .test("shop/FirstTest.java", "package shop;\nclass FirstTest { @Test void clears() { System.clearProperty(\"jolt.test.settings\"); } }")
                 .test("shop/SecondTest.java", """
                         package shop;
@@ -629,9 +629,9 @@ class TestExecutionTest {
 
     @Test
     void testsCanBeInAPackageThatIsNotNamedAfterTheModule() throws Exception {
-        application.module("shop/internal/Secret.java", "package com.acme.shop; @jolt.api.Service public class Secret { int value = 4; }")
-                .testFile("shop/internal/numbers.json", "[{\"value\": 4}]")
-                .test("shop/internal/SecretTest.java", """
+        application.module("bank/Secret.java", "package com.acme.shop; @jolt.api.Service public class Secret { int value = 4; }")
+                .file("bank/src/test/resources/com/acme/shop/numbers.json", "[{\"value\": 4}]")
+                .test("bank/SecretTest.java", """
                         package com.acme.shop;
                         class SecretTest {
                             record Expected(int value) {}
@@ -640,7 +640,14 @@ class TestExecutionTest {
                             @Test @JsonCases("numbers.json") void isReadable(Expected expected) { assertEquals(expected.value(), test.value); }
                         }
                         """);
-        application.run("shop/com.acme.shop.SecretTest.isReadable").requirePassed();
+        application.run("bank/SecretTest.isReadable").requirePassed();
+
+        // The package above both modules belongs to none of them.
+        application.module("cash/Coin.java", "package com.acme.cash; public class Coin {}")
+                .test("bank/above/AboveTest.java", "package com.acme;\nclass AboveTest { @Test void runs() { Trace.add(\"above\"); } }");
+        application.trace();
+        application.run("bank/com.acme.AboveTest").requirePassed();
+        assertEquals(List.of("above"), application.trace());
     }
 
     @Test

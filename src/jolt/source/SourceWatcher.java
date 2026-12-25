@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Low-latency metadata watcher for Java source files and some other files, which can be absent. Some programs save by
@@ -100,9 +99,8 @@ public final class SourceWatcher {
     }
 
     private Map<Path, FileStamp> snapshot() throws IOException {
-        try (Stream<Path> files = Files.walk(sourceRoot)) {
-            Map<Path, FileStamp> stamps = files.filter(SourceFile::isSource)
-                    .collect(Collectors.toMap(path -> path, FileStamp::of));
+        try {
+            Map<Path, FileStamp> stamps = SourceTree.of(sourceRoot).files().collect(Collectors.toMap(path -> path, FileStamp::of));
             for (Path file : otherFiles) stampOf(file).ifPresent(stamp -> stamps.put(file, stamp));
             return stamps;
         } catch (UncheckedIOException e) {

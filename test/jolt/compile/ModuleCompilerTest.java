@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.FutureTask;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -147,7 +148,7 @@ class ModuleCompilerTest {
     }
 
     /**
-     * The compiler writes both packages to the directory of {@code state} without an error. Classes with the same name
+     * The compiler writes both packages to the directory of {@code State} without an error. Classes with the same name
      * overwrite each other there, and the last one belongs to the file.
      */
     @ParameterizedTest
@@ -157,11 +158,11 @@ class ModuleCompilerTest {
         assumeTrue(Files.exists(directory.resolve("CASE")), "the file system distinguishes case");
 
         List<String> errors = compile(directory.resolve("out"),
-                new SourceFile(directory.resolve("state/a/Store.java"), "package State; public class Store {}"),
+                new SourceFile(directory.resolve("state/a/Store.java"), "package base.State; public class Store {}"),
                 new SourceFile(directory.resolve("state/b/" + other + ".java"),
-                        "package state; public class " + other + " {}"));
+                        "package base.state; public class " + other + " {}"));
 
-        assertEquals(List.of("compile error [state] State.Store has no class file with its name, because the file system"
+        assertEquals(List.of("compile error [state] base.state." + other + " has no class file with its name, because the file system"
                 + " ignores case — packages and classes must not differ only in case"), errors);
     }
 
@@ -171,10 +172,12 @@ class ModuleCompilerTest {
         Files.createFile(directory.resolve("case"));
         assumeTrue(Files.exists(directory.resolve("CASE")), "the file system distinguishes case");
 
-        List<String> errors = compile("package State;\nclass Base {}\nclass Other {}\n"
-                + "@jolt.api.Service public class Store extends Base { public Store(Other other) {} }", directory.resolve("out"));
+        List<String> errors = compile(directory.resolve("out"),
+                new SourceFile(directory.resolve("state/a/First.java"), "package base.state; class First {}"),
+                new SourceFile(directory.resolve("state/b/Store.java"), "package base.State;\nclass Base {}\nclass Other {}\n"
+                        + "@jolt.api.Service public class Store extends Base { public Store(Other other) {} }"));
 
-        assertEquals(List.of("State.Base", "State.Other", "State.Store"), errors.stream()
+        assertEquals(List.of("base.State.Base", "base.State.Other", "base.State.Store"), errors.stream()
                 .map(error -> error.replaceAll("compile error \\[state] (\\S+) has no class file with its name.*", "$1"))
                 .toList());
     }
@@ -221,7 +224,7 @@ class ModuleCompilerTest {
                 """).install(directory.resolve("libraries"));
 
         assertEquals(List.of(), compile(directory.resolve("out"), List.of(library.jar()),
-                new SourceFile(directory.resolve("state/module-info.java"), "module state { requires jolt; }"),
+                new SourceFile(ModuleFiles.source(directory, "state/module-info.java"), "module state { requires jolt; }"),
                 new SourceFile(source(), "package state; public class Store { String name = new base.Wrapper().name(); }")));
     }
 
@@ -235,9 +238,9 @@ class ModuleCompilerTest {
 
     private static List<String> compile(Path output, List<Path> libraries, SourceFile... sources) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        SourceModule module = new SourceModule("state", List.of(sources), Set.of());
+        SourceModule module = ModuleFiles.module("state", List.of(sources), Set.of());
         return ModuleCompiler.forDevelopment(framework, libraries).compile(module, output, List.of()).errors();
     }
 
-    private Path source() { return directory.resolve("state/Store.java"); }
+    private Path source() { return ModuleFiles.source(directory, "state/Store.java"); }
 }

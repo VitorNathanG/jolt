@@ -20,7 +20,8 @@ in this file are provisional.
 - Dependencies between modules form no cycle, and neither do the constructor
   dependencies between objects. Jolt adds no other restriction to Java, except that
   a `module-info.java` must have the name of its directory and read `jolt`, that
-  every source is in the directory of a module and declares a package if it has code,
+  every source is in `src/main/java` of a module and declares a package if it has code,
+  that the packages of a module have a common start and its main package belongs to no other one,
   that a package belongs to one module and is not reserved for the JDK, Jolt or a
   library, that no class has a name reserved for generated classes, that no class is in
   two libraries, that no library has a package of the JDK or Jolt, and that `requires`
@@ -127,14 +128,8 @@ supports the Java that applications need.
 
 ## Layout Of Applications
 
-Decided, in this order:
-
-- [ ] Give each module the layout of a Maven module: a directory with `src/main/java`, `src/main/resources`, `src/test/java` and
-  `src/test/resources`, with packages below a reversed domain name. The directory names the module. Dependencies are
-  still found in the code, without `pom.xml`. The bootstrap is generated in the package that all sources of the module share. This
-  layout replaces the current one, and tests move into the module that they test.
-- [ ] Support resources. A module reads its own and those of the modules that it can use. A changed file recreates the module and its
-  dependents, the same path in two modules is an error, and releases and tests contain them.
+- [ ] Support resources in `src/main/resources`. A module reads its own and those of the modules that it can use.
+  A changed file recreates the module and its dependents, the same path in two modules is an error, and releases and tests contain them.
 
 ## Continuous Work
 

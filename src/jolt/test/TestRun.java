@@ -57,7 +57,7 @@ public final class TestRun {
         String file = System.getProperty(REPORT);
         TestRun run = new TestRun(new Selection(List.of(arguments)),
                 file == null ? new ReportText(System.out) : new ReportFile(Path.of(file)),
-                Path.of(System.getProperty(SETTINGS, "application.properties")), file == null);
+                Path.of(System.getProperty(SETTINGS, "application-test.properties")), file == null);
         // Without another process that misses the last report, only this one can notice that it ends too early.
         if (run.startedDirectly) Runtime.getRuntime().addShutdownHook(run.earlyEnd);
         return run;

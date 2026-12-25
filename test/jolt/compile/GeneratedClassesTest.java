@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import jolt.model.ModuleModel;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -105,15 +106,18 @@ class GeneratedClassesTest {
                     void set(String text) {}
                 }
                 """;
-        assertEquals(List.of(), compile(Form.DEVELOPMENT, "first", source));
+        Path file = directory.resolve("Web.java");
         Path earlier = directory.resolve("first");
+        assertEquals(List.of(), Form.DEVELOPMENT.compiler().compile(ModuleFiles.module("shop", List.of(new SourceFile(file, source)), Set.of()),
+                earlier, List.of()).errors());
         Path generated = earlier.resolve("web/JoltModuleBootstrap.class");
         ModuleFingerprint fingerprint = ModuleFingerprint.of(earlier);
         // Only a copy has this content.
         Files.writeString(generated, "copied");
 
-        assertEquals(List.of(), Form.DEVELOPMENT.compiler().compile(module(source.replace(before, after)), directory.resolve("second"),
-                List.of(), Optional.of(new CompiledModule(earlier, fingerprint, new ModuleModel("web", List.of())))).errors());
+        assertEquals(List.of(), Form.DEVELOPMENT.compiler().compile(
+                ModuleFiles.module("shop", List.of(new SourceFile(file, source.replace(before, after))), Set.of()), directory.resolve("second"),
+                List.of(), Optional.of(new CompiledModule(earlier, fingerprint, new ModuleModel("shop", "web", List.of())))).errors());
 
         assertEquals(used, Files.readString(directory.resolve("second/web/JoltModuleBootstrap.class"), StandardCharsets.ISO_8859_1)
                 .equals("copied"));
@@ -154,7 +158,7 @@ class GeneratedClassesTest {
             "public class Web { @jolt.api.Service public class Inner {} }"
                     + " | Jolt beans must not be inner classes; declare the class static",
             "class Web { private static class Hidden { @jolt.api.Service public static class Nested {} } }"
-                    + " | Jolt beans must be accessible from the generated module bootstrap",
+                    + " | Jolt beans must be accessible from the generated classes in the package web",
             "@jolt.api.Service public class Web { public <T extends Thread & AutoCloseable> Web(T thread) {} }"
                     + " | an injected class must satisfy all bounds of its type variable",
             "@jolt.api.Service public class Web { public <U extends Thread & AutoCloseable, T extends U> Web(T thread) {} }"
@@ -192,8 +196,24 @@ class GeneratedClassesTest {
     }
 
     @Test
+    void nameIsReservedInAMainPackageThatIsNotNamedAfterTheModule() throws Exception {
+        List<SourceFile> sources = List.of(new SourceFile(directory.resolve("JoltModuleBootstrap.java"),
+                "package com.acme; class JoltModuleBootstrap {}"));
+
+        List<String> errors = Form.DEVELOPMENT.compiler().compile(ModuleFiles.module("web", sources, Set.of()), directory.resolve("out"),
+                List.of()).errors();
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().contains("the name JoltModuleBootstrap is reserved for generated classes"), errors::toString);
+    }
+
+    @Test
     void reservedNameCanBeUsedInOtherPackages() throws Exception {
-        assertEquals(List.of(), compile(Form.DEVELOPMENT, "out", "package web.pages; class JoltModuleBootstrap {}"));
+        List<SourceFile> sources = List.of(new SourceFile(directory.resolve("Page.java"), "package web; class Page {}"),
+                new SourceFile(directory.resolve("JoltModuleBootstrap.java"), "package web.pages; class JoltModuleBootstrap {}"));
+
+        assertEquals(List.of(), Form.DEVELOPMENT.compiler().compile(ModuleFiles.module("web", sources, Set.of()), directory.resolve("out"),
+                List.of()).errors());
     }
 
     @Test
@@ -229,7 +249,7 @@ class GeneratedClassesTest {
                 }
                 """).map(this::file).toList();
 
-        assertEquals(List.of(), form.compiler().compile(new SourceModule("web", sources, Set.of()), directory.resolve("out"), List.of())
+        assertEquals(List.of(), form.compiler().compile(ModuleFiles.module("web", sources, Set.of()), directory.resolve("out"), List.of())
                 .errors());
     }
 
@@ -272,6 +292,6 @@ class GeneratedClassesTest {
     }
 
     private SourceModule module(String source) {
-        return new SourceModule("web", List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
+        return ModuleFiles.module("web", List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
     }
 }

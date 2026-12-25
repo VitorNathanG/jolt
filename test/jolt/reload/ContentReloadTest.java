@@ -17,6 +17,7 @@ import java.util.stream.Stream;
 import jolt.config.SettingSources;
 import jolt.library.LibraryBuilder;
 import jolt.lifecycle.EndLimits;
+import jolt.source.ModuleFiles;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
@@ -193,7 +194,7 @@ class ContentReloadTest {
 
     @Test
     void undecodableSourceIsRejectedAndItsReplacementApplied() throws IOException {
-        Path admin = Files.write(directory.resolve("source/admin/Admin.java"), new byte[] {(byte) 0xFF});
+        Path admin = Files.write(ModuleFiles.source(directory.resolve("source"), "admin/Admin.java"), new byte[] {(byte) 0xFF});
         engine.reload();
         assertTrue(log.stream().anyMatch(line -> line.equals("ERROR not valid UTF-8: " + admin
                 + " — reload rejected, previous code keeps running")), log::toString);
@@ -702,7 +703,7 @@ class ContentReloadTest {
         delete("admin/Admin.java");
         engine.reload();
 
-        assertTrue(log.contains("change detected: [admin/Admin.java, state/State.java]"), log::toString);
+        assertTrue(log.contains("change detected: [admin/src/main/java/admin/Admin.java, state/src/main/java/state/State.java]"), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 2: changes in [state]")
                 && line.contains("removed=[admin]")), log::toString);
     }
@@ -738,12 +739,10 @@ class ContentReloadTest {
                 EndLimits.DEFAULT.closing(), Router::of, _ -> {}, log::add);
     }
 
-    private void delete(String file) throws IOException { Files.delete(directory.resolve("source").resolve(file)); }
+    private void delete(String file) throws IOException { Files.delete(ModuleFiles.source(directory.resolve("source"), file)); }
 
     private void write(String file, String text) throws IOException {
-        Path path = directory.resolve("source").resolve(file);
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, text);
+        ModuleFiles.write(directory.resolve("source"), file, text);
     }
 
     private String get(String path) {

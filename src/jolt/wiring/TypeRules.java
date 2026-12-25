@@ -45,6 +45,9 @@ final class TypeRules {
         this.classes = classes;
     }
 
+    /** The end of the message about a type that generated code cannot use. */
+    String accessible() { return "accessible from the generated classes in the package " + generatedPackage; }
+
     /** What {@link Class#getName} returns at run time. */
     static String binaryNameOf(ClassDesc type) {
         String descriptor = type.descriptorString();

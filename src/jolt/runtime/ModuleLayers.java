@@ -103,7 +103,7 @@ public final class ModuleLayers {
             loader.loadClass(CompiledClasses.binaryName(output, classFile));
         loaders.put(module, loader);
 
-        application.declare(source.model(), createBootstrap(module, loader));
+        application.declare(source.model(), createBootstrap(source.model(), loader));
     }
 
     /** Creates the objects of all modules loaded into these layers. The graph has those of all modules. */
@@ -130,8 +130,8 @@ public final class ModuleLayers {
         if (sealed) throw new IllegalStateException("module layers are already sealed");
     }
 
-    private static ModuleBootstrap createBootstrap(String module, ModuleLoader loader) throws Exception {
-        Class<?> generated = loader.loadClass(ModuleModel.bootstrapOf(module));
+    private static ModuleBootstrap createBootstrap(ModuleModel module, ModuleLoader loader) throws Exception {
+        Class<?> generated = loader.loadClass(module.bootstrap());
         MethodHandle factory = MethodHandles.publicLookup()
                 .findStatic(generated, "create", BOOTSTRAP_FACTORY);
         try {
@@ -139,7 +139,7 @@ public final class ModuleLayers {
         } catch (Error e) {
             throw e;
         } catch (Throwable e) {
-            throw new IllegalStateException("cannot create generated bootstrap for " + module, e);
+            throw new IllegalStateException("cannot create generated bootstrap for " + module.module(), e);
         }
     }
 }

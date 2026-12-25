@@ -12,6 +12,7 @@ import jolt.compile.CompiledModule;
 import jolt.compile.ModuleCompiler;
 import jolt.compile.ModuleFingerprint;
 import jolt.source.ApplicationGraph;
+import jolt.source.ModuleFiles;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,9 +73,7 @@ class ClassRedefinerTest {
     private CompiledModule compile(String module, String body) throws Exception {
         Path version = Files.createTempDirectory(directory, module);
         String declaration = module.equals("first") ? "class First" : "class Second extends first.First";
-        Path source = version.resolve("source").resolve(className(module).replace('.', '/') + ".java");
-        Files.createDirectories(source.getParent());
-        Files.writeString(source, "package " + module + "; @jolt.api.Service public " + declaration
+        ModuleFiles.write(version.resolve("source"), className(module).replace('.', '/') + ".java", "package " + module + "; @jolt.api.Service public " + declaration
                 + " { public static int get() { " + body + " } }");
         Path output = Files.createDirectory(version.resolve("output"));
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());

@@ -39,13 +39,13 @@ class ReleaseTest {
     private static final Path DEMO = Path.of("examples/visitors").toAbsolutePath();
 
     /** The packages of the demo and the framework, and the generated main class. */
-    private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("greeting", "state", "web", "jolt/application",
-            "jolt/api", "jolt/cache", "jolt/config", "jolt/http", "jolt/json", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web",
-            "jolt/web/runtime", "jolt/web/spi");
+    private static final Set<String> PACKAGES_IN_THE_DEMO = Set.of("com/example/visitors/greeting",
+            "com/example/visitors/state", "com/example/visitors/web", "jolt/application", "jolt/api", "jolt/cache",
+            "jolt/config", "jolt/http", "jolt/json", "jolt/launch", "jolt/lifecycle", "jolt/spi", "jolt/web", "jolt/web/runtime", "jolt/web/spi");
 
     /**
      * The lower module uses objects of upper ones. By class name, the list has another order than the creation, and the
-     * module {@code Process} has the name of a class that Java imports everywhere.
+     * package {@code Process.jobs} starts with the name of a class that Java imports everywhere.
      */
     private static final Map<String, String> WIRING = Map.of(
             "base/Port.java", "package base; public interface Port { String name(); }",
@@ -95,8 +95,8 @@ class ReleaseTest {
                         }
                     }
                     """,
-            "Process/Jobs.java", """
-                    package com.acme.jobs;
+            "jobs/Jobs.java", """
+                    package Process.jobs;
                     @jolt.api.Service public class Jobs implements base.Port, AutoCloseable {
                         public void close() {}
                         public Jobs() { System.out.println("created Jobs"); }
@@ -141,7 +141,7 @@ class ReleaseTest {
             assertEquals(0, release.status(), release::log);
             assertEquals(CREATED, linesWith("created ", release));
             assertEquals(List.of("same object: true"), linesWith("same object", release));
-            assertEquals("[jolt] closed: [top.Top, base.User, base.First, com.acme.jobs.Jobs, base.Second, base.Outer$Nested]\n",
+            assertEquals("[jolt] closed: [top.Top, base.User, base.First, Process.jobs.Jobs, base.Second, base.Outer$Nested]\n",
                     release.errors());
         }
         try (JavaProcess development = JavaProcess.start(directory, "0",

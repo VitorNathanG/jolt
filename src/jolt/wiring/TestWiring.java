@@ -43,7 +43,7 @@ public final class TestWiring {
             PositionReader positions = new PositionReader(new DeclarationPlaces(tests, sources));
             ModuleErrors errors = new ModuleErrors(positions);
             Map<String, String> codecs = new HashMap<>();
-            TestReader reader = new TestReader(tests.name(), classes, positions, errors, caseFiles, codecs);
+            TestReader reader = new TestReader(tests.mainPackage(), classes, positions, errors, caseFiles, codecs);
             List<TestModel> found = reader.read();
             return errors.isEmpty() ? new Result.Found(found, reader.needsEveryRun(), codecs)
                     // Test classes can lead to the same error in a superclass that they share.

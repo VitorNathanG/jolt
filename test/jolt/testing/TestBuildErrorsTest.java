@@ -61,6 +61,7 @@ class TestBuildErrorsTest {
                         "the parameter cannot receive the elements of b, which are java.lang.String"),
                 mistake("@Test @JsonCases(\"none.json\") void a(int b) {}", "there is no file none.json"),
                 mistake("@Test @JsonCases(\"inner/x.json\") void a(int b) {}", "there is no file inner/x.json"),
+                mistake("@Test @JsonCases(\"x.json\\0\") void a(int b) {}", "there is no file x.json"),
                 mistake("@Test @JsonCases(\"x.json\") void a(Thread b) {}", "java.lang.Thread"),
                 mistake("@Test @Case(\"1\") @Case.All({@Case(\"2\"), @Case(\"3\")}) void a(int b) {}", "repeat @Case instead"),
                 mistake("@Test @Case.All({}) void a(int b) {}", "repeat @Case instead of writing @Case.All"),
@@ -151,40 +152,71 @@ class TestBuildErrorsTest {
     }
 
     static Stream<Arguments> misplacedFiles() {
-        return Stream.of(Arguments.of("other/OtherTest.java", "there is no module other"),
-                Arguments.of("Loose.java", "only application.properties and directories with the names of modules can be here"),
-                Arguments.of("shop/notes.txt", "only Java sources and JSON files that tests name can be here"),
-                Arguments.of("shop/unused.json", "no test names this file with @JsonCases"),
-                Arguments.of("shop/module-info.java", "tests belong to the module that they test"));
+        return Stream.of(Arguments.of("other/src/test/java/other/OtherTest.java", "other/src/test", "there is no module other"),
+                Arguments.of("other/src/test/resources/other/cases.json", "other/src/test", "there is no module other"),
+                Arguments.of("shop/src/test/notes.txt", "", "only the directories java and resources can be here"),
+                Arguments.of("shop/src/test/kotlin/A.kt", "shop/src/test/kotlin", "only the directories java and resources can be here"),
+                Arguments.of("shop/src/test/java/shop/notes.txt", "", "only Java sources can be here"),
+                Arguments.of("shop/src/test/java/shop/cases.json", "", "only Java sources can be here"),
+                Arguments.of("shop/src/test/java/module-info.java", "", "tests belong to the module that they test"),
+                Arguments.of("shop/src/test/resources/shop/notes.txt", "", "only JSON files that tests name can be here"),
+                Arguments.of("shop/src/test/resources/shop/Other.java", "", "only JSON files that tests name can be here"),
+                Arguments.of("shop/src/test/resources/shop/unused.json", "", "no test names this file with @JsonCases"));
     }
 
     @ParameterizedTest
     @MethodSource("misplacedFiles")
-    void misplacedFileIsAnError(String file, String message) throws Exception {
-        application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void valid() {} }").testFile(file, "[]");
-        application.run().requireFailed(application.tests.resolve(file.startsWith("other") ? "other" : file) + ": ", message);
+    void misplacedFileIsAnError(String file, String named, String message) throws Exception {
+        application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void valid() {} }").file(file, "[]");
+        application.run().requireFailed(application.source.resolve(named.isEmpty() ? file : named) + ": " + message);
+    }
+
+    @Test
+    void javaFilesOutsideOfModulesAreAnError() throws Exception {
+        application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void valid() { Trace.add(\"wrong\"); } }")
+                .file("Loose.java", "").file("tools/scripts/Tool.java", "");
+        application.run().requireFailed("Java files outside of a module: [Loose.java, tools/scripts/Tool.java]"
+                + " — the sources of a module are in <module>/src/main/java");
+        assertEquals(List.of(), application.trace());
     }
 
     @Test
     void hiddenFilesAreIgnored() throws Exception {
         application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void valid() {} }")
-                .testFile(".DS_Store", "").testFile("shop/.notes", "");
+                .file(".DS_Store", "").file("shop/src/test/.notes", "").file("shop/src/test/java/.idea/Wrong.java", "wrong")
+                .file("shop/src/test/resources/.notes", "").file(".idea/src/test/java/Wrong.java", "wrong");
         application.run().requirePassed();
     }
 
     @Test
     void directoryWithoutATestIsAnError() throws Exception {
-        assertEquals(List.of("no tests in " + application.tests), application.run().requireFailed().notes());
-        Files.createDirectory(application.tests.resolve("shop"));
-        application.run().requireFailed(application.tests.resolve("shop") + ": there is no test");
+        String none = "no tests in " + application.source + " — those of a module are in <module>/src/test/java";
+        assertEquals(List.of(none), application.run().requireFailed().notes());
+        Files.createDirectories(application.testPath("shop/Helper.java").getParent());
+        assertEquals(List.of(none), application.run().requireFailed().notes());
+        Path cases = application.source.resolve("shop/src/test/resources/cases.json");
+        application.file("shop/src/test/resources/cases.json", "[]");
+        application.run().requireFailed(application.source.resolve("shop/src/test") + ": there is no test");
+        Files.delete(cases);
         application.test("shop/Helper.java", "package shop;\nclass Helper {}");
-        application.run().requireFailed(application.tests.resolve("shop") + ": there is no test");
+        application.run().requireFailed(application.source.resolve("shop/src/test") + ": there is no test");
     }
 
     @Test
     void packageOfAnotherModuleIsAnError() throws Exception {
         application.testFile("shop/PageTest.java", "package web; class PageTest { @jolt.test.Test void a() {} }");
         application.run().requireFailed("the package web belongs to the module web");
+    }
+
+    /** The tests of the module can use a package below that of another module, whose sources all are in longer ones. */
+    @Test
+    void mainPackageOfAnotherModuleIsAnErrorButAPackageBesideItIsNot() throws Exception {
+        application.module("tools/A.java", "package com.acme.a; public class A {}").module("tools/B.java", "package com.acme.b; public class B {}")
+                .test("shop/CartTest.java", "package com.acme.shop;\nclass CartTest { @Test void a() {} }");
+        assertEquals(List.of("shop 1 passed"), application.run().requirePassed().counts());
+        application.run("shop/com.acme.shop.CartTest").requirePassed();
+        application.test("shop/CartTest.java", "package com.acme;\nclass CartTest { @Test void a() {} }");
+        application.run().requireFailed("the package com.acme belongs to the module tools");
     }
 
     @Test
@@ -272,8 +304,7 @@ class TestBuildErrorsTest {
 
     @Test
     void equalNamesForSelectionAreAnError() throws Exception {
-        application.module("shop/other/Any.java", "package Outer; class Any {}")
-                .test("shop/other/Inner.java", "package Outer;\nclass Inner { @Test void a() {} }")
+        application.test("shop/other/Inner.java", "package Outer;\nclass Inner { @Test void a() {} }")
                 .test("shop/Outer.java", "package shop;\nclass Outer { @Nested class Inner { @Test void a() {} } }");
         application.run().requireFailed("two classes with tests have the name Outer.Inner");
     }
@@ -282,29 +313,51 @@ class TestBuildErrorsTest {
     void namesOfGeneratedAndImportedClassesAreErrors() throws Exception {
         application.module("shop/CartTestRunner.java", "package shop; class CartTestRunner {}")
                 .test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void a() {} }")
-                .module("TestMain/Any.java", "package TestMain; class Any {}")
-                .test("TestMain/AnyTest.java", "package TestMain;\nclass AnyTest { @Test void a() {} }")
+                .module("checks/Any.java", "package TestMain.checks; class Any {}")
+                .test("checks/AnyTest.java", "package TestMain.checks;\nclass AnyTest { @Test void a() {} }")
                 .test("web/shop.java", "package web;\nclass shop {}")
                 .test("web/PageTest.java", "package web;\nclass PageTest { PageTest(Page page) {} @Test void a() {} }")
-                .module("Process/Any.java", "package Process; class Any {}")
-                .test("Process/AnyTest.java", "package Process;\nclass AnyTest { @Test void a() {} }");
+                .module("jobs/Any.java", "package Process.jobs; class Any {}")
+                .test("jobs/AnyTest.java", "package Process.jobs;\nclass AnyTest { @Test void a() {} }");
         application.run().requireFailed("the name shop.CartTestRunner is reserved for a generated class",
-                "a class that Java imports everywhere has the name of the module", "the generated main class has the name of the module",
+                "the package Process.jobs starts with the name of a class that Java imports everywhere",
+                "the package TestMain.checks starts with the name of the generated main class",
                 "a class with the name shop hides a package");
         application.module("shop/JoltModuleTests.java", "package shop; class JoltModuleTests {}");
         application.run("shop").requireFailed("the name shop.JoltModuleTests is reserved for a generated class");
     }
 
+    /** The class in the main package calls the test, which is in another package. */
+    @Test
+    void classInTheMainPackageCanHideThePackageOfATest() throws Exception {
+        application.module("tools/com.java", "package com.acme; class com {}")
+                .test("tools/PartTest.java", "package com.acme.part;\nclass PartTest { @Test void a() {} }");
+        application.run().requireFailed("a class with the name com hides a package that the generated source of com.acme.JoltModuleTests needs");
+        application.module("tools/com.java", "package com.acme; class jolt {}")
+                .test("tools/PartTest.java", "package Record.part;\nclass PartTest { @Test void a() {} }");
+        application.run().requireFailed("a class with the name jolt hides a package", "a class with the name Record hides a package");
+    }
+
     @Test
     void filesThatCannotBeReadAsTestsAreErrors() throws Exception {
         application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void a() {} }");
-        Path link = Files.createSymbolicLink(application.tests.resolve("shop/again"), application.tests);
+        Path link = Files.createSymbolicLink(application.source.resolve("shop/src/test/java/shop/again"), application.source);
         application.run().requireFailed(link + ": links to directories are not followed");
         Files.delete(link);
-        link = Files.createSymbolicLink(application.tests.resolve("web"), application.source);
+        link = Files.createSymbolicLink(application.source.resolve("web/src/test"), application.source.resolve("shop/src/test"));
         application.run().requireFailed(link + ": links to directories are not followed");
         Files.delete(link);
-        Path source = application.tests.resolve("shop/Latin.java");
+        Path tests = application.source.resolve("web/src/test");
+        Files.writeString(tests, "");
+        application.run().requireFailed(tests + ": this must be a directory");
+        Files.delete(tests);
+        link = Files.createSymbolicLink(application.source.resolve("shop/src/test/resources"), application.source);
+        application.run().requireFailed(link + ": links to directories are not followed");
+        Files.delete(link);
+        Path settings = Files.createSymbolicLink(application.source.resolve("application-test.properties"), Path.of("missing"));
+        application.run().requireFailed(settings + ": this must be a file");
+        Files.delete(settings);
+        Path source = application.testPath("shop/Latin.java");
         Files.write(source, new byte[] {'/', '/', (byte) 0xe9});
         application.run().requireFailed("not valid UTF-8: " + source);
     }
@@ -313,7 +366,7 @@ class TestBuildErrorsTest {
     void placesThatCannotBeUsedAreErrors() throws Exception {
         application.test("shop/CartTest.java", "package shop;\nclass CartTest { @Test void a() {} }");
         application.storeIn(application.source.resolve("work/tests"));
-        application.run().requireFailed("which must not be in the source root or the tests");
+        application.run().requireFailed("which must not be in the source root");
         assertTrue(Files.notExists(application.source.resolve("work")));
         application.storeIn(directory.resolve("with:colon"));
         application.run().requireFailed("a class path cannot have a path with \":\"");

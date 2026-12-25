@@ -69,8 +69,8 @@ public final class ModuleWiring {
                 .map(CompiledClass::sourceFile).collect(Collectors.toSet());
         PositionReader positions = new PositionReader(new DeclarationPlaces(module, sourcesOfObjects));
         ModuleErrors errors = new ModuleErrors(positions);
-        TypeRules rules = new TypeRules(module.name(), classes);
-        rejectReservedNames(module.name(), ownClasses, errors);
+        TypeRules rules = new TypeRules(module.mainPackage(), classes);
+        rejectReservedNames(module.mainPackage(), ownClasses, errors);
         ConfigurationReader configurationReader = new ConfigurationReader(classes, rules, positions, errors);
         List<ConfigurationModel> configurations = configurationReader.read(ownClasses);
         List<ResourceModel> resources =
@@ -83,14 +83,14 @@ public final class ModuleWiring {
         List<BeanModel> orderedBeans = new BeanOrderer(errors).order(beans);
         if (!errors.isEmpty()) return new Result.Rejected(errors.all());
         BootstrapGenerator generator =
-                new BootstrapGenerator(module.name(), classes, configurations, resources, orderedBeans, controllers, json.records());
+                new BootstrapGenerator(module.name(), module.mainPackage(), classes, configurations, resources, orderedBeans, controllers, json.records());
         return new Result.Generated(generator.model(), generator.generate(wiring));
     }
 
-    private static void rejectReservedNames(String module, List<CompiledClass> classes, ModuleErrors errors) {
+    private static void rejectReservedNames(String mainPackage, List<CompiledClass> classes, ModuleErrors errors) {
         for (CompiledClass type : classes) {
             String name = type.simpleName();
-            if (type.enclosing().isEmpty() && type.packageName().equals(module)
+            if (type.enclosing().isEmpty() && type.packageName().equals(mainPackage)
                     && (name.equals(ModuleModel.BOOTSTRAP) || name.startsWith(ModuleModel.BOOTSTRAP + "$")))
                 errors.add(type, "the name " + name + " is reserved for generated classes");
         }

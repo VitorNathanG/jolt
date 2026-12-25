@@ -3,6 +3,7 @@ package jolt.source;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,18 +17,18 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * The content of a directory with tests, whose subdirectories have the names of modules.
+ * The tests of an application, which are in {@code src/test} of each module, and what they need.
  *
- * @param modules the sources by the name of their module
+ * @param modules the sources by the name of their module, for each that has a file there
  * @param caseFiles the JSON files
  * @param settings the file with the settings for tests
  * @param errors files that have no meaning, which must not be ignored
  */
 public record TestSources(Path root, Map<String, List<SourceFile>> modules, Map<Path, byte[]> caseFiles,
                           Optional<byte[]> settings, List<String> errors) {
-    public static final String SETTINGS = "application.properties";
+    public static final String SETTINGS = "application-test.properties";
+    private static final Path RESOURCES = Path.of("src", "test", "resources");
     private static final String CASES = ".json";
-    private static final String LINK = ": links to directories are not followed";
 
     public TestSources {
         modules = Collections.unmodifiableMap(new TreeMap<>(modules));
@@ -35,47 +36,74 @@ public record TestSources(Path root, Map<String, List<SourceFile>> modules, Map<
         errors = List.copyOf(errors);
     }
 
-    /** Reads each file once. Hidden files are ignored. */
+    /** Reads each file once. Hidden files are ignored. Gets the names of the modules that have sources. */
     public static TestSources read(Path root, Set<String> modules) throws IOException {
         Map<String, List<SourceFile>> sources = new TreeMap<>();
         Map<Path, byte[]> caseFiles = new TreeMap<>();
-        Optional<byte[]> settings = Optional.empty();
         List<String> errors = new ArrayList<>();
-        for (Path entry : visibleIn(root)) {
-            String name = entry.getFileName().toString();
-            if (isLinkToDirectory(entry)) errors.add(entry + LINK);
-            else if (Files.isDirectory(entry)) {
-                if (modules.contains(name)) sources.put(name, readModule(entry, caseFiles, errors));
-                else errors.add(entry + ": there is no module " + name);
-            } else if (name.equals(SETTINGS)) settings = Optional.of(Files.readAllBytes(entry));
-            else errors.add(entry + ": only " + SETTINGS + " and directories with the names of modules can be here");
+        for (Path module : visibleIn(root)) {
+            // Links in place of modules are noted with the sources.
+            if (!Files.isDirectory(module) || isLinkToDirectory(module)) continue;
+            Optional<Path> directory = directoryIn(module, "src", errors);
+            if (directory.isPresent()) directory = directoryIn(directory.get(), "test", errors);
+            if (directory.isEmpty()) continue;
+            String name = module.getFileName().toString();
+            List<Path> files = new ArrayList<>();
+            List<SourceFile> own = new ArrayList<>();
+            for (Path entry : visibleIn(directory.get())) {
+                String kind = entry.getFileName().toString();
+                if (!kind.equals("java") && !kind.equals("resources") || !Files.isDirectory(entry))
+                    errors.add(entry + ": only the directories java and resources can be here");
+                else collect(entry, files, errors);
+            }
+            for (Path file : files) {
+                if (file.startsWith(module.resolve(RESOURCES))) {
+                    if (file.toString().endsWith(CASES)) caseFiles.put(file, Files.readAllBytes(file));
+                    else errors.add(file + ": only JSON files that tests name can be here");
+                } else if (file.endsWith("module-info.java")) errors.add(file + ": tests belong to the module that they test");
+                else if (SourceFile.isSource(file)) own.add(SourceFile.read(file, Map.of()));
+                else errors.add(file + ": only Java sources can be here; files that tests name are in " + RESOURCES);
+            }
+            if (files.isEmpty()) continue;
+            if (modules.contains(name)) sources.put(name, own);
+            else errors.add(directory.get() + ": there is no module " + name + ", because it has no sources in " + SourceTree.MAIN);
         }
-        return new TestSources(root, sources, caseFiles, settings, errors);
+        Path settings = root.resolve(SETTINGS);
+        if (!Files.isRegularFile(settings) && Files.exists(settings, LinkOption.NOFOLLOW_LINKS)) errors.add(settings + ": this must be a file");
+        return new TestSources(root, sources, caseFiles,
+                Files.isRegularFile(settings) ? Optional.of(Files.readAllBytes(settings)) : Optional.empty(), errors);
+    }
+
+    /** Compares the names in the directory, because a file system can ignore case. */
+    private static Optional<Path> directoryIn(Path parent, String name, List<String> errors) throws IOException {
+        Optional<Path> found = visibleIn(parent).stream().filter(entry -> entry.getFileName().toString().equals(name)).findFirst();
+        if (found.filter(TestSources::isLinkToDirectory).isPresent()) errors.add(linkError(found.get()));
+        else if (name.equals("test") && found.isPresent() && !Files.isDirectory(found.get()))
+            errors.add(found.get() + ": this must be a directory");
+        return found.filter(entry -> Files.isDirectory(entry) && !isLinkToDirectory(entry));
     }
 
     /** A link can lead back to a directory around it. */
     private static boolean isLinkToDirectory(Path entry) { return Files.isSymbolicLink(entry) && Files.isDirectory(entry); }
 
+    private static String linkError(Path link) { return link + ": links to directories are not followed"; }
+
     private static List<Path> visibleIn(Path directory) throws IOException {
         try (Stream<Path> entries = Files.list(directory)) {
-            return entries.filter(entry -> !entry.getFileName().toString().startsWith(".")).sorted().toList();
+            return entries.filter(entry -> !SourceTree.isLeftOut(entry)).sorted().toList();
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
     }
 
-    private static List<SourceFile> readModule(Path directory, Map<Path, byte[]> caseFiles, List<String> errors)
-            throws IOException {
-        List<SourceFile> sources = new ArrayList<>();
-        for (Path entry : visibleIn(directory)) {
-            if (isLinkToDirectory(entry)) errors.add(entry + LINK);
-            else if (Files.isDirectory(entry)) sources.addAll(readModule(entry, caseFiles, errors));
-            else if (entry.endsWith("module-info.java")) errors.add(entry + ": tests belong to the module that they test");
-            else if (SourceFile.isSource(entry)) sources.add(SourceFile.read(entry, Map.of()));
-            else if (entry.toString().endsWith(CASES)) caseFiles.put(entry, Files.readAllBytes(entry));
-            else errors.add(entry + ": only Java sources and JSON files that tests name can be here");
+    private static void collect(Path directory, List<Path> files, List<String> errors) throws IOException {
+        if (isLinkToDirectory(directory)) {
+            errors.add(linkError(directory));
+            return;
         }
-        return sources;
+        for (Path entry : visibleIn(directory))
+            if (Files.isDirectory(entry)) collect(entry, files, errors);
+            else files.add(entry);
     }
 
     /**
@@ -84,11 +112,13 @@ public record TestSources(Path root, Map<String, List<SourceFile>> modules, Map<
      */
     public Map<String, List<String>> packageErrors(ApplicationGraph application, Set<String> libraryPackages) {
         Map<String, List<String>> errors = new TreeMap<>();
-        new ApplicationSources(modules, List.of()).sourceErrors(libraryPackages)
-                .forEach((module, found) -> errors.computeIfAbsent(module, _ -> new ArrayList<>()).addAll(found));
+        modules.forEach((module, sources) -> {
+            List<String> found = ApplicationSources.sourceErrorsOf(module, sources, libraryPackages);
+            if (!found.isEmpty()) errors.put(module, found);
+        });
         Map<String, String> owners = new TreeMap<>();
         for (SourceModule module : application.modules().values()) {
-            owners.put(module.name(), module.name());
+            owners.put(module.mainPackage(), module.name());
             for (SourceFile source : module.sources())
                 source.names().declaredPackage().ifPresent(name -> owners.put(name, module.name()));
         }
@@ -114,11 +144,15 @@ public record TestSources(Path root, Map<String, List<SourceFile>> modules, Map<
     /** The tests of one module, with the other modules that they or the module itself can use directly. */
     public SourceModule testsOf(String module, ApplicationGraph application) {
         Map<String, List<SourceFile>> sources = new TreeMap<>();
-        application.modules().forEach((name, found) -> sources.put(name, found.sources()));
+        Map<String, String> mainPackages = new TreeMap<>();
+        application.modules().forEach((name, found) -> {
+            sources.put(name, found.sources());
+            mainPackages.put(name, found.mainPackage());
+        });
         sources.merge(module, modules.get(module), (own, tests) -> Stream.concat(own.stream(), tests.stream()).toList());
-        Set<String> imports = new TreeSet<>(SourceGraph.connect(sources).get(module).imports());
+        Set<String> imports = new TreeSet<>(SourceGraph.connect(sources, mainPackages).get(module).imports());
         imports.addAll(application.module(module).imports());
-        return new SourceModule(module, modules.get(module), imports);
+        return new SourceModule(module, mainPackages.get(module), modules.get(module), imports);
     }
 
     /** The other modules that the tests of a module can use, directly or not. */
@@ -130,6 +164,10 @@ public record TestSources(Path root, Map<String, List<SourceFile>> modules, Map<
         return dependencies;
     }
 
-    /** The name of a file with cases on the class path of a test process. */
-    public String resourceOf(Path caseFile) { return root.relativize(caseFile).toString(); }
+    /** The files with cases of a module, with their names on the class path of a test process. */
+    public Map<Path, String> caseFilesOf(String module) {
+        Path resources = root.resolve(module).resolve(RESOURCES);
+        return caseFiles.keySet().stream().filter(file -> file.startsWith(resources))
+                .collect(Collectors.toMap(file -> file, file -> resources.relativize(file).toString()));
+    }
 }

@@ -13,11 +13,28 @@ core busy. Make the file readable or remove it.
 Impact 2, because requests only compete for processor time until then. Frequency 1, because it needs an
 unreadable file and many changed files at the same time.
 
+## A file that vanishes during a search is reported as an error
+
+If any file or directory in the source root vanishes at the moment in which Jolt lists it, such as a temporary file of an editor, the log
+says "ERROR watching sources" and Jolt compares the sources again. A release or the command for tests ends with an error instead and must be
+started again.
+
+Impact 2, because a command must be repeated. Frequency 2, by an estimate, because tools that create temporary files beside sources are common,
+but the moment is short.
+
+## A link that leads nowhere is not named
+
+If a directory in the source root, or its `src`, `src/main` or `src/main/java`, is a link whose target does not exist, Jolt ignores it
+without the note that it writes about other links.
+
+Impact 1, because links to directories are not followed anyway. Frequency 1, because it needs a broken link in one of these places.
+
 ## Modules that differ only in case can share an output directory
 
 The modules `State` and `state` can exist together if the file system of the sources
 distinguishes case. If that of `work/` ignores it, both have the same output directory at
-startup, and the application does not start. Rename one of them.
+startup, and the application does not start. Rename one of them. The same is expected for the tests of two modules whose main packages
+differ only in case, because their generated classes are together on a class path. This was not tried.
 
 Impact 8, because the application does not start. Frequency 1, because it needs two such
 modules and two different file systems.
@@ -88,6 +105,20 @@ If `libraries.txt` is a link whose target does not exist, the application starts
 their packages as missing. Correct the link.
 
 Impact 2, because the messages hide the cause. Frequency 1, because it needs a broken link with this name.
+
+## A link to a missing JSON file ends the command for tests
+
+If a file in `src/test/resources` is a link whose target does not exist, the command ends with the exception for this file instead of
+an error beside the others. Correct the link.
+
+Impact 2, because other errors are not shown. Frequency 1, because it needs a broken link in this place.
+
+## A conflict can name a module that has already given up the package
+
+If one edit moves a package from one module to another, and the first one does not compile, Jolt keeps its running version. This version
+still has the package, so the message about the conflict names both modules. The error of the compiler is logged before it. Fix it first.
+
+Impact 2, because the second message is confusing. Frequency 1, because both must be in the same edit.
 
 ## Many quick reloads can be reported as versions that stay in memory
 
@@ -172,11 +203,12 @@ an object, such as that of a handler for events, does not find it. In a release 
 Impact 5, because the library rejects or ignores the object. Frequency 1, because few libraries read types from an object that is
 injected by its interface.
 
-## A module or class with the name of a Java class cannot always have tests
+## A package with the name of a class cannot always have tests
 
-The generated source for tests writes the names of packages. A class named like a module, in the package of the tests or in `java.lang`,
-hides this package. A module `Process` therefore cannot have tests, and neither can a class in a package that also has a class
-named like a module that it needs. Jolt reports both as errors. Give the class or the module another name.
+The generated source for tests writes the names of packages. A class named like the first part of a package, in the package of the tests, in the main package of their module or in
+`java.lang`, hides this package. A module whose main package is `Process` or `Process.jobs` therefore cannot have tests, and neither can a class in a
+package that also has a class named like the first part of a main package that it needs, such as `com`. Jolt reports both as errors. Give the
+class or the package another name.
 
 Impact 4, because something must be renamed. Frequency 1, because names of packages begin with a small letter and those of
 classes with a capital one.
@@ -185,15 +217,14 @@ classes with a capital one.
 
 If the elements of a list for `@CasesFrom` do not fit the parameter because of their type arguments, or generated source cannot use a
 type or a constructor, such as one without a modifier in another package, the compiler reports it for the generated class, such as `VisitsTestRunner`. The message names the types, but not the line of
-the test. No test of the module runs until it is fixed. The same applies to a `@Case` whose values have more than 65535 bytes. Two
-messages of Jolt also name a wrong reason: one says that a public method must be public if its class is not, and one about the
-parameters of a constructor names the bootstrap instead of the runner.
+the test. No test of the module runs until it is fixed. The same applies to a `@Case` whose values have more than 65535 bytes. One
+message of Jolt also names a wrong reason: it says that a public method must be public if its class is not.
 
 Impact 2, because the place must be found by the name of the class. Frequency 2, because the common mistakes are found before.
 
 ## Stored test results of deleted applications stay in the work directory
 
-`jolt.Tests` keeps the results of each pair of source and test directory in its own directory in `work/tests`. Those of a pair that no
+`jolt.Tests` keeps the results of each source root in its own directory in `work/tests`. Those of one that no
 longer exists stay there until `make clean`.
 
 Impact 1, because only space is lost. Frequency 2, because most working directories have one application.
@@ -262,10 +293,10 @@ that was created without support for attached ones. The test still fails, but th
 
 Impact 2, because the second failure appears after the first is fixed. Frequency 1, because few exceptions are created like this.
 
-## Tests reject the import of an empty package with the name of a module
+## Tests reject the import of a main package without sources
 
-A module can have all its classes in packages with other names. Its own package then has only generated code, which tests are compiled
-without. `import greeting.*` is an error in a test of such a module. The command for tests is also expected to reject an application with this
+A module can have all its classes in packages below its main package. The main package then has only generated code, which tests are compiled
+without. `import com.example.shop.*` is an error in a test of such a module. The command for tests is also expected to reject an application with this
 import in another module, although a release accepts it. This was not tried. Remove the import.
 
 Impact 5, because no test runs until the import is removed. Frequency 1, because the import has no use.
@@ -301,15 +332,15 @@ Impact 5, because a correct test can fail. Frequency 1, because extensions rarel
 
 If a person starts `jolt.tests.TestMain` directly, a selected test that is disabled is an error, and the name `shop/` selects the module
 `shop`. `make app-test` reports the disabled test and rejects the name. Without the system property `jolt.test.settings`, the main class
-reads `application.properties` in the working directory, which can be the file for development. Start it in another directory, or set
-the property. If a test calls `Runtime.halt(0)`, the status is 0, and only the last line with the counts is missing. The status is also 0
+reads `application-test.properties` in the working directory instead of the source root, and says nothing if it is missing. Start it in the source
+root, or set the property. If a test calls `Runtime.halt(0)`, the status is 0, and only the last line with the counts is missing. The status is also 0
 if a shutdown hook fails after the last test. The failure is then printed after the counts.
 
-Impact 6, because tests could use a database for development. Frequency 1, because the main class is rarely started directly.
+Impact 4, because tests can fail without their settings. Frequency 1, because the main class is rarely started directly.
 
 ## Exported variables change the tests of an application
 
-Make also takes `JOBS`, `ALL`, `ONLY`, `TESTS` and `SILENCE` from the environment, like `SOURCE`. An exported `JOBS=max` of another tool
+Make also takes `JOBS`, `ALL`, `ONLY` and `SILENCE` from the environment, like `SOURCE`. An exported `JOBS=max` of another tool
 makes `make app-test` fail with a message about a positive number. Remove the variable from the environment.
 
 Impact 3, because the message names the option. Frequency 1, because few people export such names.

@@ -93,8 +93,8 @@ generates a class with direct calls for the routes of each controller.
 
 ### 3.1 `VisitorStore`
 
-[`examples/visitors/state/VisitorStore.java`](../examples/visitors/state/VisitorStore.java) is the
-bottom module:
+[`VisitorStore`](../examples/visitors/state/src/main/java/com/example/visitors/state/VisitorStore.java) is the only class of the
+bottom module, `state`:
 
 ```java
 @Service
@@ -123,7 +123,7 @@ that consumes it.
 
 ### 3.2 `GreetingService`
 
-[`examples/visitors/greeting/GreetingService.java`](../examples/visitors/greeting/GreetingService.java)
+[`GreetingService`](../examples/visitors/greeting/src/main/java/com/example/visitors/greeting/GreetingService.java)
 is a normal constructor-injected service:
 
 ```java
@@ -137,10 +137,10 @@ public final class GreetingService {
 }
 ```
 
-The `import state.VisitorStore` line has two roles:
+The `import com.example.visitors.state.VisitorStore` line has two roles:
 
 1. It is an ordinary Java dependency used by `javac`.
-2. Jolt finds the module that owns the package `state` and creates the graph edge
+2. Jolt finds the module that owns the package `com.example.visitors.state` and creates the graph edge
    `greeting -> state`.
 
 The service normalizes visitor names, applies the current scoring rule, and
@@ -149,7 +149,7 @@ of the service, which use the same record.
 
 ### 3.3 `DashboardController`
 
-[`examples/visitors/web/DashboardController.java`](../examples/visitors/web/DashboardController.java)
+[`DashboardController`](../examples/visitors/web/src/main/java/com/example/visitors/web/DashboardController.java)
 declares the HTTP surface:
 
 ```java
@@ -295,7 +295,7 @@ another package with the simple name of `@Consumes` or `@Produces` can take the 
 
 For each module,
 [`BootstrapGenerator`](../src/jolt/wiring/BootstrapGenerator.java) creates
-`<module>.JoltModuleBootstrap`, which does nothing if the module declares no
+`JoltModuleBootstrap` in the main package of the module, which does nothing if the module declares no
 service, controller, configuration record or kept resource. It is one Java source, in which every other generated class is a nested one. In development,
 it is in the directory `jolt-generated-source` of the output. This name cannot be that of a package, and Java files below it are never read as sources, so the
 output can be in a source root.
@@ -306,7 +306,7 @@ whose package a variable of the generated code would hide, if there is any. The 
 declares each object by its name with a method that calls the constructor directly:
 
 ```java
-context.declare("greeting.GreetingService", JoltModuleBootstrap::create0);
+context.declare("com.example.visitors.greeting.GreetingService", JoltModuleBootstrap::create0);
 
 private static Object create0(Dependencies dependencies) throws Throwable {
     return new GreetingService(dependencies.require(VisitorStore.class));
@@ -649,10 +649,15 @@ or `400` without invoking the controller when conversion cannot proceed.
 
 ## 6. Source graph
 
-[`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns source discovery and
-all graph algorithms. A directory in the source root is a module if it has Java files. It
-owns the packages that its sources declare, and the package with its own name, which
-contains the generated bootstrap.
+[`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns
+all graph algorithms. [`SourceTree`](../src/jolt/source/SourceTree.java) finds the files: a directory in the source root is a module if it
+has Java files in `src/main/java`, any other Java file is outside of a module, and hidden files, generated source and `src/test` are left
+out. `SourceWatcher` uses the same search, so it signals exactly for the files that a reload reads or rejects.
+
+A module owns the packages that its sources declare, and its main package, which contains the generated bootstrap. This is the
+longest package that is equal to or above all others of the module. `SourceModule` has it, derived once from the
+sources without tests, and `ModuleModel` passes it on. The name of the module is not used for it, because packages usually begin with a reversed
+domain name, and a setting for it would have to be kept equal to the sources by hand.
 
 Each `.java` file of a module is read once, as UTF-8. Directories and dangling links
 with that extension are ignored. [`SourceNames`](../src/jolt/source/SourceNames.java)
@@ -667,14 +672,14 @@ over each `SourceFile` whose path and text did not change, with its names.
 
 The graph is built in these steps:
 
-- `ApplicationSources` fails if a Java file is directly in the source root, where it
-  belongs to no module.
-- [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) finds the errors of
+- [`ApplicationSources`](../src/jolt/source/ApplicationSources.java) fails if a Java file belongs to no module. It then finds the errors of
   single modules: a source that the parser cannot read, a source with code but without
-  a package, a package reserved for the JDK or Jolt, and a package of a library. The JDK packages
+  a package, a package reserved for the JDK or Jolt, a package of a library, packages without a common start, and
+  a main package that is reserved or in a library. The JDK packages
   are those of the boot layer, exported or not.
 - [`PackageOwners`](../src/jolt/source/PackageOwners.java) assigns each package to its
-  module, and fails if it has several.
+  module, and fails if it has several, or if a main package belongs to another module too. No name leads to a main package
+  without sources.
 - `SourceGraph` finds the imports of each module: imported and qualified names in
   packages of other modules, `import module` with the name of one, and the `requires`
   directives in its `module-info.java`.
@@ -768,7 +773,7 @@ source module. Its resolution policy is:
 Each loader defines its classes in its unnamed module. The compiled declaration is
 never loaded, so exports are enforced only by the compiler.
 
-Therefore two builds of `greeting.GreetingService` belong to different types
+Therefore two builds of `com.example.visitors.greeting.GreetingService` belong to different types
 if their module loaders differ, even though the binary name is identical.
 Dropping the final strong references to a loader makes its class definitions
 and instances eligible for garbage collection.
@@ -856,7 +861,8 @@ application, which may never finish after such an error.
 
 `SourceRoot` resolves links in the source root once, at startup.
 
-Larger projects would require a native recursive watcher or incremental index.
+Every poll lists all directories in the root that are not hidden, except those with tests. On one Mac, this took 0.8 ms for the demo and
+55 ms with 10,000 other files in 500 directories. Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
 
@@ -907,7 +913,7 @@ Known limits:
 
 An edited module that does not compile is held back: the candidate takes its
 running sources, or leaves a new module out. Modules with a source that cannot be
-parsed, or with a package that is missing, reserved or in a library, are held back together before the graph
+parsed, with a package that is missing, reserved or in a library, or with packages without a common start are held back together before the graph
 is built, because their errors can hide imports of them. Imports and order are computed again after each compilation error,
 and the choice is repeated without compiling the staged modules again. They
 precede the held module in dependency order, so their outputs stay valid. The
@@ -1088,7 +1094,7 @@ sends 200 health probes while applying five fixtures.
 5. [`test/fixtures/5_cycle`](../test/fixtures/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
-The `test` target runs the JUnit tests in `test/jolt/` and the tests of the demo in `examples/visitors-tests` at the same
+The `test` target runs the JUnit tests in `test/jolt/` and the tests of the demo at the same
 time as this sequence. When all have succeeded, it also asserts generated method routing,
 route aliases, typed input and output, content negotiation failures, identity
 transitions, profiles, cycle rejection, and zero health failures.
@@ -1121,7 +1127,7 @@ passes the implementation itself for an interface, and an unmodifiable list for 
 module does not have to export its bootstrap, because all classes are on one class path. The
 calls are divided into several methods, because one can have at most 64 KB. The constant pool
 of the class still limits an application to roughly 40,000 objects, and that of a bootstrap
-a module to roughly 10,000. A module can have the name of a class in `java.lang`, which hides its package in the main class. A small class that
+a module to roughly 10,000. The main package of a module can start with the name of a class in `java.lang`, which hides it in the main class. A small class that
 imports its bootstrap then passes on the calls.
 
 [`SourceCopies`](../src/jolt/release/SourceCopies.java) writes the generated source to a directory beside the JAR.
@@ -1143,9 +1149,7 @@ which has no meaning on a class path.
 
 The build works in a new directory beside the target and moves the finished JAR over the
 target in one step. An interrupted build can leave the directory `.jolt-release-*` behind.
-Its only Java files are in directories for generated source, so it is not a module if the target is in the source root. A
-development loop that scans the root while the directory is deleted logs an error and scans
-again.
+Its name is hidden, so discovery skips it if the target is in the source root.
 
 [`LibraryCopies`](../src/jolt/release/LibraryCopies.java) copies the libraries to the working directory and compares their
 checksums there. After everything else succeeded, it moves each that is missing or damaged in the directory beside the target
@@ -1204,7 +1208,7 @@ generates Java source from the result:
 - The class `JoltModuleTests` for each module, which lists its test classes.
 - The class `jolt.tests.TestMain`, which is the only main class. Its arguments select modules, classes or tests.
 
-The codecs for types of JSON files are nested classes of `JoltTestJson` in the package of the tests, from the same `JsonGenerator` as
+The class `JoltModuleTests` is in the main package of the module. The codecs for types of JSON files are nested classes of `JoltTestJson` in the package of the tests, from the same `JsonGenerator` as
 for the application. All generated source is in `work/tests`.
 
 This source is compiled on a class path, where it can reach bootstraps in packages that a module does not export. javac checks
@@ -1243,7 +1247,7 @@ Each module that must run has its own process with the main class, so a crash, `
 other module. [`TestRun`](../src/jolt/test/TestRun.java) runs in this process and writes each result to a file.
 [`TestProcess`](../src/jolt/testing/TestProcess.java) follows this file from outside and compares it with the generated tests. A module
 passes only if every selected test reported a pass and the end was reported, which comes after the objects are closed.
-The exit status alone proves nothing. A person can also start the main class directly. It then reads `application.properties`
+The exit status alone proves nothing. A person can also start the main class directly. It then reads `application-test.properties`
 in the working directory and prints the results. Without the last line, which has the counts, the run is not complete.
 
 The results of tests that a method returns are reported at once, so that they survive a crash. If an extension repeats the
@@ -1307,7 +1311,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `LibraryCopies` / `PackagedLibraries` | Copies of the libraries beside a released JAR, and their check at its start |
 | `Launcher` / `Application` / `CreatedObjects` | Start of a released application, and the contracts with its main class |
 | `Tests` / `TestCommand` / `TestOptions` | Command that runs the tests of an application, and its steps |
-| `TestSources` | Files in the test directory, and the modules to which they belong |
+| `TestSources` | Files in `src/test` of the modules, and their errors |
 | `TestCompiler` | Compilation of tests as an addition to their module |
 | `TestWiring` / `TestReader` / `TestModel` | Tests, setups and cases from class files, and their validation |
 | `SourceText` / `JavaText` | Types, values and texts as Java source |
@@ -1336,10 +1340,11 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `Libraries` / `LibraryFile` / `LibraryException` | JARs and packages of the libraries, the file that lists them, and their errors |
 | `LibraryRepository` | Download of a missing library |
 | `SourceWatcher` | Low-latency signal that the metadata of sources, the configuration file or the list of libraries changed |
-| `SourceRoot` | Validation of the source root, and links in it that are not modules |
+| `SourceRoot` | Validation of the source root, and links in it that are not followed |
+| `SourceTree` | Places of the sources of each module, and of Java files outside of one |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
 | `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
-| `SourceGraph` / `SourceModule` / `SourceFile` | Source discovery and text, cycle detection, dependency closures |
+| `SourceGraph` / `SourceModule` / `SourceFile` | Text and main package of the sources, cycle detection, dependency closures |
 | `SourceNames` / `SourceParser` / `CompilerFiles` | Names in one source, the tasks of the compiler's parser, and files for the compiler without its extensions |
 | `DeclarationPlaces` | Positions of compiled declarations in the sources of a module |
 | `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
@@ -1425,8 +1430,8 @@ Change detection and reloads have these limits:
   class unusable until Jolt is restarted.
 - A module that cannot be activated, an unedited module that does not compile, a
   missing or ambiguous dependency between objects, a package with several owners, a
-  cycle, an invalid setting, a configuration file with a mistake in its format, or a Java file directly in the source root
-  blocks every edit until it is fixed. The last rule keeps the state of a module whose file was moved there by mistake.
+  cycle, an invalid setting, a configuration file with a mistake in its format, or a Java file outside of a module
+  blocks every edit until it is fixed. The last rule keeps the state of a module whose file was moved by mistake.
 - If an edit leaves a package without a source, or a file changes its name or package
   while others use its type by a qualified name or import its nested types or static
   members, these can lose their edge to the module. They can then be compiled first, and their error can reject the reload
@@ -1472,8 +1477,8 @@ Change detection and reloads have these limits:
   operation over many files, such as a branch switch, can be applied in parts.
   The last part is always compared again, but a module may lose its state on the
   way.
-- A module whose files stay empty for 100 ms is a valid module without beans, so
-  it loses its routes and state.
+- A source that stays empty for 100 ms is applied as an empty one, so its objects and routes are missing until it is
+  written. If no source of the module declares a package any more, the module keeps its running version instead.
 - Paths that vanish one after another, less than 100 ms apart, postpone reloads
   until they stop.
 - Files created and removed between two polls, and writes that keep the size

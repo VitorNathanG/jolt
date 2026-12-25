@@ -17,6 +17,7 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
+import jolt.source.ModuleFiles;
 import jolt.test.Selection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,7 +88,7 @@ class IncrementalTestsTest {
         TestedApplication.Run second = application.run().requirePassed();
 
         assertEquals(UNCHANGED, second.counts());
-        assertEquals(List.of(), second.notes());
+        assertEquals(List.of(settingsNote()), second.notes());
         assertRan();
         assertEquals(List.of("state 1 passed", "greeting 1 passed", "web 1 passed"), application.runAll().requirePassed().counts());
         assertRan("greeting", "state", "web");
@@ -151,11 +152,11 @@ class IncrementalTestsTest {
                 """);
         application.run().requirePassed();
         application.trace();
-        application.testFile("application.properties", "a.b=c");
+        application.testFile("application-test.properties", "a.b=c");
         assertEquals(List.of("state 1 passed", "greeting 1 passed", "web 1 passed"), application.run().counts());
         application.testFile("web/numbers.json", "[1, 2]");
         assertEquals(List.of("state 1 unchanged", "greeting 1 unchanged", "web 1 passed, 1 failed"), application.run().counts());
-        Files.delete(application.tests.resolve("application.properties"));
+        Files.delete(application.source.resolve("application-test.properties"));
         application.testFile("web/numbers.json", "[1]");
         assertEquals(List.of("state 1 passed", "greeting 1 passed", "web 1 passed"), application.run().counts());
     }
@@ -245,21 +246,21 @@ class IncrementalTestsTest {
     @Test
     void undoneCompilationErrorCompilesAndRunsNothing() throws Exception {
         application.run().requirePassed();
-        String text = Files.readString(application.tests.resolve("web/PageTest.java"));
+        String text = Files.readString(application.testPath("web/PageTest.java"));
         application.testFile("web/PageTest.java", text.replace("tested.count()", "tested.cuont()"));
         application.run().requireFailed("cannot find symbol");
         application.testFile("web/PageTest.java", text);
         TestedApplication.Run run = application.run().requirePassed();
         assertEquals(UNCHANGED, run.counts());
-        assertEquals(List.of(), run.notes());
+        assertEquals(List.of(settingsNote()), run.notes());
 
-        String page = Files.readString(application.source.resolve("web/Page.java"));
+        String page = Files.readString(ModuleFiles.source(application.source, "web/Page.java"));
         application.module("web/Page.java", "package web; class Page { broken }");
         application.run().requireFailed();
         application.module("web/Page.java", page);
         run = application.run().requirePassed();
         assertEquals(UNCHANGED, run.counts());
-        assertEquals(List.of(), run.notes());
+        assertEquals(List.of(settingsNote()), run.notes());
     }
 
     @Test
@@ -291,11 +292,14 @@ class IncrementalTestsTest {
         changeStore(5);
         application.run().requireFailed();
         assertEquals(before, filesIn(application.state(), "digests").size());
-        for (String file : List.of("PageTest.java", "Trace.java")) Files.delete(application.tests.resolve("web").resolve(file));
-        Files.delete(application.tests.resolve("web"));
+        for (String file : List.of("PageTest.java", "Trace.java")) Files.delete(application.testPath("web/" + file));
         application.run();
         assertTrue(filesIn(application.state(), "digests").size() < before);
         assertEquals(List.of(), filesIn(application.state(), "PageTest.class"));
+    }
+
+    private String settingsNote() {
+        return "settings of the tests: " + application.source.resolve("application-test.properties") + " (absent)";
     }
 
     private static List<Path> filesIn(Path directory, String name) throws IOException {
@@ -313,10 +317,8 @@ class IncrementalTestsTest {
         assertEquals(List.of("extra 1 passed", "state 1 unchanged", "greeting 1 unchanged", "web 1 unchanged"),
                 run.counts().stream().sorted(Comparator.comparing(line -> !line.startsWith("extra"))).toList());
 
-        for (String file : List.of("PartTest.java", "Trace.java")) Files.delete(application.tests.resolve("extra").resolve(file));
-        Files.delete(application.tests.resolve("extra"));
-        Files.delete(application.source.resolve("extra/Part.java"));
-        Files.delete(application.source.resolve("extra"));
+        for (String file : List.of("PartTest.java", "Trace.java")) Files.delete(application.testPath("extra/" + file));
+        Files.delete(ModuleFiles.source(application.source, "extra/Part.java"));
         assertEquals(UNCHANGED, application.run().requirePassed().counts());
     }
 
@@ -377,9 +379,8 @@ class IncrementalTestsTest {
         Path together = Files.createFile(directory.resolve("together"));
         application.test("state/StoreTest.java", meeting("state", "StoreTest", "web.started", "web.ended"))
                 .test("web/PageTest.java", meeting("web", "PageTest", "state.started"));
-        Files.delete(application.tests.resolve("greeting/GreeterTest.java"));
-        Files.delete(application.tests.resolve("greeting/Trace.java"));
-        Files.delete(application.tests.resolve("greeting"));
+        Files.delete(application.testPath("greeting/GreeterTest.java"));
+        Files.delete(application.testPath("greeting/Trace.java"));
         TestedApplication.Run parallel = application.run(new TestOptions(true, 2, TestOptions.DEFAULT.silence(), new Selection(List.of())));
         assertEquals(List.of("start", "start", "end", "end"), application.trace());
         Files.delete(together);

@@ -26,6 +26,7 @@ import jolt.config.SettingSources;
 import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
 import jolt.lifecycle.EndLimits;
+import jolt.source.ModuleFiles;
 import jolt.spi.ApplicationObjects;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
@@ -76,12 +77,10 @@ abstract class EngineTest {
 
     Path settingsFile() { return directory.resolve("application.properties"); }
 
-    Path source(String file) { return directory.resolve("source").resolve(file); }
+    Path source(String file) { return ModuleFiles.source(directory.resolve("source"), file); }
 
     void write(String file, String text) throws IOException {
-        Path path = source(file);
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, text);
+        ModuleFiles.write(directory.resolve("source"), file, text);
     }
 
     void delete(String file) throws IOException { Files.delete(source(file)); }

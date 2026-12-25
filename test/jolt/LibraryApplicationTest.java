@@ -14,6 +14,7 @@ import java.util.Map;
 import jolt.library.FixedAnswerServer;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
+import jolt.source.ModuleFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
@@ -147,7 +148,7 @@ class LibraryApplicationTest {
             assertEquals(PAGE, process.get(client, "/"), process::log);
 
             String resources = process.get(client, "/resources");
-            Path source = directory.resolve("source/web/Page.java");
+            Path source = ModuleFiles.source(directory.resolve("source"), "web/Page.java");
             Files.writeString(source, Files.readString(source).replace("String resources;", "String resources; int added;"));
             process.await("dropped=[web]");
             assertEquals(resources, process.get(client, "/resources"), process::log);

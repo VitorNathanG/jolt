@@ -102,13 +102,13 @@ final class ReferenceReader {
             String user = found.owner().binaryName();
             Optional<ClassDesc> hidden = typesOf(found.seen()).filter(named -> !rules.isAccessible(named, user)).findFirst();
             if (hidden.isPresent()) return Optional.of(start + "uses " + classes.find(elementOf(hidden.get()), user).qualifiedName()
-                    + ", which must be accessible from the generated module bootstrap; make it accessible");
+                    + ", which must be " + rules.accessible() + "; make it accessible");
             if (shape.equals(CLONE) && found.seen().exceptions().stream().anyMatch(exception -> !canCloneThrow(exception, user)))
                 return Optional.of(start + "declares a checked exception other than CloneNotSupportedException; change it");
             // A call with erased types fits only the first bound. The type arguments of a generic interface are not used, so its calls need none.
             if (!found.owner().isGeneric() && found.method().signature().typeParameters().stream().map(TypeVariables::boundsOf)
                     .filter(bounds -> bounds.size() > 1).flatMap(List::stream).anyMatch(bound -> !rules.isAccessible(bound, user)))
-                return Optional.of(start + "has a type variable whose bounds must be accessible from the generated module bootstrap; make them accessible");
+                return Optional.of(start + "has a type variable whose bounds must be " + rules.accessible() + "; make them accessible");
         }
         if (mostSpecific(declarations).isEmpty()) return Optional.of(start + "has no declaration whose result fits all others; declare it in the interface");
         for (Declared first : declarations)
@@ -239,7 +239,7 @@ final class ReferenceReader {
             return "a type argument of an injected " + kind + " must not be a wildcard";
         if (!TypeRules.isConcrete(type)) return "an injected " + kind + " must not contain unresolved type variables";
         if (!rules.isAccessible(type, user))
-            return "an injected " + kind + " must be accessible from the generated module bootstrap";
+            return "an injected " + kind + " must be " + rules.accessible();
         return null;
     }
 

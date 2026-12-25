@@ -8,11 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,20 +35,148 @@ class ModuleDiscoveryTest {
     }
 
     @Test
-    void onlyTopLevelDirectoriesHoldingJavaFilesAreModules() throws IOException {
-        write("App.java", "import state.Store;");
-        write("state/internal/deep/Store.java", "");
-        write("notes/notes.txt", "");
-        write("notes/Foo.java.bak", "");
+    void directoriesInTheRootWithJavaFilesInTheDirectoryForSourcesAreModules() throws IOException {
+        file("App.java", "import state.Store;");
+        file("state/src/main/java/deep/below/Store.java", "package state;");
+        file("notes/src/main/java/notes.txt", "");
+        file("notes/src/main/java/Foo.java.bak", "");
+        file("only-tests/src/test/java/Any.java", "");
+        file("group/part/src/main/java/Part.java", "");
         Files.createDirectory(root.resolve("empty"));
 
         assertEquals(Set.of("state"), ApplicationGraph.scan(root).names());
     }
 
+    /** The name of a directory counts, also if the file system would find it by another spelling. */
+    @Test
+    void javaFilesInOtherPlacesAreOutsideOfModules() throws IOException {
+        file("App.java", "");
+        file("audit/Audit.java", "");
+        file("group/part/src/main/java/Part.java", "");
+        file("jobs/src/main/Jobs.java", "");
+        file("jobs/src/main/resources/Template.java", "");
+        file("jobs/src/other/java/Jobs.java", "");
+        file("src/main/java/Main.java", "");
+        file("state/src/main/java/Store.java", "package state;");
+        file("zoo/Src/main/java/Zoo.java", "");
+        file("zulu/src/main/Java/Zulu.java", "");
+
+        ApplicationSources sources = ApplicationSources.read(root);
+
+        assertEquals(Set.of("state"), sources.modules().keySet());
+        assertEquals(List.of("App.java", "audit/Audit.java", "group/part/src/main/java/Part.java", "jobs/src/main/Jobs.java",
+                "jobs/src/main/resources/Template.java", "jobs/src/other/java/Jobs.java", "src/main/java/Main.java",
+                "zoo/Src/main/java/Zoo.java", "zulu/src/main/Java/Zulu.java"), sources.outside());
+    }
+
+    @Test
+    void testsAndHiddenAndGeneratedFilesAreNotRead() throws IOException {
+        file("state/src/main/java/Store.java", "package state;");
+        for (String path : List.of("state/src/test/java/StoreTest.java", "state/src/test/Loose.java", ".idea/A.java", ".idea/src/main/java/A.java",
+                "state/.cache/A.java", "state/src/main/java/.hidden/A.java", "state/src/main/java/.A.java", ".A.java",
+                "work/" + SourceFile.GENERATED + "/A.java", "state/src/main/java/" + SourceFile.GENERATED + "/A.java"))
+            file(path, "wrong");
+        List<Path> unreadable = Stream.of("state/src/test", ".idea", "state/.cache", "state/src/main/java/.hidden", "work/" + SourceFile.GENERATED)
+                .map(root::resolve).toList();
+        ApplicationSources sources;
+        try {
+            for (Path directory : unreadable) Files.setPosixFilePermissions(directory, Set.of());
+            sources = ApplicationSources.read(root);
+        } finally {
+            for (Path directory : unreadable) Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
+        }
+
+        assertEquals(List.of(), sources.outside());
+        assertEquals(1, sources.modules().get("state").size());
+        assertEquals(Set.of("state"), sources.modules().keySet());
+    }
+
+    /** The directory of the tests of a module is not special in other places. */
+    @Test
+    void filesInOtherDirectoriesWithTheNamesOfTestsAreFound() throws IOException {
+        file("state/src/main/java/src/test/Store.java", "package state;");
+        file("src/test/Store.java", "");
+        file("group/part/src/test/Part.java", "");
+
+        ApplicationSources sources = ApplicationSources.read(root);
+
+        assertEquals(Set.of("state"), sources.modules().keySet());
+        assertEquals(List.of("group/part/src/test/Part.java", "src/test/Store.java"), sources.outside());
+    }
+
+    @Test
+    void hiddenDirectoryAroundTheRootDoesNotHideIt() throws IOException {
+        Path hidden = root.resolve(".projects").resolve(SourceFile.GENERATED);
+        ModuleFiles.write(hidden, "state/Store.java", "package state;");
+
+        assertEquals(Set.of("state"), ApplicationGraph.scan(hidden).names());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"linked", "state/src", "state/src/main", "state/src/main/java", "state/src/main/java/state"})
+    void linkInPlaceOfADirectoryWithSourcesIsNotFollowed(String place) throws IOException {
+        Path elsewhere = Files.createDirectory(root.resolve(".elsewhere"));
+        file(".elsewhere/src/main/java/state/Store.java", "package state;");
+        Path link = root.resolve(place);
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, elsewhere);
+
+        assertEquals(ApplicationSources.none(), ApplicationSources.read(root));
+        assertEquals("ignored links to directories: [" + place + "] — a module and its sources must be in directories themselves",
+                SourceRoot.noteAboutLinks(root).orElseThrow());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "com.acme.shop,           '',                      com.acme.shop",
+            "com.acme.shop.cart,      com.acme.shop.pay,       com.acme.shop",
+            "com.acme.shop.cart,      com.acme.shop,           com.acme.shop",
+            "com.acme.shop,           com.acme.shopping,       com.acme",
+            "state,                   state.inner,             state",
+            "com.acme,                org.acme,                ''",
+            "shop,                    shopping,                ''"
+    })
+    void mainPackageIsTheLongestOneAroundAllPackages(String first, String second, String expected) {
+        List<SourceFile> sources = new ArrayList<>(List.of(new SourceFile(Path.of("module-info.java"), "module any {}"),
+                new SourceFile(Path.of("Comment.java"), "// none"), new SourceFile(Path.of("package-info.java"), "package " + first + ";")));
+        if (!second.isEmpty()) sources.add(new SourceFile(Path.of("B.java"), "package " + second + ";"));
+
+        assertEquals(expected, SourceModule.mainPackageOf(sources).orElse(""));
+    }
+
+    @Test
+    void sourcesThatNeedAnotherMainPackageAreErrorsOfTheirModule() throws IOException {
+        write("alpha/A.java", "package com.acme;");
+        write("alpha/B.java", "package org.acme;");
+        write("beta/module-info.java", "module beta {}");
+        write("gamma/A.java", "package org.shop.a;");
+        write("gamma/B.java", "package org.shop.b;");
+        write("sql/A.java", "package javax.sql.a;");
+        write("sql/B.java", "package javax.sql.b;");
+        write("state/Store.java", "package state;");
+
+        Map<String, List<String>> errors = ApplicationSources.read(root).sourceErrors(Set.of("org.shop"));
+
+        assertEquals(Set.of("alpha", "beta", "gamma", "sql"), errors.keySet());
+        assertEquals(List.of("compile error [alpha] the packages com.acme, org.acme have no common start, but Jolt generates a class of the"
+                + " module in the package that they share"), errors.get("alpha"));
+        assertEquals(List.of("compile error [beta] no source of the module declares a package"), errors.get("beta"));
+        assertEquals(List.of("compile error [gamma] package org.shop is in a library, but Jolt generates a class of the module there, because"
+                + " its sources share this package"), errors.get("gamma"));
+        assertEquals(List.of("compile error [sql] package javax.sql is reserved for the JDK, but Jolt generates a class of the module there,"
+                + " because its sources share this package"), errors.get("sql"));
+    }
+
+    private void file(String path, String text) throws IOException {
+        Path file = root.resolve(path);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text);
+    }
+
     @Test
     void moduleSourcesAreItsJavaFilesAtAnyDepth() throws IOException {
-        Path store = write("state/Store.java", "");
-        Path entry = write("state/internal/Entry.java", "");
+        Path store = write("state/Store.java", "package state;");
+        Path entry = write("state/internal/Entry.java", "package state;");
         write("state/notes.txt", "");
         write("state/internal/Entry.java.bak", "");
 
@@ -65,7 +196,7 @@ class ModuleDiscoveryTest {
     })
     void importOfAnotherModuleCreatesAnEdge(String source) throws IOException {
         write("state/Store.java", "package state;");
-        write("web/Page.java", source);
+        write("web/Page.java", "package web; " + source);
 
         assertEquals(Set.of("state"), importsOf("web"));
     }
@@ -87,7 +218,7 @@ class ModuleDiscoveryTest {
     void otherImportsCreateNoEdge(String source) throws IOException {
         write("state/Store.java", "package state;");
         write("notes/notes.txt", "");
-        write("web/Page.java", source);
+        write("web/Page.java", "package web; " + source);
 
         assertEquals(Set.of(), importsOf("web"));
     }
@@ -185,6 +316,7 @@ class ModuleDiscoveryTest {
     })
     void declarationsNameOtherModulesInAnnotations(String file, String source, String imports) throws IOException {
         write("state/Store.java", "package state;");
+        write("web/Page.java", "package web;");
         write("web/" + file, source);
 
         assertEquals(imports, String.join(" ", importsOf("web")));
@@ -228,23 +360,44 @@ class ModuleDiscoveryTest {
 
     @Test
     void packagesWithSeveralOwnersAreReportedBeforeCycles() throws IOException {
-        write("audit/Trail.java", "package com.acme.shared;\nimport jobs.Jobs;");
-        write("jobs/Jobs.java", "package jobs;\nimport web.Page;");
+        write("audit/Trail.java", "package com.acme.shared;\nimport com.acme.shared.jobs.Jobs;");
+        write("jobs/Jobs.java", "package com.acme.shared.jobs;\nimport com.acme.shared.web.Page;");
         write("jobs/Mail.java", "package com.acme.shared;");
-        write("jobs/Row.java", "package com.acme.table;");
-        write("web/Page.java", "package web;\nimport jobs.Jobs;");
+        write("jobs/Row.java", "package com.acme.shared.table;");
+        write("web/Page.java", "package com.acme.shared.web;\nimport com.acme.shared.jobs.Jobs;");
         write("web/Mail.java", "package com.acme.shared;");
-        write("web/Row.java", "package com.acme.table;");
+        write("web/Row.java", "package com.acme.shared.table;");
 
         assertConflict("package com.acme.shared is in more than one module: audit, jobs, web");
     }
 
     @Test
-    void packageWithTheNameOfAnotherModuleIsAConflict() throws IOException {
-        write("state/Store.java", "package com.acme.state;");
-        write("web/Page.java", "package state;");
+    void mainPackageThatAnotherModuleUsesIsAConflict() throws IOException {
+        String reason = " — Jolt generates a class of each module in the package that all its sources share";
+        write("shop/Cart.java", "package com.example.shop.cart;");
+        write("shop/Pay.java", "package com.example.shop.pay;");
+        write("shopping/List.java", "package com.example.shopping;");
+        assertEquals(List.of("shop", "shopping"), ApplicationGraph.scan(root).order());
 
-        assertConflict("package state is in more than one module: state, web");
+        write("web/Page.java", "package com.example.shop;");
+        assertConflict("package com.example.shop is in more than one module: shop, web" + reason);
+
+        write("web/Page.java", "package com.example.shop.web.page;");
+        write("web/Row.java", "package com.example.shop.web.row;");
+        write("shopping/List.java", "package com.example.a;");
+        write("shopping/Item.java", "package com.example.b;");
+        write("other/A.java", "package com.example.c;");
+        write("other/B.java", "package com.example.d;");
+        assertConflict("package com.example is in more than one module: other, shopping" + reason);
+    }
+
+    @Test
+    void nameInAMainPackageWithoutSourcesLeadsNowhere() throws IOException {
+        write("shop/Cart.java", "package com.example.shop.cart;");
+        write("shop/Pay.java", "package com.example.shop.pay;");
+        write("web/Page.java", "package web; import com.example.shop.*; import com.example.shop.JoltModuleBootstrap; import shop.Cart;");
+
+        assertEquals(Set.of(), importsOf("web"));
     }
 
     @ParameterizedTest
@@ -253,7 +406,8 @@ class ModuleDiscoveryTest {
             "open module web { requires state; requires ; }"
     })
     void requirementOfAnotherModuleCreatesAnEdge(String declaration) throws IOException {
-        write("state/Store.java", "");
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web;");
         write("web/module-info.java", declaration);
 
         assertEquals(Set.of("state"), importsOf("web"));
@@ -266,7 +420,8 @@ class ModuleDiscoveryTest {
             "module web { exports state; }"
     })
     void otherTextInADeclarationCreatesNoEdge(String declaration) throws IOException {
-        write("state/Store.java", "");
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web;");
         write("web/module-info.java", declaration);
 
         assertEquals(Set.of(), importsOf("web"));
@@ -275,7 +430,8 @@ class ModuleDiscoveryTest {
     @ParameterizedTest
     @ValueSource(strings = {"module web { requires data$1; }", "import module data$1;", "import data$1.Store;"})
     void everyJavaIdentifierCanNameAModule(String declaration) throws IOException {
-        write("data$1/Store.java", "");
+        write("data$1/Store.java", "package data$1;");
+        write("web/Page.java", "package web;");
         write("web/module-info.java", declaration);
 
         assertEquals(Set.of("data$1"), importsOf("web"));
@@ -283,16 +439,17 @@ class ModuleDiscoveryTest {
 
     @Test
     void misplacedDeclarationCreatesNoEdge() throws IOException {
-        write("state/Store.java", "");
-        write("web/Page.java", "");
-        write("web/web/module-info.java", "module web { requires state; }");
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web;");
+        write("web/inner/module-info.java", "package web; module web { requires state; }");
 
         assertEquals(Set.of(), importsOf("web"));
     }
 
     @Test
     void requirementOfTheFrameworkCreatesNoEdgeToADirectoryNamedLikeIt() throws IOException {
-        write("jolt/Tool.java", "import web.Page;");
+        write("jolt/Tool.java", "package jolt; import web.Page;");
+        write("web/Page.java", "package web;");
         write("web/module-info.java", "module web { requires jolt; }");
 
         assertEquals(Set.of(), importsOf("web"));
@@ -300,29 +457,29 @@ class ModuleDiscoveryTest {
 
     @Test
     void edgesComeFromEveryImportInEveryFile() throws IOException {
-        write("audit/Log.java", "");
-        write("clock/Clock.java", "");
-        write("greeting/Greeting.java", "");
-        write("state/Store.java", "");
-        write("web/Page.java", "import audit.Log;\nimport clock.Clock;");
-        write("web/Route.java", "import greeting.Greeting;");
-        write("web/internal/Row.java", "import state.Store;");
+        write("audit/Log.java", "package audit;");
+        write("clock/Clock.java", "package clock;");
+        write("greeting/Greeting.java", "package greeting;");
+        write("state/Store.java", "package state;");
+        write("web/Page.java", "package web; import audit.Log;\nimport clock.Clock;");
+        write("web/Route.java", "package web; import greeting.Greeting;");
+        write("web/internal/Row.java", "package web; import state.Store;");
 
         assertEquals(Set.of("audit", "clock", "greeting", "state"), importsOf("web"));
     }
 
     @Test
     void orderPlacesDependenciesBeforeAlphabeticallyEarlierDependents() throws IOException {
-        write("greeting/Greeting.java", "import state.Store;");
-        write("state/Store.java", "");
+        write("greeting/Greeting.java", "package greeting; import state.Store;");
+        write("state/Store.java", "package state;");
 
         assertEquals(List.of("state", "greeting"), ApplicationGraph.scan(root).order());
     }
 
     @Test
     void importCycleIsRejected() throws IOException {
-        write("state/Store.java", "import web.Page;");
-        write("web/Page.java", "import state.Store;");
+        write("state/Store.java", "package state; import web.Page;");
+        write("web/Page.java", "package web; import state.Store;");
 
         assertThrows(SourceGraph.CycleException.class, () -> ApplicationGraph.scan(root));
     }
@@ -334,7 +491,7 @@ class ModuleDiscoveryTest {
 
     @Test
     void moduleSourceThatIsNotUtf8FailsNamingTheFile() throws IOException {
-        Path store = Files.write(write("state/Store.java", ""), new byte[] {(byte) 0xFF});
+        Path store = Files.write(write("state/Store.java", "package state;"), new byte[] {(byte) 0xFF});
 
         var failure = assertThrows(SourceEncodingException.class, () -> ApplicationGraph.scan(root));
 
@@ -343,26 +500,26 @@ class ModuleDiscoveryTest {
 
     @Test
     void directoriesAndDanglingLinksNamedLikeSourcesAreIgnored() throws IOException {
-        Path store = write("state/Store.java", "");
-        Files.createDirectory(root.resolve("state/Folder.java"));
-        Files.createSymbolicLink(root.resolve("state/Dangling.java"), root.resolve("missing"));
+        Path store = write("state/Store.java", "package state;");
+        Files.createDirectory(ModuleFiles.source(root, "state/Folder.java"));
+        Files.createSymbolicLink(ModuleFiles.source(root, "state/Dangling.java"), root.resolve("missing"));
 
-        assertEquals(List.of(new SourceFile(store, "")), ApplicationGraph.scan(root).module("state").sources());
+        assertEquals(List.of(new SourceFile(store, "package state;")), ApplicationGraph.scan(root).module("state").sources());
     }
 
     @Test
     void linkToAFileIsReadUnderTheNameOfTheLink() throws IOException {
-        Path target = write("shared.txt", "class Linked {}");
-        Files.createDirectory(root.resolve("state"));
-        Path link = Files.createSymbolicLink(root.resolve("state/Linked.java"), target);
+        Path target = write("shared.txt", "package state; class Linked {}");
+        Files.createDirectories(ModuleFiles.source(root, "state/Linked.java").getParent());
+        Path link = Files.createSymbolicLink(ModuleFiles.source(root, "state/Linked.java"), target);
 
-        assertEquals(List.of(new SourceFile(link, "class Linked {}")),
+        assertEquals(List.of(new SourceFile(link, "package state; class Linked {}")),
                 ApplicationGraph.scan(root).module("state").sources());
     }
 
     @Test
     void textKeepsLineEndingsAndAMissingFinalNewline() throws IOException {
-        String text = "class Store {\r\n}\r\n// end";
+        String text = "package state; class Store {\r\n}\r\n// end";
         write("state/Store.java", text);
 
         assertEquals(text, ApplicationGraph.scan(root).module("state").sources().getFirst().text());
@@ -370,29 +527,29 @@ class ModuleDiscoveryTest {
 
     @Test
     void modulesWithTheSameSourcesInAnotherOrderAreEqual() {
-        SourceFile first = new SourceFile(root.resolve("state/A.java"), "a");
-        SourceFile second = new SourceFile(root.resolve("state/B.java"), "b");
+        SourceFile first = new SourceFile(ModuleFiles.source(root, "state/A.java"), "package state;");
+        SourceFile second = new SourceFile(ModuleFiles.source(root, "state/B.java"), "package state.b;");
 
-        assertEquals(new SourceModule("state", List.of(first, second), Set.of()),
-                new SourceModule("state", List.of(second, first), Set.of()));
+        assertEquals(ModuleFiles.module("state", List.of(first, second), Set.of()),
+                ModuleFiles.module("state", List.of(second, first), Set.of()));
     }
 
     @Test
     void fileChangesInsideAModuleNameOnlyTheFilesInvolved() throws IOException {
-        write("state/Kept.java", "");
-        Path original = write("state/Original.java", "");
+        write("state/Kept.java", "package state;");
+        Path original = write("state/Original.java", "package state;");
         ApplicationGraph active = ApplicationGraph.scan(root);
 
-        Path added = write("state/Added.java", "");
+        Path added = write("state/Added.java", "package state;");
         assertStateChanged(active, added);
-        Files.writeString(added, "class Added {}");
+        Files.writeString(added, "package state; class Added {}");
         assertStateChanged(active, added);
         Files.delete(added);
-        Files.writeString(original, "class Original {}");
+        Files.writeString(original, "package state; class Original {}");
         assertStateChanged(active, original);
-        Files.writeString(original, "");
+        Files.writeString(original, "package state;");
         assertTrue(active.changesTo(ApplicationGraph.scan(root)).isEmpty());
-        Path renamed = Files.move(original, root.resolve("state/Renamed.java"));
+        Path renamed = Files.move(original, ModuleFiles.source(root, "state/Renamed.java"));
         assertStateChanged(active, original, renamed);
         Files.delete(renamed);
         assertStateChanged(active, original);
@@ -400,13 +557,13 @@ class ModuleDiscoveryTest {
 
     @Test
     void withoutItsEditsAModuleHasTheRunningSourcesAndImports() throws IOException {
-        write("admin/Admin.java", "");
-        write("state/Store.java", "");
-        write("web/Web.java", "import state.Store;\nimport admin.Admin;");
+        write("admin/Admin.java", "package admin;");
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web; import state.Store;\nimport admin.Admin;");
         ApplicationGraph running = ApplicationGraph.scan(root);
-        Files.delete(root.resolve("admin/Admin.java"));
-        write("state/Store.java", "// edited");
-        write("web/Web.java", "// edited");
+        Files.delete(ModuleFiles.source(root, "admin/Admin.java"));
+        write("state/Store.java", "package state; // edited");
+        write("web/Web.java", "package web; // edited");
         ApplicationGraph candidate = ApplicationGraph.scan(root);
 
         ApplicationGraph result = candidate.withoutEditsTo("web", running);
@@ -419,10 +576,10 @@ class ModuleDiscoveryTest {
 
     @Test
     void withoutItsEditsANewModuleAndTheImportsOfItDisappear() throws IOException {
-        write("web/Web.java", "");
+        write("web/Web.java", "package web;");
         ApplicationGraph running = ApplicationGraph.scan(root);
-        write("jobs/Jobs.java", "");
-        write("web/Web.java", "import jobs.Jobs;");
+        write("jobs/Jobs.java", "package jobs;");
+        write("web/Web.java", "package web; import jobs.Jobs;");
 
         ApplicationGraph result = ApplicationGraph.scan(root).withoutEditsTo("jobs", running);
 
@@ -432,13 +589,13 @@ class ModuleDiscoveryTest {
 
     @Test
     void onlyDifferentSourcesCountAsEdits() throws IOException {
-        write("admin/Admin.java", "");
-        write("state/Store.java", "");
-        write("web/Web.java", "import admin.Admin;");
+        write("admin/Admin.java", "package admin;");
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web; import admin.Admin;");
         ApplicationGraph running = ApplicationGraph.scan(root);
-        Files.delete(root.resolve("admin/Admin.java"));
-        write("state/Entry.java", "");
-        write("jobs/Jobs.java", "");
+        Files.delete(ModuleFiles.source(root, "admin/Admin.java"));
+        write("state/Entry.java", "package state;");
+        write("jobs/Jobs.java", "package jobs;");
         ApplicationGraph candidate = ApplicationGraph.scan(root);
 
         assertFalse(candidate.edits("web", running));
@@ -460,8 +617,6 @@ class ModuleDiscoveryTest {
     }
 
     private Path write(String file, String text) throws IOException {
-        Path path = root.resolve(file);
-        Files.createDirectories(path.getParent());
-        return Files.writeString(path, text);
+        return ModuleFiles.write(root, file, text);
     }
 }

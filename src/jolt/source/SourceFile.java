@@ -66,14 +66,9 @@ public final class SourceFile {
         return location.substring(location.lastIndexOf('/') + 1);
     }
 
-    /** Whether a path is a Java source that Jolt did not generate: a regular file or a link to one, but not a directory or a dangling link. */
+    /** Whether a path is a Java source: a regular file or a link to one, but not a directory or a dangling link. */
     static boolean isSource(Path path) {
-        return path.toString().endsWith(EXTENSION) && Files.isRegularFile(path) && !isGenerated(path);
-    }
-
-    private static boolean isGenerated(Path path) {
-        for (Path part : path) if (part.toString().equals(GENERATED)) return true;
-        return false;
+        return path.toString().endsWith(EXTENSION) && Files.isRegularFile(path);
     }
 
     /** Gives the compiler this text under the path of the file, whose present content can differ. */

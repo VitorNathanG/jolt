@@ -149,9 +149,9 @@ final class JsonTypeReader {
         if (found.packageName().equals(VALUE.packageName())) throw use.unsupported(type, "use " + JsonValue.class.getName());
         if (!found.isEnum() && !found.isRecord()) throw use.unsupported(type, POSSIBLE);
         if (!rules.isAccessible(found))
-            throw use.unsupported(type, "it must be accessible from the generated classes of the module");
+            throw use.unsupported(type, "it must be " + rules.accessible());
         if (!rules.isAccessible(declared, use.user()))
-            throw use.unsupported(type, "its type arguments must be accessible from the generated classes of the module");
+            throw use.unsupported(type, "its type arguments must be " + rules.accessible());
         if (found.isEnum()) return new JsonType.OfEnum(found.type());
         for (CompiledComponent component : found.components())
             if (!SourceVersion.isName(component.name()))

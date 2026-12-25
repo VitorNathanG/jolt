@@ -1,7 +1,7 @@
 package jolt.testing;
 
-import java.util.HashSet;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.stream.Collectors;
 import jolt.model.TestModel;
@@ -12,14 +12,14 @@ import jolt.source.JavaText;
 final class MainSource {
     /** The name of the main class. */
     static final String NAME = "jolt.tests.TestMain";
-    /** The simple name of the class of each module, in the package with the name of the module. */
+    /** The simple name of the class of each module, in its main package. */
     static final String MODULE_CLASS = TestRun.MODULE_CLASS;
 
     private MainSource() {}
 
-    /** Calls the tests of the modules in the given order. */
-    static String mainOf(List<String> modules) {
-        Set<String> reserved = new HashSet<>(modules);
+    /** Calls the tests of the modules in the given order, each with its main package. */
+    static String mainOf(SequencedMap<String, String> modules) {
+        Set<String> reserved = modules.values().stream().map(name -> name.split("\\.", 2)[0]).collect(Collectors.toSet());
         String run = free("run", reserved);
         return """
                 package jolt.tests;
@@ -30,13 +30,13 @@ final class MainSource {
                 %3$s        %1$s.finish();
                     }
                 }
-                """.formatted(run, free("arguments", reserved), modules.stream().map(module -> "        if (" + run + ".selects("
-                        + JavaText.literal(module) + ")) " + module + "." + MODULE_CLASS + ".run(" + run + ");\n")
+                """.formatted(run, free("arguments", reserved), modules.entrySet().stream().map(module -> "        if (" + run + ".selects("
+                        + JavaText.literal(module.getKey()) + ")) " + module.getValue() + "." + MODULE_CLASS + ".run(" + run + ");\n")
                 .collect(Collectors.joining()));
     }
 
-    /** Runs the classes with tests in the given order. The class in the package with the module uses names in others. */
-    static String moduleOf(String module, List<TestModel> tests, Set<String> reserved) {
+    /** Runs the classes with tests in the given order. */
+    static String moduleOf(String module, String mainPackage, List<TestModel> tests, Set<String> reserved) {
         String run = free("run", reserved);
         return """
                 package %1$s;
@@ -45,9 +45,9 @@ final class MainSource {
                     public static void run(jolt.test.TestRun %3$s) throws java.lang.Throwable {
                 %4$s    }
                 }
-                """.formatted(module, MODULE_CLASS, run, tests.stream().map(test -> "        " + run + ".test("
+                """.formatted(mainPackage, MODULE_CLASS, run, tests.stream().map(test -> "        " + run + ".test("
                         + JavaText.literal(module) + ", " + JavaText.literal(test.tests().name()) + ", "
-                        + (test.packageName().equals(module) ? RunnerSource.simpleNameOf(test) : RunnerSource.nameOf(test))
+                        + (test.packageName().equals(mainPackage) ? RunnerSource.simpleNameOf(test) : RunnerSource.nameOf(test))
                         + "::new);\n").collect(Collectors.joining()));
     }
 

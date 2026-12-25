@@ -59,7 +59,7 @@ final class ResourceReader {
         if (!method.signature().typeParameters().isEmpty())
             return Optional.of("a @Kept method must not have type parameters");
         if (!rules.isAccessible(method.owner()))
-            return Optional.of("the class of a @Kept method must be accessible from the generated module bootstrap");
+            return Optional.of("the class of a @Kept method must be " + rules.accessible());
         return problemWithResult(method.signature().result(), method.file().methodTypeSymbol().returnType(),
                 method.owner().binaryName());
     }
@@ -75,7 +75,7 @@ final class ResourceReader {
         if (arguments.isEmpty() ? rules.isGeneric(erasure, user) : arguments.stream().anyMatch(TypeRules::isWildcard))
             return Optional.of("a generic result of a @Kept method needs type arguments that are not wildcards");
         return rules.isAccessible(type, user) ? Optional.empty()
-                : Optional.of("the type arguments of a @Kept method must be accessible from the generated module bootstrap");
+                : Optional.of("the type arguments of a @Kept method must be " + rules.accessible());
     }
 
     private Optional<ResourceModel> read(CompiledMethod method) {

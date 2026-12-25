@@ -74,7 +74,7 @@ final class ApplicationModelReader {
         if (type.isAbstract() || !type.isPublic()) return Optional.of("Jolt beans must be public, concrete classes");
         if (type.isInner()) return Optional.of("Jolt beans must not be inner classes; declare the class static");
         return rules.isAccessible(type) ? Optional.empty()
-                : Optional.of("Jolt beans must be accessible from the generated module bootstrap");
+                : Optional.of("Jolt beans must be " + rules.accessible());
     }
 
     /** Returns null after reporting why the objects of the class cannot be created. */
@@ -122,7 +122,7 @@ final class ApplicationModelReader {
         if (parameter.has(Direct.class)) return directDependencyOf(parameter);
         if (!rules.isInterface(erasure, user)) {
             if (!rules.isAccessible(erasure, user)) {
-                errors.add(parameter, "an injected class must be accessible from the generated module bootstrap");
+                errors.add(parameter, "an injected class must be " + rules.accessible());
                 return null;
             }
             if (!satisfiesBounds(erasure, parameter.type(), variables, user)) {

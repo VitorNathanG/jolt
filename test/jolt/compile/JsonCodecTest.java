@@ -46,6 +46,7 @@ import jolt.json.JsonWriteException;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
 import jolt.model.ModuleModel;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -620,8 +621,8 @@ class JsonCodecTest {
             "Page<Optional<Optional<String>>> | java.util.Optional<java.lang.String>, the type of the component value of web.Web$Page, cannot be converted from and to JSON: an Optional with a type argument can only be the type of a component",
             "JsonObject              | jolt.json.JsonObject cannot be converted from and to JSON: use jolt.json.JsonValue",
             "Page                    | web.Web$Page cannot be converted from and to JSON: a generic record needs type arguments",
-            "Hidden                  | web.Web$Hidden cannot be converted from and to JSON: it must be accessible from the generated classes of the module",
-            "Id<Hidden>              | web.Web$Id<web.Web$Hidden> cannot be converted from and to JSON: its type arguments must be accessible from the generated classes of the module",
+            "Hidden                  | web.Web$Hidden cannot be converted from and to JSON: it must be accessible from the generated classes in the package web",
+            "Id<Hidden>              | web.Web$Id<web.Web$Hidden> cannot be converted from and to JSON: its type arguments must be accessible from the generated classes in the package web",
             "Bad                     | float, the type of the component x of web.Web$Bad, cannot be converted from and to JSON: " + POSSIBLE,
             "Page<List<Bad>>         | float, the type of the component x of web.Web$Bad, cannot be converted from and to JSON: " + POSSIBLE,
             "Node                    | web.Web$Left, the type of the component left of web.Web$Right, cannot be converted from and to JSON: a value would need another one without an end, unless it is in an Optional, a List or a Map",
@@ -745,7 +746,7 @@ class JsonCodecTest {
         @SuppressWarnings("resource")
         ClassLoader loader = new URLClassLoader(classPath.toArray(URL[]::new), JsonCodecTest.class.getClassLoader());
         try {
-            loader.loadClass(ModuleModel.bootstrapOf("web")).getMethod(ModuleModel.factoryOf(0)).invoke(null);
+            loader.loadClass(ModuleModel.bootstrapIn("web")).getMethod(ModuleModel.factoryOf(0)).invoke(null);
         } catch (InvocationTargetException e) {
             throw new AssertionError("the service was not created", e.getCause());
         }
@@ -758,7 +759,7 @@ class JsonCodecTest {
         boolean isService = declarations.contains("public Web(");
         String source = "package web;\nimport java.math.*;\nimport java.net.URI;\nimport java.time.*;\nimport java.util.*;\n"
                 + "import jolt.api.*;\nimport jolt.json.*;\n" + (isService ? "@Service " : "") + "public class Web {\n" + declarations + "\n}";
-        SourceModule module = new SourceModule("web", List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
+        SourceModule module = ModuleFiles.module("web", List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
         output = Files.createTempDirectory(directory, "output");
         return ModuleCompiler.forRelease(framework, libraries).compile(module, output, List.of());
     }

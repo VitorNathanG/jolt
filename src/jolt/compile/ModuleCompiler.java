@@ -94,8 +94,8 @@ public final class ModuleCompiler {
         if (!structureErrors.isEmpty()) return CompilationResult.failure(structureErrors);
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (var files = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8)) {
-            // On a file system that ignores case, the generated classes need the directory with the spelling of their package.
-            Files.createDirectories(outputDirectory.resolve(module.name()));
+            // The generated classes need the directory of their package also if no source has a class there.
+            Files.createDirectories(outputDirectory.resolve(module.mainPackage().replace('.', '/')));
             files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(outputDirectory));
             files.setLocationFromPaths(StandardLocation.MODULE_PATH,
                     Stream.concat(Stream.of(frameworkJar), dependencyOutputs.stream()).toList());
@@ -171,7 +171,7 @@ public final class ModuleCompiler {
             case ModuleWiring.Result.Rejected(List<ModuleWiring.Error> errors) -> rejected(module, errors);
             case ModuleWiring.Result.Generated(ModuleModel model, Map<String, String> sources) -> {
                 GeneratedCompiler.write(sources, output.generatedSource());
-                if (earlier.isPresent() && copyGenerated(module.name(), sources, outputDirectory, earlier.get()))
+                if (earlier.isPresent() && copyGenerated(module.mainPackage(), sources, outputDirectory, earlier.get()))
                     yield CompilationResult.success(model);
                 List<Path> classPath = Stream.concat(Stream.of(outputDirectory), dependencyOutputs.stream()).toList();
                 List<String> errors = generated.compile(module.name(), sources, output.generatedClasses(), classPath);
@@ -185,15 +185,15 @@ public final class ModuleCompiler {
      * Copies the generated classes of an earlier compilation if their source is equal, and all that they can see of the module. Returns
      * whether it did.
      */
-    private static boolean copyGenerated(String module, Map<String, String> sources, Path outputDirectory, CompiledModule earlier)
+    private static boolean copyGenerated(String mainPackage, Map<String, String> sources, Path outputDirectory, CompiledModule earlier)
             throws IOException {
         for (Map.Entry<String, String> source : sources.entrySet()) {
             Path file = GeneratedCompiler.fileOf(source.getKey(), sourceIn(earlier.output()));
             if (!Files.isRegularFile(file) || !Files.readString(file).equals(source.getValue())) return false;
         }
-        if (!earlier.fingerprint().hasSameClasses(ModuleFingerprint.of(outputDirectory), name -> !isGenerated(module, name))) return false;
+        if (!earlier.fingerprint().hasSameClasses(ModuleFingerprint.of(outputDirectory), name -> !isGenerated(mainPackage, name))) return false;
         for (Map.Entry<String, Path> known : CompiledClasses.byName(earlier.output()).entrySet())
-            if (isGenerated(module, known.getKey())) Files.copy(known.getValue(), CompiledClasses.fileOf(known.getKey(), outputDirectory));
+            if (isGenerated(mainPackage, known.getKey())) Files.copy(known.getValue(), CompiledClasses.fileOf(known.getKey(), outputDirectory));
         return true;
     }
 
@@ -215,8 +215,8 @@ public final class ModuleCompiler {
         return misnamedErrors(module, names, output.classes());
     }
 
-    private static boolean isGenerated(String module, String binaryName) {
-        String bootstrap = ModuleModel.bootstrapOf(module);
+    private static boolean isGenerated(String mainPackage, String binaryName) {
+        String bootstrap = ModuleModel.bootstrapIn(mainPackage);
         return binaryName.equals(bootstrap) || binaryName.startsWith(bootstrap + "$");
     }
 
@@ -233,7 +233,7 @@ public final class ModuleCompiler {
             return List.of(CompileErrors.in(module.name(), module.name() + " cannot be the name of a module"));
         return module.misplacedDeclarations().stream()
                 .map(file -> CompileErrors.in(module.name(),
-                        file.path() + ": module-info.java must be directly in the directory of the module"))
+                        file.path() + ": module-info.java must be directly in src/main/java of the module"))
                 .toList();
     }
 

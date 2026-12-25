@@ -24,8 +24,8 @@ final class RunnerSource {
         String place() { return type + "." + name; }
     }
 
-    /** The place of an object in the generated class of its module. */
-    record Factory(String module, int index) {}
+    /** The generated class that creates an object, and the index of the object there. */
+    record Factory(String bootstrap, int index) {}
 
     private final TestModel model;
     private final ObjectGraph graph;
@@ -105,7 +105,7 @@ final class RunnerSource {
         boolean checked = true;
         for (String object : objects) {
             Factory factory = factories.get(object);
-            String call = ModuleModel.bootstrapOf(factory.module()) + "." + ModuleModel.factoryOf(factory.index());
+            String call = factory.bootstrap() + "." + ModuleModel.factoryOf(factory.index());
             if (graph.isConfiguration(object)) {
                 line(2, fields.get(object) + " = " + call + "(" + settings + ");");
                 checked = false;

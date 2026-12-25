@@ -75,7 +75,7 @@ final class TestReader {
     /** What the classes around a nested one determine for it. */
     private record Outer(Optional<String> disabled, Set<String> extensions, List<CompiledClass> classes) {}
 
-    private final String module;
+    private final String mainPackage;
     private final ClassFinder classes;
     private final PositionReader positions;
     private final ModuleErrors errors;
@@ -89,9 +89,9 @@ final class TestReader {
     private final Set<String> usedClasses = new HashSet<>();
     private final Set<String> usedExtensions = new HashSet<>();
 
-    TestReader(String module, ClassFinder classes, PositionReader positions, ModuleErrors errors, Map<Path, String> caseFiles,
+    TestReader(String mainPackage, ClassFinder classes, PositionReader positions, ModuleErrors errors, Map<Path, String> caseFiles,
                Map<String, String> codecs) {
-        this.module = module;
+        this.mainPackage = mainPackage;
         this.classes = classes;
         this.positions = positions;
         this.errors = errors;
@@ -286,7 +286,7 @@ final class TestReader {
         }
 
         TestModel read(CompiledClass type) {
-            String name = (packageName.equals(module) ? "" : packageName + ".") + type.simpleName();
+            String name = (packageName.equals(mainPackage) ? "" : packageName + ".") + type.simpleName();
             TestModel.Group group = group(type, name, new Outer(Optional.empty(), Set.of(), List.of()));
             return new TestModel(packageName, group);
         }
@@ -563,12 +563,11 @@ final class TestReader {
 
         private TestModel.Content fromFile(CompiledMethod method) {
             String name = method.textOf(JsonCases.class).orElseThrow();
-            Path directory = Path.of(positions.nameOf(method).file()).getParent();
-            Optional<Path> file = name.contains("/") ? Optional.empty()
-                    : caseFiles.keySet().stream()
-                            .filter(path -> path.getParent().equals(directory) && path.getFileName().toString().equals(name)).findFirst();
+            String directory = method.owner().packageName().replace('.', '/');
+            Optional<Path> file = name.contains("/") ? Optional.empty() : caseFiles.entrySet().stream()
+                    .filter(found -> found.getValue().equals(directory + "/" + name)).map(Map.Entry::getKey).findFirst();
             if (file.isEmpty()) {
-                errors.add(method, "there is no file " + name + " in the directory of the class; its name must end in .json");
+                errors.add(method, "there is no file " + name + " in src/test/resources/" + directory + "; its name must end in .json");
                 return new TestModel.Content.Once();
             }
             Signature.RefTypeSig element = SourceText.boxed(method.signature().arguments().getFirst());

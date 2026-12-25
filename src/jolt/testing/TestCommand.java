@@ -53,31 +53,27 @@ public final class TestCommand {
     }
 
     /** Returns whether every selected test passed, now or earlier with the same content, or is disabled. */
-    public boolean run(String sourceRoot, String testRoot, TestOptions options)
+    public boolean run(String sourceRoot, TestOptions options)
             throws BuildException, IOException, InterruptedException {
         Path root = ReleaseBuild.existingRoot(sourceRoot);
-        if (!Files.isDirectory(Path.of(testRoot)))
-            throw new BuildException(List.of("there is no directory with tests: " + Path.of(testRoot).toAbsolutePath()));
-        Path tests = ReleaseBuild.existingRoot(testRoot);
         Path stored = resolvedPathOf(state);
-        if (stored.startsWith(root) || stored.startsWith(tests))
-            throw new BuildException(List.of("the results of tests are stored in " + stored + ", which must not be in the source root"
-                    + " or the tests: start the command in another directory"));
-        if (tests.startsWith(root) || root.startsWith(tests))
-            throw new BuildException(List.of("the tests must not be in the source root or around it: " + tests));
+        if (stored.startsWith(root))
+            throw new BuildException(List.of("the results of tests are stored in " + stored + ", which must not be in the source root:"
+                    + " start the command in another directory"));
         SourceRoot.noteAboutLinks(root).ifPresent(notes);
         if (stored.toString().contains(File.pathSeparator))
             throw new BuildException(List.of("a class path cannot have a path with \"" + File.pathSeparator + "\": " + stored));
         // A command that starts while this one waits can delete the file.
         byte[] framework = Files.readAllBytes(frameworkJar);
-        String place = new Key("place").add(root.toString()).add(tests.toString()).value().substring(0, 16);
+        String place = new Key("place").add(root.toString()).value().substring(0, 16);
         try (OutputStore store = OutputStore.open(stored.resolve(place), notes)) {
             // This can have waited for another run, so the sources are read only now.
             Libraries libraries = copyOf(librariesOf(root), store);
             ApplicationGraph application = ReleaseBuild.read(root, libraries.packages());
-            TestSources sources = testsIn(tests, application);
+            TestSources sources = testsIn(root, application);
             if (!sources.errors().isEmpty()) throw new BuildException(sources.errors());
-            if (sources.modules().isEmpty()) throw new BuildException(List.of("no tests in " + tests));
+            if (sources.modules().isEmpty()) throw new BuildException(List.of("no tests in " + root + " — those of a module are in <module>/src/test/java"));
+            notes.accept("settings of the tests: " + root.resolve(TestSources.SETTINGS) + (sources.settings().isPresent() ? "" : " (absent)"));
             for (String name : options.selection().names())
                 if (name.endsWith("/") || !sources.modules().containsKey(moduleIn(name)))
                     throw new BuildException(List.of("no test has the name " + name));

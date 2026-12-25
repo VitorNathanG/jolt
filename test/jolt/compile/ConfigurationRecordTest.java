@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import jolt.model.ObjectModel;
 import jolt.model.SettingModel;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class ConfigurationRecordTest {
             "@Config(\"a\") @Service public record Bean(int x) {}   | a class cannot be both @Config and @Service",
             "@Config(\"a\") @Controller public record Bean(int x) {} | a class cannot be both @Config and @Controller",
             "private static class Outer { @Config(\"a\") public record Bean(int x) {} }"
-                    + " | a configuration record must be accessible from the generated module bootstrap",
+                    + " | a configuration record must be accessible from the generated classes in the package web",
             "@Config(\"a\") public record Bean(int x) implements jolt.web.spi.RouteSource {"
                     + " public String module() { return \"\"; } public void register(jolt.web.spi.RouteRegistry routes) {} }"
                     + " | a configuration record cannot implement jolt.web.spi.RouteSource",
@@ -98,7 +99,7 @@ class ConfigurationRecordTest {
             "Optional<List<String>> x        | " + TYPES,
             "List<int[]> x                   | " + TYPES,
             "Set<String> x                   | " + TYPES,
-            "Hidden x                        | the enum of a setting must be accessible from the generated module bootstrap",
+            "Hidden x                        | the enum of a setting must be accessible from the generated classes in the package web",
             "@Default(\"1\") Optional<Integer> x | an Optional cannot have a default",
             "@Default(\"1x\") int x          | the default of a.x is not a valid int",
             "@Default(\"\") Path x           | the default of a.x is not a valid Path",
@@ -171,7 +172,7 @@ class ConfigurationRecordTest {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String source = "package web;\nimport java.nio.file.Path;\nimport java.util.*;\nimport jolt.api.*;\nimport jolt.web.*;\n"
                 + "public class Web { public enum Mode { ONE } private enum Hidden { ONE }\n" + declaration + "\n}";
-        SourceModule module = new SourceModule("web",
+        SourceModule module = ModuleFiles.module("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
         return ModuleCompiler.forDevelopment(framework, List.of()).compile(module, directory.resolve("out"), List.of());
     }

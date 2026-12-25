@@ -231,7 +231,7 @@ final class RouteReader {
         Optional<ComponentType> type = valueTypeOf(parameter).filter(found -> found.shape() == Setting.Shape.ONE);
         if (type.isEmpty()) return error(parameter, "a path value must be a " + VALUE_TYPES);
         if (!isAccessible(type.get()))
-            return error(parameter, "the enum of a path value must be accessible from the generated module bootstrap");
+            return error(parameter, "the enum of a path value must be " + rules.accessible());
         if (parameter.has(Default.class)) return error(parameter, "a path value cannot have a default");
         return Optional.of(new ParameterModel.OfValue(RequestValue.Source.PATH, name, type.get(), parameter.type(),
                 Optional.empty()));
@@ -252,7 +252,7 @@ final class RouteReader {
                 + (query ? ", or a List or Optional of one of these" : ", or an Optional of one of these"));
         ComponentType type = found.get();
         if (!isAccessible(type)) return error(parameter,
-                "the enum of a " + term + " value must be accessible from the generated module bootstrap");
+                "the enum of a " + term + " value must be " + rules.accessible());
         Optional<String> defaultText = parameter.textOf(Default.class);
         if (defaultText.isPresent() && type.shape() != Setting.Shape.ONE)
             return error(parameter, type.shape() == Setting.Shape.LIST ? "a List of query values cannot have a default"
@@ -280,7 +280,7 @@ final class RouteReader {
                 return error(parameter, "@Body types must not contain unresolved type variables");
             if (consumes == null) conversion = jsonOf(parameter, type, user, Consumes.class);
             else if (!rules.isAccessible(type, user))
-                return error(parameter, "@Body types must be accessible from the generated module bootstrap");
+                return error(parameter, "@Body types must be " + rules.accessible());
             else conversion = Optional.of(new BodyConversion.ByCodec(consumes, TypeRules.bodyTypeOf(type)));
         }
         return conversion.map(found -> new ParameterModel.OfBody(parameter.type(), found));
@@ -323,7 +323,7 @@ final class RouteReader {
         String user = method.owner().binaryName();
         if (produces != null) return rules.isAccessible(body, user)
                 ? Optional.of(new BodyConversion.ByCodec(produces, TypeRules.bodyTypeOf(body)))
-                : error(method, "HttpResponse body types must be accessible from the generated module bootstrap");
+                : error(method, "HttpResponse body types must be " + rules.accessible());
         // As JSON, a text would have quotes, although the text of a request is passed as it is.
         if (raw.isPresent()) return error(method, "an HttpResponse<String> needs @Produces:"
                 + " without a BodyCodec, use HttpResponse<byte[]> with HttpResponse.text");
@@ -345,7 +345,7 @@ final class RouteReader {
         if (!codec.isOrdinary() || codec.isAbstract())
             errors.add(declaration, "format codec must be a concrete BodyCodec class");
         else if (!rules.isAccessible(codec))
-            errors.add(declaration, "format codec must be accessible from the generated module bootstrap");
+            errors.add(declaration, "format codec must be " + rules.accessible());
         else if (classes.isOwn(codec) && !codec.has(Service.class) && !codec.has(Controller.class))
             errors.add(declaration, "a same-module format codec must be a @Service or @Controller bean");
         return new CodecModel(type, new Dependency(Dependency.Kind.CLASS, codec.binaryName(), position.get()));

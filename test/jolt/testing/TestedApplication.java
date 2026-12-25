@@ -19,6 +19,7 @@ import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
 import jolt.release.BuildException;
 import jolt.release.ReleaseBuild;
+import jolt.source.ModuleFiles;
 import jolt.test.Selection;
 
 /** An application with tests in a temporary directory. The tests write what they do to a file. */
@@ -47,7 +48,6 @@ final class TestedApplication {
     }
 
     final Path source;
-    final Path tests;
     private final Path directory;
     private final Path trace;
     private Path framework = framework();
@@ -57,16 +57,15 @@ final class TestedApplication {
     TestedApplication(Path directory) throws IOException, URISyntaxException {
         this.directory = directory.toRealPath();
         this.source = Files.createDirectory(this.directory.resolve("source"));
-        this.tests = Files.createDirectory(this.directory.resolve("tests"));
         this.trace = this.directory.resolve("trace.txt");
         this.state = this.directory.resolve("state");
     }
 
-    TestedApplication module(String file, String text) throws IOException { return write(source.resolve(file), text); }
+    TestedApplication module(String file, String text) throws IOException { return write(ModuleFiles.source(source, file), text); }
 
     /** Adds imports of all types for tests, and the class Trace with a method add. */
     TestedApplication test(String file, String text) throws IOException {
-        Path path = tests.resolve(file);
+        Path path = testPath(file);
         String packageLine = text.lines().findFirst().orElseThrow();
         String packageName = packageLine.substring("package ".length(), packageLine.indexOf(';'));
         write(path.resolveSibling("Trace.java"), """
@@ -86,7 +85,12 @@ final class TestedApplication {
                 + text.substring(packageLine.length()));
     }
 
-    TestedApplication testFile(String file, String text) throws IOException { return write(tests.resolve(file), text); }
+    TestedApplication testFile(String file, String text) throws IOException { return write(testPath(file), text); }
+
+    /** Writes to the path from the source root. */
+    TestedApplication file(String path, String text) throws IOException { return write(source.resolve(path), text); }
+
+    Path testPath(String file) { return ModuleFiles.test(source, file); }
 
     private TestedApplication write(Path file, String text) throws IOException {
         Files.createDirectories(file.getParent());
@@ -128,7 +132,7 @@ final class TestedApplication {
         List<String> notes = new CopyOnWriteArrayList<>();
         try {
             boolean passed = new TestCommand(framework, state, libraries, report::add, notes::add).run(source.toString(),
-                    tests.toString(), new TestOptions(options.all(), options.jobs(), options.silence(), new Selection(List.of(names))));
+                    new TestOptions(options.all(), options.jobs(), options.silence(), new Selection(List.of(names))));
             return new Run(passed, List.copyOf(report), List.copyOf(notes));
         } catch (BuildException e) {
             notes.addAll(e.errors());

@@ -90,6 +90,34 @@ class SourceWatcherTest {
         assertSignalsOnlyAfterSettling();
     }
 
+    /** Java files outside of modules reject a reload, which must notice when they come and go. */
+    @Test
+    void exactlyTheFilesThatAReloadReadsOrRejectsAreObserved() throws IOException {
+        Path outside = root.resolve("notes/Outside.java");
+        Files.createDirectories(outside.getParent());
+        Files.writeString(outside, "class Outside {}");
+        assertTrue(signalsAt(1));
+        Files.delete(outside);
+        assertFalse(signalsAt(2));
+        assertTrue(signalsAt(102));
+
+        for (String ignored : List.of("state/src/test/java/state/StoreTest.java", ".idea/Hidden.java", "state/src/main/java/.Hidden.java",
+                "state/src/main/resources/notes.txt", "work/" + SourceFile.GENERATED + "/Generated.java")) {
+            Path file = root.resolve(ignored);
+            Files.createDirectories(file.getParent());
+            for (String text : List.of("class A {}", "class Edited {}", "")) {
+                Files.writeString(file, text);
+                assertFalse(signalsAt(103), ignored);
+                assertFalse(signalsAt(300), ignored);
+            }
+            Files.writeString(store, "class Store { String after = \"" + ignored + "\"; }");
+            assertTrue(signalsAt(301), ignored);
+            Files.delete(file);
+            assertFalse(signalsAt(302), ignored);
+            assertFalse(signalsAt(500), ignored);
+        }
+    }
+
     @Test
     void editThatChangesTheSizeSignals() throws IOException {
         Files.writeString(store, "class Store { int longer; }");
@@ -226,8 +254,8 @@ class SourceWatcherTest {
 
     @Test
     void directoriesAndDanglingLinksNamedLikeSourcesAreIgnored() throws IOException {
-        Files.createDirectory(root.resolve("state/Folder.java"));
-        Files.createSymbolicLink(root.resolve("state/Dangling.java"), root.resolve("missing"));
+        Files.createDirectory(ModuleFiles.source(root, "state/Folder.java"));
+        Files.createSymbolicLink(ModuleFiles.source(root, "state/Dangling.java"), root.resolve("missing"));
 
         assertFalse(signalsAt(1));
         assertFalse(signalsAt(200));
@@ -244,7 +272,7 @@ class SourceWatcherTest {
             assertEquals(1, log.size(), log::toString);
             assertTrue(log.getFirst().contains("NoSuchFileException"), log::toString);
 
-            Files.writeString(away.resolve("state/Store.java"), "class Store { int outage" + outage + "; }");
+            Files.writeString(ModuleFiles.source(away, "state/Store.java"), "class Store { int outage" + outage + "; }");
             Files.move(away, root);
 
             assertTrue(signalsAt(3));
@@ -339,9 +367,7 @@ class SourceWatcherTest {
     }
 
     private Path write(String file, String text) throws IOException {
-        Path path = root.resolve(file);
-        Files.createDirectories(path.getParent());
-        return Files.writeString(path, text);
+        return ModuleFiles.write(root, file, text);
     }
 
     private interface Edit { void apply() throws IOException; }

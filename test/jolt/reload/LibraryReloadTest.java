@@ -33,13 +33,15 @@ class LibraryReloadTest extends EngineTest {
 
     /** The class in the package of the library would be generated. */
     @Test
-    void moduleCannotHaveTheNameOfThePackageOfALibrary() throws Throwable {
+    void mainPackageOfAModuleCannotBeInALibrary() throws Throwable {
         useLibraries("", Set.of("acme"));
-        write("acme/Store.java", "package inner; class Store {}");
+        write("shop/Store.java", "package acme.store; class Store {}");
+        write("shop/Page.java", "package acme.page; class Page {}");
 
         assertThrows(IllegalStateException.class, engine::initialize);
 
-        assertEquals(List.of("compile error [acme] package acme is in a library, but Jolt generates a class of the module there"),
+        assertEquals(List.of("compile error [shop] package acme is in a library, but Jolt generates a class of the module there,"
+                        + " because its sources share this package"),
                 log);
     }
 

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -61,12 +62,12 @@ class ModuleDeclarationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"internal/module-info.java", "web/module-info.java"})
+    @ValueSource(strings = {"internal/module-info.java", "web/inner/module-info.java"})
     void declarationInASubdirectoryIsAnError(String file) throws URISyntaxException {
         List<String> errors = compile("web",
                 Map.of(file, "module web { requires jolt; }", "Web.java", "package web; public class Web {}"));
 
-        assertOneError(errors, "web/" + file, "module-info.java must be directly in the directory of the module");
+        assertOneError(errors, "web/" + file, "module-info.java must be directly in src/main/java of the module");
     }
 
     @ParameterizedTest
@@ -93,14 +94,14 @@ class ModuleDeclarationTest {
     @Test
     void classThatIsNotPublicInAnotherPackageCannotBeInjected() throws URISyntaxException {
         List<String> errors = compile("web", Map.of(
-                "Page.java", "package web; public class Page {}",
+                "Page.java", "package com.acme.web; public class Page {}",
                 "pages/Page.java", """
-                        package com.acme;
+                        package com.acme.pages;
                         @jolt.api.Service public class Page { public Page(Hidden hidden) {} }
                         class Hidden {}
                         """));
 
-        assertOneError(errors, "web/pages/Page.java:2:", "an injected class must be accessible from the generated module bootstrap");
+        assertOneError(errors, "web/pages/Page.java:2:", "an injected class must be accessible from the generated classes in the package com.acme");
     }
 
     @Test
@@ -166,7 +167,7 @@ class ModuleDeclarationTest {
     @Test
     void codecInAnyPackageOfItsModuleMustBeABean() throws URISyntaxException {
         List<String> errors = compile("web", Map.of(
-                "Codec.java", codecThatIsNoBean("com.acme.codec"), "Web.java", controllerWith("com.acme.codec.Codec")));
+                "Codec.java", codecThatIsNoBean("web.codec"), "Web.java", controllerWith("web.codec.Codec")));
 
         assertOneError(errors, "web/Web.java:3:", "a same-module format codec must be a @Service or @Controller bean");
     }
@@ -213,7 +214,7 @@ class ModuleDeclarationTest {
 
     private void assertOneError(List<String> errors, String location, String reason) {
         assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains(directory.resolve(location).toString()), errors::toString);
+        assertTrue(errors.getFirst().contains(ModuleFiles.source(directory, location.replaceFirst(":.*", "")) + location.replaceFirst("^[^:]*", "")), errors::toString);
         assertTrue(errors.getFirst().contains(reason), errors::toString);
     }
 
@@ -221,11 +222,11 @@ class ModuleDeclarationTest {
     private List<String> compile(String name, Map<String, String> files, String... lower) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         List<SourceFile> sources = files.entrySet().stream()
-                .map(file -> new SourceFile(directory.resolve(name).resolve(file.getKey()), file.getValue()))
+                .map(file -> new SourceFile(ModuleFiles.source(directory, name + "/" + file.getKey()), file.getValue()))
                 .toList();
         List<Path> outputs = Stream.of(lower).map(module -> directory.resolve("out").resolve(module)).toList();
         return ModuleCompiler.forDevelopment(framework, List.of())
-                .compile(new SourceModule(name, sources, Set.of()), directory.resolve("out").resolve(name), outputs)
+                .compile(ModuleFiles.module(name, sources, Set.of()), directory.resolve("out").resolve(name), outputs)
                 .errors();
     }
 }

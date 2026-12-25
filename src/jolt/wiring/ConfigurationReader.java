@@ -81,7 +81,7 @@ final class ConfigurationReader {
             if (type.has(other)) return Optional.of("a class cannot be both @Config and @" + other.getSimpleName());
         if (!type.isPublic()) return Optional.of("a configuration record must be public");
         if (!rules.isAccessible(type))
-            return Optional.of("a configuration record must be accessible from the generated module bootstrap");
+            return Optional.of("a configuration record must be " + rules.accessible());
         if (type.isGeneric()) return Optional.of("a configuration record must not be generic");
         if (type.components().isEmpty()) return Optional.of("a configuration record must have at least one component");
         if (rules.isSubtype(type.type(), ClassTypes.typeOf(RouteSource.class), type.binaryName()))
@@ -116,7 +116,7 @@ final class ConfigurationReader {
         ComponentType type = found.get();
         Optional<CompiledClass> constants = type.constants();
         if (constants.isPresent() && !rules.isAccessible(constants.get()))
-            return error(component, "the enum of a setting must be accessible from the generated module bootstrap");
+            return error(component, "the enum of a setting must be " + rules.accessible());
         Optional<String> defaultText = component.textOf(Default.class);
         if (defaultText.isPresent() && type.shape() == Shape.OPTIONAL)
             return error(component, "an Optional cannot have a default");

@@ -3,7 +3,6 @@ SHELL := /bin/bash
 
 SOURCE ?= examples/visitors
 RELEASE ?= work/release/app.jar
-TESTS ?= examples/visitors-tests
 # Names of modules, classes or tests that run, or nothing for all.
 ONLY ?=
 # Not empty to run unchanged tests too.
@@ -87,7 +86,7 @@ release: build
 	@"$(JAVA_HOME)/bin/java" -cp work/jolt.jar jolt.Release "$(SOURCE)" "$(RELEASE)"
 	@echo "built $(RELEASE)"
 
-# Run the tests in TESTS of the application in SOURCE, as far as something
+# Run the tests of the application in SOURCE, as far as something
 # changed. They use a copy of the JAR, because another build can replace the
 # original meanwhile. Its name has the checksum of the copy itself. A command that
 # still runs keeps an earlier copy open, so its file can be deleted.
@@ -100,7 +99,7 @@ app-test: build
 	mv "$$COPY" "$$JAR"; \
 	find work/tests -maxdepth 1 -name 'jolt-*.jar' ! -path "$$JAR" -delete; \
 	exec "$(JAVA_HOME)/bin/java" -cp "$$JAR" jolt.Tests $(if $(ALL),--all) $(if $(JOBS),--jobs=$(JOBS)) \
-	  $(if $(SILENCE),--silence=$(SILENCE)) "$(SOURCE)" "$(TESTS)" $(ONLY)
+	  $(if $(SILENCE),--silence=$(SILENCE)) "$(SOURCE)" $(ONLY)
 
 # Whether the log reports matching sources after the bootstrap failure. The first
 # signal at startup logs the same line, so the position matters.
@@ -186,23 +185,23 @@ run-demo: build
 	  done; \
 	) & \
 	LOAD_PID=$$!; \
-	cp test/fixtures/1_greeting_body/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
-	wait_log 'tier 1: hot-swapped [greeting.GreetingService]'; \
+	cp -r test/fixtures/1_greeting_body/. "$$SCRATCH"/; \
+	wait_log 'tier 1: hot-swapped [com.example.visitors.greeting.GreetingService]'; \
 	request tier1 '/api/greet?name=Ada'; \
-	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp -r test/fixtures/2_greeting_api/. "$$SCRATCH"/; \
 	wait_log 'tier 2: changes in [greeting]'; \
 	request tier2 '/api/greet?name=Ada'; \
-	cp test/fixtures/3_state_change/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	cp -r test/fixtures/3_state_change/. "$$SCRATCH"/; \
 	wait_log 'dropped=[state, greeting, web]'; \
 	request state-reset '/api/greet?name=Ada'; \
-	cp test/fixtures/4_bootstrap_failure/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp -r test/fixtures/4_bootstrap_failure/. "$$SCRATCH"/; \
 	wait_log 'intentional bootstrap failure'; \
 	request bootstrap-survives '/api/greet?name=Ada'; \
-	cp test/fixtures/2_greeting_api/greeting/GreetingService.java "$$SCRATCH/greeting/GreetingService.java"; \
+	cp -r test/fixtures/2_greeting_api/. "$$SCRATCH"/; \
 	for _ in $$(seq 1 500); do $(RECOVERED) "$$LOG" && break; sleep 0.01; done; \
 	$(RECOVERED) "$$LOG" || { echo 'timed out waiting for recovery' >&2; exit 1; }; \
 	request bootstrap-recovery '/api/greet?name=Ada'; \
-	cp test/fixtures/5_cycle/state/VisitorStore.java "$$SCRATCH/state/VisitorStore.java"; \
+	cp -r test/fixtures/5_cycle/. "$$SCRATCH"/; \
 	wait_log 'dependency cycle:'; \
 	request cycle-survives '/api/greet?name=Ada'; \
 	wait "$$LOAD_PID"; \
@@ -260,7 +259,7 @@ unit: build $(JUNIT_JAR)
 # behavior, state durability, and availability.
 test:
 	@$(MAKE) --no-print-directory -j3 unit run-demo app-test \
-	  SOURCE=examples/visitors TESTS=examples/visitors-tests ONLY= ALL=1 JOBS= SILENCE=
+	  SOURCE=examples/visitors ONLY= ALL=1 JOBS= SILENCE=
 	@set -euo pipefail; \
 	LOG=work/demo.log; \
 	FAIL=0; \
@@ -298,7 +297,7 @@ test:
 	check "grep -q 'status=405' <<< \"$$HEAD_ALLOW\" && grep -q 'allow=GET,HEAD' <<< \"$$HEAD_ALLOW\"" "Allow advertises implicit HEAD fallback"; \
 	check 'grep -q "\"version\":\"v1\"" <<< "$$B1"' "baseline endpoint serves v1 rules"; \
 	check '[ "$$(num "$$B2" requests)" = 2 ] && [ "$$(num "$$B2" score)" = 2 ]' "state store accumulates HTTP request state"; \
-	check "grep -Fq 'tier 1: hot-swapped [greeting.GreetingService]' '$$LOG'" "body edit takes Tier 1"; \
+	check "grep -Fq 'tier 1: hot-swapped [com.example.visitors.greeting.GreetingService]' '$$LOG'" "body edit takes Tier 1"; \
 	check 'grep -q "\"version\":\"v2\"" <<< "$$T1" && [ "$$(num "$$T1" score)" = 7 ]' "hot-swapped +5 rule runs immediately"; \
 	check '[ "$$(id "$$B2" web)" = "$$(id "$$T1" web)" ] && [ "$$(id "$$B2" greeting)" = "$$(id "$$T1" greeting)" ] && [ "$$(id "$$B2" state)" = "$$(id "$$T1" state)" ]' "Tier 1 preserves every instance"; \
 	check "grep -Fq 'dropped=[greeting, web]' '$$LOG'" "greeting API edit rebuilds upper layers"; \

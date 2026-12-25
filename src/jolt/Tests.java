@@ -14,7 +14,7 @@ import java.util.List;
 
 /** Command that runs the tests of an application. */
 public final class Tests {
-    private static final String USAGE = "usage: jolt.Tests [--all] [--jobs=<number>] [--silence=<seconds>] <source root> <test root>"
+    private static final String USAGE = "usage: jolt.Tests [--all] [--jobs=<number>] [--silence=<seconds>] <source root>"
             + " [<module> | <module>/<class> | <module>/<class>.<test>]...";
     private static final Path STATE = Path.of("work", "tests");
 
@@ -30,11 +30,11 @@ public final class Tests {
             else if (argument.startsWith("--") || argument.isEmpty()) fail(List.of(USAGE));
             else names.add(argument);
         }
-        if (names.size() < 2) fail(List.of(USAGE));
+        if (names.isEmpty()) fail(List.of(USAGE));
         Path framework = Path.of(Tests.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         try {
-            boolean passed = new TestCommand(framework, STATE, System.out::println, System.err::println).run(names.get(0), names.get(1),
-                    new TestOptions(all, jobs, silence, new Selection(names.subList(2, names.size()))));
+            boolean passed = new TestCommand(framework, STATE, System.out::println, System.err::println).run(names.getFirst(),
+                    new TestOptions(all, jobs, silence, new Selection(names.subList(1, names.size()))));
             if (!passed) System.exit(1);
         } catch (BuildException e) {
             fail(e.errors());

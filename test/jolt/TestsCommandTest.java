@@ -25,9 +25,9 @@ class TestsCommandTest {
 
     @BeforeEach
     void createApplication() throws IOException {
-        write("source/shop/Limits.java",
+        write("source/shop/src/main/java/shop/Limits.java",
                 "package shop; @jolt.api.Config(\"shop\") public record Limits(@jolt.api.Default(\"3\") int items) {}");
-        write("tests/shop/LimitsTest.java", """
+        write("source/shop/src/test/java/shop/LimitsTest.java", """
                 package shop;
                 class LimitsTest {
                     private final Limits limits;
@@ -61,29 +61,30 @@ class TestsCommandTest {
     @Test
     void optionsAreUsedButNotTheEnvironment() throws Exception {
         write("application.properties", "shop.items=7");
-        try (JavaProcess tests = start("source", "tests")) {
+        try (JavaProcess tests = start("source")) {
             assertEquals(0, tests.status(), tests::log);
             assertEquals("shop  1 passed\n", tests.output());
         }
-        try (JavaProcess tests = start("source", "tests"); JavaProcess all = start("--all", "source", "tests")) {
+        try (JavaProcess tests = start("source"); JavaProcess all = start("--all", "source")) {
             assertEquals(0, tests.status(), tests::log);
             assertEquals(0, all.status(), all::log);
             assertEquals("shop  1 unchanged\n", tests.output());
             assertEquals("shop  1 passed\n", all.output());
         }
-        write("tests/application.properties", "shop.items=6");
-        try (JavaProcess tests = start("--jobs=1", "--silence=20", "source", "tests", "shop/LimitsTest.defaultCounts")) {
+        write("source/application-test.properties", "shop.items=6");
+        try (JavaProcess tests = start("--jobs=1", "--silence=20", "source", "shop/LimitsTest.defaultCounts")) {
             assertEquals(1, tests.status());
             assertTrue(tests.output().contains("expected 3 but was 6\n"), tests::log);
+            assertTrue(tests.log().lines().anyMatch(line -> line.endsWith("application-test.properties")), tests::log);
         }
     }
 
     @Test
     void outputsOfARunWithMoreModulesOfTheJdkAreNotUsed() throws Exception {
-        try (JavaProcess more = start(Map.of("JDK_JAVA_OPTIONS", "--add-modules=jdk.incubator.vector"), "source", "tests")) {
+        try (JavaProcess more = start(Map.of("JDK_JAVA_OPTIONS", "--add-modules=jdk.incubator.vector"), "source")) {
             assertEquals(0, more.status(), more::log);
         }
-        try (JavaProcess tests = start("source", "tests")) {
+        try (JavaProcess tests = start("source")) {
             assertEquals(0, tests.status(), tests::log);
             assertEquals("shop  1 passed\n", tests.output());
         }
@@ -91,9 +92,9 @@ class TestsCommandTest {
 
     @Test
     void allowedSilenceCanBeChosen() throws Exception {
-        write("tests/shop/LimitsTest.java",
+        write("source/shop/src/test/java/shop/LimitsTest.java",
                 "package shop; class LimitsTest { @jolt.test.Test void waits() throws Exception { Thread.sleep(60_000); } }");
-        try (JavaProcess tests = start("--silence=1", "source", "tests")) {
+        try (JavaProcess tests = start("--silence=1", "source")) {
             assertEquals(1, tests.status());
             assertTrue(tests.output().contains("nothing was reported for 1 seconds, so the process was ended"), tests::log);
         }
@@ -101,20 +102,16 @@ class TestsCommandTest {
 
     @Test
     void wrongArgumentsAreErrors() throws Exception {
-        for (List<String> arguments : List.of(List.of("source"), List.of("--other", "source", "tests"), List.of("--jobs=0", "source", "tests"),
-                List.of("--silence=x", "source", "tests")))
+        for (List<String> arguments : List.of(List.<String>of(), List.of("--other", "source"), List.of("--jobs=0", "source"),
+                List.of("--silence=x", "source")))
             try (JavaProcess tests = start(arguments.toArray(String[]::new))) {
                 assertEquals(1, tests.status());
                 assertTrue(tests.errors().contains("usage: jolt.Tests "), tests::log);
             }
-        Map<List<String>, String> problems = Map.of(List.of("missing", "tests"), "missing",
-                List.of("source", "missing"), "there is no directory with tests: ",
-                List.of("source", "source"), "the tests must not be in the source root or around it: ");
-        for (Map.Entry<List<String>, String> problem : problems.entrySet())
-            try (JavaProcess tests = start(problem.getKey().toArray(String[]::new))) {
-                assertEquals(1, tests.status());
-                assertTrue(tests.errors().contains(problem.getValue()) && tests.errors().lines().count() == 1, tests::log);
-            }
+        try (JavaProcess tests = start("missing")) {
+            assertEquals(1, tests.status());
+            assertTrue(tests.errors().contains("missing") && tests.errors().lines().count() == 1, tests::log);
+        }
     }
 
     /**
@@ -123,7 +120,7 @@ class TestsCommandTest {
      */
     @Test
     void secondRunWaitsAndInterruptedRunStoresNothing() throws Exception {
-        write("tests/shop/LimitsTest.java", """
+        write("source/shop/src/test/java/shop/LimitsTest.java", """
                 package shop;
                 import java.nio.file.*;
                 class LimitsTest {
@@ -134,24 +131,24 @@ class TestsCommandTest {
                     }
                 }
                 """);
-        try (JavaProcess earlier = start("source", "tests")) {
+        try (JavaProcess earlier = start("source")) {
             assertEquals(0, earlier.status(), earlier::log);
         }
         write("hold", "");
         Path started = directory.resolve("started");
-        try (JavaProcess first = start("--all", "source", "tests")) {
+        try (JavaProcess first = start("--all", "source")) {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             while (!Files.exists(started) || Files.size(started) == 0) {
                 assertTrue(System.nanoTime() < deadline, first::log);
                 Thread.sleep(10);
             }
             Path framework = Files.copy(JavaProcess.framework(), directory.resolve("jolt.jar"));
-            try (JavaProcess second = start(framework, Map.of(), "source", "tests")) {
+            try (JavaProcess second = start(framework, Map.of(), "source")) {
                 second.await("waiting for another run of the tests");
                 Files.delete(framework);
                 Files.delete(directory.resolve("hold"));
-                write("source/added/Part.java", "package added; class Part {}");
-                write("tests/added/PartTest.java", "package added; class PartTest { @jolt.test.Test void passes() {} }");
+                write("source/added/src/main/java/added/Part.java", "package added; class Part {}");
+                write("source/added/src/test/java/added/PartTest.java", "package added; class PartTest { @jolt.test.Test void passes() {} }");
                 first.terminate();
                 first.status();
                 assertEquals(0, second.status(), second::log);

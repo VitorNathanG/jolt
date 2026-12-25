@@ -11,7 +11,6 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import jolt.json.JsonCodec;
 import jolt.model.Dependency;
-import jolt.model.ModuleModel;
 import jolt.source.JavaText;
 import jolt.web.HttpRequest;
 import jolt.web.HttpResponse;
@@ -47,7 +46,7 @@ final class RouteGenerator {
             String origin = controller.bean().binaryName();
             DependencyModel onController = new DependencyModel.OnClass(ClassDesc.of(origin),
                     new Dependency(Dependency.Kind.CLASS, origin, controller.position()));
-            objects.add(ConstructedObject.of(ModuleModel.bootstrapOf(module) + "$" + className(objects.size()), origin, List.of(),
+            objects.add(ConstructedObject.of(source.binaryName() + "$" + className(objects.size()), origin, List.of(),
                     Stream.concat(Stream.of(onController), controller.codecs().stream().map(codec ->
                             new DependencyModel.OnClass(codec.type(), codec.dependency()))).toList()));
         }

@@ -52,29 +52,42 @@ selected when starting the runtime:
 make run SOURCE=/path/to/application-source
 ```
 
-Each top-level directory with Java files is one source module:
+The files have the places of a Maven project with several modules. Each directory in the source root with Java files in
+`src/main/java` is one module, and its name is the name of the module:
 
 ```text
 application-source/
+  libraries.txt                                      optional
+  application-test.properties                        settings for tests, optional
   state/
-    VisitorStore.java       package state;
+    src/main/java/com/example/visitors/state/
+      VisitorStore.java
   greeting/
-    GreetingService.java    package greeting;
-  web/
-    GreetingController.java package web;
+    src/main/java/com/example/visitors/greeting/
+      GreetingService.java
+    src/test/java/com/example/visitors/greeting/
+      GreetingServiceTest.java
+    src/test/resources/com/example/visitors/greeting/
+      visits.json
 ```
 
-Modules depend on lower modules through normal Java imports and qualified names. For
-example, `import state.VisitorStore`, or `state.VisitorStore` in the code, makes the
+There is no `pom.xml`. Modules depend on lower modules through normal Java imports and qualified names. For
+example, `import com.example.visitors.state.VisitorStore`, or this name in the code, makes the
 module depend on `state`.
 Module dependencies must not form a cycle.
 
 An application has one source root:
 
-- A Java file directly in it, including a `module-info.java`, belongs to no module.
-  Jolt does not start with one, and rejects every reload until it is moved.
+- A Java file in any other place, such as `state/VisitorStore.java`, belongs to no module.
+  Jolt does not start with one, and rejects every reload until it is moved. Tests in `src/test` are read only by the
+  [command for tests](#test-an-application).
+- Files and directories whose name starts with a dot are ignored, and so are directories with the name
+  `jolt-generated-source`, which Jolt uses for its own source.
+- Files in `src/main/resources`, and other files beside the sources, have no effect. An application cannot read them as resources yet.
 - Links to directories are not followed at any depth. At the start, the log names
-  those directly in the root.
+  those in places where sources can be.
+- During development, Jolt lists every directory in the root that is not hidden, except `src/test` of the modules, every 5 ms. Keep large directories
+  and those of other tools outside, and start Jolt in another directory, because its output is in `work`.
 - An empty root is valid. The log says that there are no modules, and the first one
   can be added while Jolt runs.
 
@@ -83,22 +96,24 @@ The name of a module's directory must be a Java identifier. Java keywords, `true
 
 ### Packages
 
-The packages of a module can have any name, also `com.acme.greeting` in the
-directory `greeting`. The directories below that of the module do not have to match
-them.
+The packages of a module can have any name. As usual in Java, begin them with a reversed domain name, such as
+`com.example.shop`. The directories in `src/main/java` do not have to match the packages.
 
 - Every source with code declares a package.
 - Each package belongs to one module. `com.acme` and `com.acme.greeting` are two
   packages, which can be in different modules.
-- The package with the name of the module, such as `greeting`, always belongs to it,
-  because Jolt generates a class there. That class creates the objects of the
-  module, so classes and constructors that Jolt uses must be public if they are in
-  any other package. In that package, the name `JoltModuleBootstrap` and those that
+- The packages of a module have a common start, and the longest one is its main package. With `com.example.shop.cart` and
+  `com.example.shop.payment`, it is `com.example.shop`, also without a source there. Jolt generates a class in it that creates the
+  objects of the module, so classes and constructors that Jolt uses must be public if they are in
+  any other package. In the main package, the name `JoltModuleBootstrap` and those that
   start with `JoltModuleBootstrap$` are reserved.
+- The main package belongs to its module, so no other module can declare it or have the same one. If `com.example.a` and
+  `com.example.b` are in one module, the main package is `com.example`. Another module with two such packages is an error. Give
+  each module a package of its own, and put all others below it.
+- A new source can change the main package. The module is then recreated.
 - Packages of the JDK, and `java`, `jolt` and everything below these two, are
   reserved. A module cannot have a package of a [library](#libraries) either.
-- On a file system that ignores case, the packages of a module, including the one
-  with its name, must not differ only in case, and neither must its classes. Jolt
+- On a file system that ignores case, the packages of a module must not differ only in case, and neither must its classes. Jolt
   reports this as a compilation error. A class whose name differs from
   `JoltModuleBootstrap` only in case is such an error too, which names the generated class.
 
@@ -116,21 +131,21 @@ source, before it compiles anything. This has some limits:
 ### Hide the internals of a module
 
 By default, a module exposes all its packages. To choose them, add an ordinary
-Java module declaration directly in its directory:
+Java module declaration directly in `src/main/java`:
 
 ```java
-// state/module-info.java
+// state/src/main/java/module-info.java
 module state {
     requires jolt;
-    exports state;
+    exports com.example.visitors.state;
 }
 ```
 
-Other modules can now use the package `state`, but not `state.internal`: naming it
-is a compilation error. An object of a class in `state.internal` can still
-implement an interface of `state` and be injected into other modules.
+Other modules can now use this package, but not `com.example.visitors.state.internal`: naming it
+is a compilation error. An object of a class there can still
+implement an interface of the exported package and be injected into other modules.
 
-- The declaration has the name of the directory.
+- The declaration has the name of the module's directory.
 - Every module must read `jolt`, also if its sources do not use it, because Jolt
   generates a class in every module. `requires jolt` does this, and so does a
   required module with `requires transitive jolt`.
@@ -152,13 +167,13 @@ through its imports and qualified names, as far as those export their packages.
 Use `@Service` for an application singleton. A service must be a public,
 concrete class with either an implicit public no-argument constructor or one
 explicit public constructor. A nested class must be static. The classes around it must
-be public or, in the package with the name of the module, at least not private.
+be public or, in the [main package](#packages) of the module, at least not private.
 
 ```java
-package greeting;
+package com.example.visitors.greeting;
 
+import com.example.visitors.state.VisitorStore;
 import jolt.api.Service;
-import state.VisitorStore;
 
 @Service
 public final class GreetingService {
@@ -189,7 +204,7 @@ only service, controller or [configuration record](#configuration) that implemen
 implementation can be in any module, also in one that imports the module of the consumer:
 
 ```java
-package state;
+package com.example.shop.orders;
 
 public interface Notifier {
     void send(String text);
@@ -197,7 +212,7 @@ public interface Notifier {
 ```
 
 ```java
-package state;
+package com.example.shop.orders;
 
 @Service
 public final class Orders {
@@ -206,9 +221,9 @@ public final class Orders {
 ```
 
 ```java
-package mail;
+package com.example.shop.mail;
 
-import state.Notifier;
+import com.example.shop.orders.Notifier;
 
 @Service
 public final class MailNotifier implements Notifier { ... }
@@ -235,7 +250,7 @@ No reference is possible to some interfaces, and Jolt reports the reason as a
 compilation error:
 
 - sealed interfaces and those that declare `finalize()`;
-- interfaces with a method that Jolt cannot write in Java: one with a parameter, result or exception of a type to which the package of the
+- interfaces with a method that Jolt cannot write in Java: one with a parameter, result or exception of a type to which the [main package](#packages) of the
   module has no access or that is missing, with a name that Java does not allow, or a `clone()` with another checked exception than
   `CloneNotSupportedException`;
 - interfaces that inherit a method from several others without a result that fits all of them;
@@ -243,7 +258,7 @@ compilation error:
   `put(T)` and `put(List<Integer>)` with a list for `T`;
 - generic interfaces without type arguments, with a wildcard as one, or with type
   variables in them, and a type variable in place of the interface;
-- interfaces to which the package of the module has no access, also as type arguments.
+- interfaces to which the main package of the module has no access, also as type arguments.
   Another module must export their package, and a module with a declaration must also
   read that module, unless the source names a nested type through a class that inherits
   it.
@@ -391,12 +406,12 @@ public final class Weather {
 - The result type is a public class or interface of the JDK or a [library](#libraries), except `List`, or a `jolt.cache.Cache`. The object can have
   another class of the JDK or a library, such as the `DataSource` of a database driver. An object of an application class would
   keep the old classes in memory, so it is rejected. A generic type needs type
-  arguments that are not wildcards, and the package of the module must have access to them.
+  arguments that are not wildcards, and the main package of the module must have access to them.
 - The parameters are [configuration records](#configuration) of the own module or one below it.
 - The method can declare any exception. If it throws or returns null, the application does not start, or the reload
   is rejected and the running resource stays in use.
-- The class can be a class, record, enum or interface. It and those around it must be public or, in the package with
-  the name of the module, at least not private. It cannot have two `@Kept` methods with the same name.
+- The class can be a class, record, enum or interface. It and those around it must be public or, in the
+  [main package](#packages) of the module, at least not private. It cannot have two `@Kept` methods with the same name.
 - Resources are created after all configuration records and before all other objects, also those that nobody asks for.
 
 A constructor receives the resource by exactly its result type with all type arguments, not by a supertype. If the
@@ -590,8 +605,8 @@ These rules apply:
 - Empty lines, and lines that begin with `#`, have no effect. A group and artifact can occur only once.
 - The order of the lines is the order of the class path. It decides about files with the same name in several libraries, and
   about the order in which `ServiceLoader` finds providers.
-- A class can be in only one library. A module cannot have a package of a library, also not the package with the name of the
-  module. A library cannot have a package of the JDK or Jolt, which excludes some old ones. Otherwise, the same class name could
+- A class can be in only one library. A module cannot have a package of a library, also not as its
+  [main package](#packages). A library cannot have a package of the JDK or Jolt, which excludes some old ones. Otherwise, the same class name could
   mean different classes in development and in a release.
 - `requires` and `import module` cannot name a library, and do not have to. A module with its own `module-info.java` still
   requires the modules of the JDK whose types it uses through the library, such as `java.sql`.
@@ -725,9 +740,9 @@ use the same constructor-injection rules as services. The types for HTTP are in 
 package `jolt.web`.
 
 ```java
-package web;
+package com.example.visitors.web;
 
-import greeting.GreetingService;
+import com.example.visitors.greeting.GreetingService;
 import jolt.web.Controller;
 import jolt.web.Get;
 import jolt.web.HttpRequest;
@@ -963,7 +978,7 @@ less. The whole text is in memory. Several threads can use a codec at the same t
 
 Any other type is an error of the compilation at the parameter or route, which names the component that has it. A record can contain
 itself only in a `List`, a `Map` or an `Optional`. A record, its type arguments and
-enums must be accessible from the package of the module. Type arguments can have at most 20 levels and 1000 parts, and a module can convert at most 10,000 different records.
+enums must be accessible from the [main package](#packages) of the module. Type arguments can have at most 20 levels and 1000 parts, and a module can convert at most 10,000 different records.
 
 When a codec reads:
 
@@ -1100,7 +1115,7 @@ Jolt chooses the smallest safe reload for each source change.
   of it can reject the reload, and a list can contain both the old and the new
   one. A list lacks the implementations of an edit that is pending.
   A source without a package, with one that is reserved or in a library, or that
-  the compiler cannot parse at all counts as such an error.
+  the compiler cannot parse at all counts as such an error, and so do sources without a common main package.
 - Jolt checks services, controllers, configuration records, kept resources and routes only after the compiler accepts the
   module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
@@ -1231,17 +1246,22 @@ not wait for threads and does not run shutdown hooks.
 Jolt generates source code that calls your tests directly, compiles it, and runs it in ordinary Java processes. The next run
 compiles and runs only what a change can affect.
 
-Tests are in a directory of their own, because every directory in the source root is a module. A directory in it has the name of
-the module that it tests, and its classes can be in all packages of this module. They can use what the other modules export,
-and all packages of their own module. As usual in Java, members without a modifier are visible only in the same package:
+The tests of a module are in its `src/test/java`. Their classes can be in all packages of this module, and in new ones that belong to
+no other. They can use what the other modules export,
+and all packages of their own module. As usual in Java, members without a modifier are visible only in the same package.
+JSON files with cases are in `src/test/resources`:
 
 ```text
-application-tests/
-  application.properties    settings for tests, optional
+application-source/
+  application-test.properties                        settings for tests, optional
   greeting/
-    VisitsTest.java         package greeting;
-    visits.json             cases for VisitsTest, optional
+    src/test/java/com/example/visitors/greeting/
+      VisitsTest.java
+    src/test/resources/com/example/visitors/greeting/
+      visits.json
 ```
+
+The development loop and releases never read `src/test`.
 
 ```java
 class VisitsTest {
@@ -1274,7 +1294,7 @@ this command reject an application that uses the package itself.
 ### Run the tests
 
 ```bash
-make app-test SOURCE=/path/to/application-source TESTS=/path/to/application-tests
+make app-test SOURCE=/path/to/application-source
 ```
 
 ```text
@@ -1282,7 +1302,7 @@ state     6 unchanged
 greeting  6 passed, 1 failed
   GreetingServiceTest.visitsAreCounted("  Eve ", 3)
     expected 3 but was 2
-    at GreetingServiceTest.java:30 (greeting.GreetingServiceTest.visitsAreCounted)
+    at GreetingServiceTest.java:30 (com.example.visitors.greeting.GreetingServiceTest.visitsAreCounted)
 web       2 passed
 ```
 
@@ -1299,10 +1319,10 @@ module print is shown only if the module fails.
 | `SILENCE` | Seconds, by default 60. A process that reports nothing for this time is ended. A test with a longer `@Limit` has the time of its limit |
 
 A test is selected by the name of its method, also if it has another name in the report. The name of a method selects all its
-cases and overloads. The class of a nested test is written as `VisitsTest.Inner`. A class in a package that is not named after the module
-needs its package, as in `greeting/com.acme.VisitsTest`.
+cases and overloads. The class of a nested test is written as `VisitsTest.Inner`. A class outside of the main package of the module
+needs its package, as in `greeting/com.example.visitors.greeting.words.WordTest`.
 
-`java -cp work/jolt.jar jolt.Tests [--all] [--jobs=n] [--silence=seconds] <source root> <test directory> [names]` does the same without Make. The state of
+`java -cp work/jolt.jar jolt.Tests [--all] [--jobs=n] [--silence=seconds] <source root> [names]` does the same without Make. The state of
 earlier runs is in `work/tests` of the working directory. A second run at the same time waits for the first.
 
 ### Injected objects
@@ -1314,7 +1334,7 @@ a kept resource. A test of a lower module can also ask for objects of a higher o
   before the next class starts.
 - Every test, and every case, gets a new object of the test class itself.
 - To replace a dependency, create the object yourself: `new CartService(new FakeCatalog())`.
-- Settings come only from `application.properties` in the test directory. Environment variables, system properties and the file
+- Settings come only from `application-test.properties` in the source root, and the command prints whether this file exists. Environment variables, system properties and the file
   of the development loop are ignored.
 
 ### Setups, limits and nested tests
@@ -1361,7 +1381,7 @@ An extension that never runs its test fails it.
 |---|---|
 | `@Case({"Bob", "1"})`, repeatable | one parameter for each value, of a primitive type or its wrapper, `String` or an enum |
 | `@CasesFrom("regulars")` | one parameter with the type of the elements in the `List` that this static method of the class, or of a superclass among the tests, returns |
-| `@JsonCases("visits.json")` | one parameter of a type that Jolt can [read from JSON](#your-own-types). The file has an array and is in the directory of the test class |
+| `@JsonCases("visits.json")` | one parameter of a type that Jolt can [read from JSON](#your-own-types). The file has an array and is in the directory of `src/test/resources` for the package of the class that declares the method |
 
 A record holds several values for the last two. Without any case, the test fails.
 
@@ -1382,9 +1402,10 @@ A selection of classes or tests never counts for later runs. After it, the whole
 ### Things to know
 
 - Modules run at the same time, each in its own process. If they use the same database or port, choose `JOBS=1`.
-- The directory of a module can have only Java sources and the JSON files that tests name. Hidden files are ignored.
-- Mistakes that would silently skip a test are errors: an annotation without effect, a private test, a wrong value of a case, a
-  directory without a module or without tests.
+- `src/test/java` can have only Java sources, and `src/test/resources` only the JSON files that tests name. Any other file in `src/test` is
+  an error. Hidden files are ignored.
+- Mistakes that would silently skip a test are errors: an annotation without effect, a private test, a wrong value of a case, files in
+  `src/test` of a directory that is no module, or files there without a test. A module without files there needs no test.
 - Tests can use the libraries of the application, but have none of their own.
 - Every class with tests that is not abstract must run them itself. Make a class abstract if only others extend it, and put
   `@Nested` on one inside another.
@@ -1393,7 +1414,7 @@ A selection of classes or tests never counts for later runs. After it, the whole
   it if an object of the application sets another handler, and calls that one too. A handler that is set
   is alone until the object is created, or until the setup or test ends, because a test can expect an exception. A setup of a test
   counts with its test. Each test that a `@Tests` method returns counts by itself, so it must set such a handler itself.
-- Do not run the command in the source root or in the directory with the tests, because it stores its state there.
+- Do not run the command in the source root, because it stores its state in the working directory.
 - A test cannot receive a `JsonCodec`.
 
 ## Release An Application
@@ -1408,8 +1429,8 @@ java -jar /path/to/app.jar
 `java -cp work/jolt.jar jolt.Release <source root> <file.jar>` does the same without
 Make. The JAR needs JDK 25, but not Jolt. An error ends the build with status 1 and
 keeps a JAR that already exists. The build first reports errors of the libraries. Without any, it
-reports sources that the compiler cannot parse at all and those with a package that is missing,
-reserved or in a library. Without these, it compiles all modules and reports their errors, except for
+reports sources that the compiler cannot parse at all, those with a package that is missing,
+reserved or in a library, and modules without a main package. Without these, it compiles all modules and reports their errors, except for
 modules that depend on one with errors. Two builds of the same sources with the same JDK and Jolt
 give identical files. With libraries, the content also depends on the name of the JAR, because it
 contains the name of their directory. The name of the JAR must not end with `.java`.
@@ -1461,7 +1482,7 @@ These limits apply to a release:
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it accepts
   connections only from its own machine.
 - An application can have roughly 40,000 objects, and a module 10,000.
-- The JAR contains only classes. Other files in the source root, except `libraries.txt`, are ignored.
+- The JAR contains only classes. Other files in the source root, except `libraries.txt`, are ignored, also those in `src/main/resources`.
 
 ## Validate The Repository
 

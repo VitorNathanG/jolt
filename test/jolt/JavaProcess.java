@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import jolt.release.ReleaseBuild;
+import jolt.source.ModuleFiles;
 
 /** A Java process, which ends at the latest when it is closed or this JVM is terminated. */
 final class JavaProcess implements AutoCloseable {
@@ -99,11 +100,7 @@ final class JavaProcess implements AutoCloseable {
     /** Returns the source root. */
     static Path writeSources(Path directory, Map<String, String> sources) throws IOException {
         Path root = directory.resolve("source");
-        for (var source : sources.entrySet()) {
-            Path path = root.resolve(source.getKey());
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, source.getValue());
-        }
+        for (var source : sources.entrySet()) ModuleFiles.write(root, source.getKey(), source.getValue());
         return root;
     }
 

@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -165,9 +166,9 @@ final class TestBuild {
             throw new BuildException(e.errors().stream().map(CompileErrors::of).toList());
         }
         packageStarts = packageStarts();
-        modules.forEach((name, module) -> {
+        modules.values().forEach(module -> {
             for (int index = 0; index < module.model().objects().size(); index++)
-                factories.put(module.model().objects().get(index).name(), new RunnerSource.Factory(name, index));
+                factories.put(module.model().objects().get(index).name(), new RunnerSource.Factory(module.model().bootstrap(), index));
         });
     }
 
@@ -243,7 +244,7 @@ final class TestBuild {
         rejectNames(module, ownNames, files.keySet());
         Set<String> allNames = Stream.concat(ownNames.stream(), files.keySet().stream()).collect(Collectors.toSet());
 
-        Map<Path, String> caseFiles = caseFilesOf(module);
+        Map<Path, String> caseFiles = sources.caseFilesOf(module);
         TestWiring.Result.Found found = read(tests, files,
                 Stream.concat(Stream.of(moduleOutput), classesOf(dependencies).stream()).toList(), caseFiles);
         rejectUnused(caseFiles.keySet(), found.tests());
@@ -259,7 +260,7 @@ final class TestBuild {
             Set<String> types = typesIn(test.packageName(), allNames);
             try {
                 RunnerSource runner = new RunnerSource(test, module, graph, factories, expected.size(), reserved(types));
-                for (String name : with("jolt", with("java", runner.modules())))
+                for (String name : with("jolt", with("java", runner.modules().stream().map(used -> startOf(mainPackageOf(used))).toList())))
                     if (types.contains(name) || isImported(name))
                         errors.add(CompileErrors.in(module, "error: a class with the name " + name + " hides a package that the"
                                 + " generated source of " + test.tests().name() + " needs"));
@@ -270,13 +271,22 @@ final class TestBuild {
                 e.errors().forEach(error -> errors.add(CompileErrors.of(error)));
             }
         }
-        if (isImported(module)) errors.add(CompileErrors.in(module, "error: a class that Java imports everywhere has the name of the"
-                + " module, so generated source cannot call its tests"));
-        if (MainSource.NAME.endsWith("." + module)) errors.add(CompileErrors.in(module, "error: the generated main class has the"
-                + " name of the module, so it cannot call its tests"));
+        String mainPackage = mainPackageOf(module);
+        String start = startOf(mainPackage);
+        if (isImported(start)) errors.add(CompileErrors.in(module, "error: the package " + mainPackage + " starts with the name of a class"
+                + " that Java imports everywhere, so generated source cannot call the tests"));
+        if (MainSource.NAME.endsWith("." + start)) errors.add(CompileErrors.in(module, "error: the package " + mainPackage + " starts with the"
+                + " name of the generated main class, so it cannot call the tests"));
+        Set<String> mainTypes = typesIn(mainPackage, allNames);
+        List<String> others = found.tests().stream().map(TestModel::packageName).filter(name -> !name.equals(mainPackage))
+                .map(TestBuild::startOf).filter(name -> !name.equals(start)).toList();
+        for (String name : with("jolt", with("java", with(start, others))))
+            if (mainTypes.contains(name) || others.contains(name) && isImported(name))
+                errors.add(CompileErrors.in(module, "error: a class with the name " + name + " hides a package that the generated source of "
+                        + mainPackage + "." + MainSource.MODULE_CLASS + " needs"));
         if (!errors.isEmpty()) throw new ModuleException(errors);
-        runners.put(module + "." + MainSource.MODULE_CLASS,
-                MainSource.moduleOf(module, found.tests(), reserved(typesIn(module, allNames))));
+        runners.put(mainPackage + "." + MainSource.MODULE_CLASS,
+                MainSource.moduleOf(module, mainPackage, found.tests(), reserved(mainTypes)));
 
         runners.putAll(found.codecs());
 
@@ -317,7 +327,7 @@ final class TestBuild {
     }
 
     private ModuleException withoutTests(String module) {
-        return error(module, sources.root().resolve(module) + ": there is no test");
+        return error(module, sources.root().resolve(module).resolve("src/test") + ": there is no test");
     }
 
     /** The class path has one class with each name. */
@@ -347,12 +357,6 @@ final class TestBuild {
     private static void throwIfAny(String module, List<String> errors) throws ModuleException {
         if (!errors.isEmpty())
             throw new ModuleException(errors.stream().map(error -> CompileErrors.in(module, "error: " + error)).toList());
-    }
-
-    private Map<Path, String> caseFilesOf(String module) {
-        Path directory = sources.root().resolve(module);
-        return sources.caseFiles().keySet().stream().filter(file -> file.startsWith(directory))
-                .collect(Collectors.toMap(file -> file, sources::resourceOf));
     }
 
     private TestWiring.Result.Found read(SourceModule tests, Map<String, Path> files, List<Path> visible,
@@ -400,12 +404,18 @@ final class TestBuild {
 
     private Set<String> packageStarts() throws IOException {
         Set<String> names = new HashSet<>(List.of("jolt", "java"));
-        names.addAll(application.names());
         names.addAll(libraries.packages());
-        for (Compiled module : modules.values()) names.addAll(CompiledClasses.packagesIn(module.classes()));
+        for (Compiled module : modules.values()) {
+            names.add(module.model().mainPackage());
+            names.addAll(CompiledClasses.packagesIn(module.classes()));
+        }
         names.addAll(sources.packages());
-        return names.stream().map(name -> name.split("\\.", 2)[0]).collect(Collectors.toSet());
+        return names.stream().map(TestBuild::startOf).collect(Collectors.toSet());
     }
+
+    private String mainPackageOf(String module) { return application.module(module).mainPackage(); }
+
+    private static String startOf(String packageName) { return packageName.split("\\.", 2)[0]; }
 
     /** Whether Java imports a class with the name into every source. */
     private static boolean isImported(String name) {
@@ -444,7 +454,9 @@ final class TestBuild {
 
     /** Returns the directory with the class that calls the tests of all given modules. */
     private Path compileMain(Map<String, Path> moduleClasses) throws IOException {
-        Map<String, String> source = Map.of(MainSource.NAME, MainSource.mainOf(List.copyOf(moduleClasses.keySet())));
+        SequencedMap<String, String> mainPackages = new LinkedHashMap<>();
+        moduleClasses.keySet().forEach(module -> mainPackages.put(module, mainPackageOf(module)));
+        Map<String, String> source = Map.of(MainSource.NAME, MainSource.mainOf(mainPackages));
         return available(store.get("main", new Key("main").add(environment).add(source.values()).value(), directory -> {
             compilations.accept("compiled the main class of the tests");
             GeneratedCompiler.write(source, directory.resolve(SOURCE));

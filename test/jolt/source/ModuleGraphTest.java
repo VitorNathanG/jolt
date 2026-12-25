@@ -218,7 +218,7 @@ class ModuleGraphTest {
                 SourceFile source = edited.contains(name)
                         ? EDITED.computeIfAbsent(source(root, name), path -> new SourceFile(path, "edited"))
                         : EMPTY.computeIfAbsent(source(root, name), path -> new SourceFile(path, ""));
-                modules.put(name, new SourceModule(name, List.of(source), importsOf(name)));
+                modules.put(name, ModuleFiles.module(name, List.of(source), importsOf(name)));
             }
             return modules;
         }

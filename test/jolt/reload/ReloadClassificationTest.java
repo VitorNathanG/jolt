@@ -13,6 +13,7 @@ import java.util.Map;
 import jolt.config.SettingSources;
 import jolt.library.LibraryBuilder;
 import jolt.lifecycle.EndLimits;
+import jolt.source.ModuleFiles;
 import jolt.web.HttpHeaders;
 import jolt.web.HttpRequest;
 import jolt.web.runtime.Router;
@@ -141,9 +142,7 @@ class ReloadClassificationTest {
     }
 
     private Path write(String file, String text) throws IOException {
-        Path path = directory.resolve("source").resolve(file);
-        Files.createDirectories(path.getParent());
-        return Files.writeString(path, text);
+        return ModuleFiles.write(directory.resolve("source"), file, text);
     }
 
     private String get(String path) {

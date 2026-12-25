@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import jolt.source.ModuleFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
@@ -71,7 +72,7 @@ class DevLoopTest {
 
     @Test
     void appliesEditsUnderALinkedRootAndEndsAfterAFatalError() throws Exception {
-        Path store = directory.resolve("target/state/Store.java");
+        Path store = ModuleFiles.source(directory.resolve("target"), "state/Store.java");
         Files.createDirectories(store.getParent());
         Files.writeString(store, STORE.formatted(""));
         Path root = Files.createSymbolicLink(directory.resolve("source"), directory.resolve("target"));
@@ -90,7 +91,7 @@ class DevLoopTest {
     /** The work directory of the loop is then in the source root, with the source that Jolt generates. */
     @Test
     void loopCanRunInItsSourceRoot() throws Exception {
-        Path store = directory.resolve("state/Store.java");
+        Path store = ModuleFiles.source(directory, "state/Store.java");
         Files.createDirectories(store.getParent());
         Files.writeString(store, STORE.formatted(""));
         try (JavaProcess process = run(List.of(), List.of("."))) {
@@ -105,12 +106,11 @@ class DevLoopTest {
     @Test
     void fatalErrorDuringTheStartEndsTheProcessWithoutClosing() throws Exception {
         Path root = directory.resolve("source");
-        Files.createDirectories(root.resolve("state"));
-        Files.writeString(root.resolve("state/First.java"), """
+        ModuleFiles.write(root, "state/First.java", """
                 package state;
                 @jolt.api.Service public final class First implements AutoCloseable { public void close() {} }
                 """);
-        Files.writeString(root.resolve("state/Store.java"),
+        ModuleFiles.write(root, "state/Store.java",
                 STORE.formatted(FATAL).replace("public Store()", "public Store(First first)"));
         try (JavaProcess process = start(root)) {
             assertEquals(1, process.status(), process::log);
@@ -123,10 +123,8 @@ class DevLoopTest {
     @Test
     void methodChangeWithoutTheAgentRecreatesTheModule() throws Exception {
         Path root = directory.resolve("source");
-        Files.createDirectories(root.resolve("state"));
-        Files.createDirectories(root.resolve("web"));
-        Files.writeString(root.resolve("state/Counter.java"), COUNTER);
-        Files.writeString(root.resolve("web/Web.java"), WEB);
+        ModuleFiles.write(root, "state/Counter.java", COUNTER);
+        ModuleFiles.write(root, "web/Web.java", WEB);
         try (JavaProcess process = start(root); HttpClient client = HttpClient.newHttpClient()) {
             process.await("sources match the running application");
             assertTrue(process.log().contains("tier-1 hot swap: UNAVAILABLE"), process::log);
@@ -134,7 +132,7 @@ class DevLoopTest {
             assertFalse(process.log().contains("no modules"), process::log);
             assertEquals("first 1 1", process.get(client, "/"));
 
-            Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
+            ModuleFiles.write(root, "web/Web.java", WEB.replace("first", "second"));
 
             process.await("tier 2: changes in [web]");
             assertEquals("second 1 2", process.get(client, "/"));
@@ -163,16 +161,14 @@ class DevLoopTest {
                 }
                 """;
         Path root = directory.resolve("source");
-        Files.createDirectories(root.resolve("state"));
-        Files.createDirectories(root.resolve("web"));
-        Files.writeString(root.resolve("state/Latch.java"), """
+        ModuleFiles.write(root, "state/Latch.java", """
                 package state;
                 @jolt.api.Service
                 public final class Latch extends java.util.concurrent.CountDownLatch {
                     public Latch() { super(1); }
                 }
                 """);
-        Files.writeString(root.resolve("web/Web.java"), web);
+        ModuleFiles.write(root, "web/Web.java", web);
         // The process ends before the client, which waits for its requests.
         try (HttpClient client = HttpClient.newHttpClient(); JavaProcess process = start(root)) {
             process.await("sources match the running application");
@@ -180,7 +176,7 @@ class DevLoopTest {
                     process.request("/wait").timeout(Duration.ofSeconds(90)).build(), BodyHandlers.ofString());
             process.await("the request waits");
 
-            Files.writeString(root.resolve("web/Web.java"), web.replace("first", "second"));
+            ModuleFiles.write(root, "web/Web.java", web.replace("first", "second"));
 
             process.await("tier 2: changes in [web]");
             assertFalse(waiting.isDone(), process::log);
@@ -193,13 +189,10 @@ class DevLoopTest {
     @Test
     void anotherLoopInTheSameDirectoryDeletesOnlyTheOutputsOfEndedOnes() throws Exception {
         Path root = directory.resolve("source");
-        Files.createDirectories(root.resolve("state"));
-        Files.createDirectories(root.resolve("web"));
-        Files.writeString(root.resolve("state/Counter.java"), COUNTER);
-        Files.writeString(root.resolve("web/Web.java"), WEB);
+        ModuleFiles.write(root, "state/Counter.java", COUNTER);
+        ModuleFiles.write(root, "web/Web.java", WEB);
         Path other = directory.resolve("other");
-        Files.createDirectories(other.resolve("state"));
-        Files.writeString(other.resolve("state/Store.java"), STORE.formatted(""));
+        ModuleFiles.write(other, "state/Store.java", STORE.formatted(""));
         List<Path> foreign = List.of(directory.resolve("work/tmp/app/Main.java"), directory.resolve("work/tmp/run-app/Main.java"),
                 directory.resolve("work/out/app/Main.java"));
         for (Path file : foreign) {
@@ -210,7 +203,7 @@ class DevLoopTest {
             process.await("sources match the running application");
             try (JavaProcess otherProcess = start(other)) {
                 otherProcess.await("sources match the running application");
-                Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
+                ModuleFiles.write(root, "web/Web.java", WEB.replace("first", "second"));
 
                 process.await("profile: tier-2");
                 assertEquals(1 + 2, entriesIn("work/out"));
@@ -260,10 +253,9 @@ class DevLoopTest {
         try (JavaProcess process = start(root); HttpClient client = HttpClient.newHttpClient()) {
             process.await("sources match the running application");
             assertTrue(process.log().contains("no modules in " + root.toRealPath()
-                    + " — each directory with Java files is a module"), process::log);
+                    + " — each directory with Java files in src/main/java is a module"), process::log);
 
-            Files.createDirectory(root.resolve("web"));
-            Files.writeString(root.resolve("web/Web.java"), """
+            ModuleFiles.write(root, "web/Web.java", """
                     package web;
                     import jolt.web.*;
                     @Controller
@@ -280,15 +272,15 @@ class DevLoopTest {
     @Test
     void linkedModuleIsNamedWhenItsImporterDoesNotCompile() throws Exception {
         Path root = directory.resolve("source");
-        Files.createDirectories(root.resolve("web"));
-        Files.writeString(root.resolve("web/Page.java"), "package web;\nimport mail.Mail;\nclass Page { Mail mail; }");
+        ModuleFiles.write(root, "web/Page.java", "package web;\nimport mail.Mail;\nclass Page { Mail mail; }");
         Files.createDirectory(directory.resolve("shared"));
         Files.writeString(directory.resolve("shared/Mail.java"), "package mail; public class Mail {}");
         Files.createSymbolicLink(root.resolve("mail"), directory.resolve("shared"));
         Files.createSymbolicLink(root.resolve("file"), directory.resolve("shared/Mail.java"));
         try (JavaProcess process = start(root)) {
             assertEquals(1, process.status(), process::log);
-            assertTrue(process.log().contains("ignored links to directories: [mail] — a module must be a directory itself"),
+            assertTrue(process.log().contains("ignored links to directories: [mail] — a module and its sources must be in directories "
+                    + "themselves"),
                     process::log);
             assertTrue(process.log().contains("initial application compilation failed"), process::log);
         }

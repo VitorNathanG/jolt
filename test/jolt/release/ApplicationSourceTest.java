@@ -61,7 +61,7 @@ public class ApplicationSourceTest {
     @Test
     void largeApplicationIsCreatedInSeveralMethods() throws Throwable {
         List<ObjectModel> objects = IntStream.range(0, OBJECTS).mapToObj(ApplicationSourceTest::object).toList();
-        List<ModuleModel> modules = List.of(new ModuleModel("many", objects));
+        List<ModuleModel> modules = List.of(new ModuleModel("many", "many", objects));
         ObjectGraph graph = new ObjectGraph(modules);
         CREATED.clear();
         List<Object> passedOn = new ArrayList<>();
@@ -102,7 +102,7 @@ public class ApplicationSourceTest {
 
     private Application load(Map<String, String> main) throws Exception {
         Map<String, String> sources = new HashMap<>(main);
-        sources.put(ModuleModel.bootstrapOf("many"), bootstrap());
+        sources.put(ModuleModel.bootstrapIn("many"), bootstrap());
         Path framework = Path.of(ApplicationSource.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path tests = Path.of(ApplicationSourceTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         assertEquals(List.of(), new GeneratedCompiler(framework, List.of()).compile("many", sources, directory, List.of(tests)));

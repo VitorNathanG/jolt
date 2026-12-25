@@ -63,8 +63,9 @@ state/VisitorStore
 - `GreetingService` owns reloadable scoring and response rules.
 - `DashboardController` owns the dashboard and HTTP endpoints.
 
-A top-level directory is a module. Its sources can declare packages of any name,
-such as `com.acme.greeting`, but each package belongs to only one module. Ordinary
+A top-level directory with sources in `src/main/java` is a module, as in a Maven project with several modules, but without
+`pom.xml`. Its sources can declare packages of any name with a common start, such as
+`com.example`, but each package belongs to only one module. Ordinary
 Java imports, qualified names, and the `requires` directives of an optional
 `module-info.java` identify module edges. The graph must be acyclic. A module with a `module-info.java` exposes
 only the packages that it exports; using the others in another module is a
@@ -128,7 +129,7 @@ explains the differences from development.
 ## Test it
 
 ```bash
-make app-test SOURCE=/path/to/application-source TESTS=/path/to/application-tests
+make app-test SOURCE=/path/to/application-source
 ```
 
 ```java
@@ -148,8 +149,8 @@ class GreetingServiceTest {
 ```
 
 Jolt generates source code that calls the tests directly, and runs each module in its own process. The next run compiles only
-what changed, and skips the tests of modules that a change cannot affect. By default the command runs the tests of the demo
-in `examples/visitors-tests/`. [Using Jolt](docs/USAGE.md#test-an-application) has the details.
+what changed, and skips the tests of modules that a change cannot affect. The tests of a module are in its `src/test/java`. By default
+the command runs those of the demo. [Using Jolt](docs/USAGE.md#test-an-application) has the details.
 
 ## HTTP API
 
@@ -296,7 +297,7 @@ scanner.
 
 ### Generated code
 
-Every module compilation writes the source of a class, `<module>.JoltModuleBootstrap`, and compiles it. Both
+Every module compilation writes the source of the class `JoltModuleBootstrap` in the package that all sources of the module share, and compiles it. Both
 files stay on the disk: during development in the output of the module, such as
 `work/out/run-<id>/greeting/jolt-generated-source/`, and for a release in a directory beside the JAR. The one for
 `greeting` creates its service with the object of the lower module:
@@ -305,7 +306,7 @@ files stay on the disk: during development in the output of the module, such as
 public static ModuleBootstrap create() { return JoltModuleBootstrap::initialize; }
 
 private static void initialize(ModuleContext context) {
-    context.declare("greeting.GreetingService", JoltModuleBootstrap::create0);
+    context.declare("com.example.visitors.greeting.GreetingService", JoltModuleBootstrap::create0);
 }
 
 private static Object create0(Dependencies dependencies) throws Throwable {
@@ -340,7 +341,7 @@ one of their classes. A missing or ambiguous dependency is reported like an erro
 the compiler:
 
 ```text
-compile error [web] src/web/Web.java:7: error: no bean implements state.Notifier required by web.Web
+compile error [web] app/web/src/main/java/com/example/web/Web.java:7: error: no bean implements com.example.state.Notifier required by com.example.web.Web
             Notifier notifier,
             ^
 ```
@@ -366,7 +367,7 @@ reflective application discovery or invocation.
 | Source file of a kept resource, of its records or of their enums, with other compiled code | Tier 2, also for a method body, and for the modules that receive the resource itself, with their dependents | The new resource is opened, then the old one is closed |
 | Module deleted, used by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
 | Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
-| Compilation error, a source that cannot be parsed, or a package that is missing, reserved or in a library, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
+| Compilation error, a source that cannot be parsed, a package that is missing, reserved or in a library, or packages without a common start, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
 | Changed value in the configuration file | Tier 2 for the modules whose records read it, those that receive a kept resource itself whose records read it, the dependents of both, and those that use their objects through `@Direct` | All other modules survive, nothing is compiled for it, and kept resources whose records read it are opened again |
 | Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
@@ -446,11 +447,12 @@ the downloaded JUnit jar.
 
 ```text
 examples/visitors/
-  state/VisitorStore.java
-  greeting/Greeting.java
-  greeting/GreetingService.java
-  web/DashboardController.java
-examples/visitors-tests/         tests of the demo
+  state/                         one directory for each module
+  greeting/
+    src/main/java/               packages below com.example.visitors
+    src/test/java/               tests of the module
+    src/test/resources/          JSON files with cases for them
+  web/
 src/jolt/
   DevLoop.java                   development loop
   Release.java                   command that builds a release

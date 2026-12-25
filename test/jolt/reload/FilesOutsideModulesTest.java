@@ -25,13 +25,25 @@ class FilesOutsideModulesTest extends EngineTest {
         write("Empty.java", "");
         write("notes.txt", "");
         Files.createDirectory(source("Directory.java"));
+        Files.createDirectories(source("tools").resolve("scripts"));
+        Files.writeString(source("tools").resolve("scripts/Tool.java"), "class Tool {}");
         write("web/Page.java", "class WithoutAPackage {}");
 
         Exception failure = assertThrows(Exception.class, engine::initialize);
 
-        assertEquals("Java files outside of a module: [Empty.java, Main.java, module-info.java]"
-                + " — each module is a directory in the source root", failure.getMessage());
+        assertEquals("Java files outside of a module: [Empty.java, Main.java, module-info.java, tools/scripts/Tool.java]"
+                + " — the sources of a module are in <module>/src/main/java", failure.getMessage());
         assertEquals(List.of(), log);
+    }
+
+    @Test
+    void onlyTheFirstFilesAreNamed() throws Exception {
+        for (int file = 10; file < 22; file++) write("A" + file + ".java", "");
+
+        Exception failure = assertThrows(Exception.class, engine::initialize);
+
+        assertTrue(failure.getMessage().startsWith("Java files outside of a module: [A10.java, "), failure::getMessage);
+        assertTrue(failure.getMessage().contains(", A19.java] and 2 more — "), failure::getMessage);
     }
 
     @Test
@@ -43,8 +55,8 @@ class FilesOutsideModulesTest extends EngineTest {
         write("Main.java", "package web; class Main {}");
         engine.reload();
 
-        assertTrue(log.contains("ERROR Java files outside of a module: [Main.java] — each module is a directory in the "
-                + "source root — reload rejected, previous code keeps running"), log::toString);
+        assertTrue(log.contains("ERROR Java files outside of a module: [Main.java] — the sources of a module are in "
+                + "<module>/src/main/java — reload rejected, previous code keeps running"), log::toString);
         assertTrue(log.getLast().startsWith("profile: root-rejected "), log::toString);
         assertEquals("first", get("/"));
 

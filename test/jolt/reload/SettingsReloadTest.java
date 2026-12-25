@@ -173,7 +173,7 @@ class SettingsReloadTest extends EngineTest {
                 + " is not read by any record (running version of [mail])"), warnings());
 
         reload();
-        assertLogged("change detected: [mail/Page.java]");
+        assertLogged("change detected: [mail/src/main/java/mail/Page.java]");
         assertEquals("base 2 25, mail 2 a:25, web 2 a, direct 2 25, other 2 edited x", pages(), log::toString);
     }
 

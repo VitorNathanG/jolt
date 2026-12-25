@@ -10,6 +10,7 @@ import java.util.Set;
 import jolt.library.LibraryBuilder;
 import jolt.model.Dependency;
 import jolt.model.ObjectModel;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -25,8 +26,8 @@ class KeptMethodTest {
     private static final String LIST = "the result of a @Kept method must not be a List, because a List parameter receives all"
             + " implementations";
     private static final String ARGUMENTS = "a generic result of a @Kept method needs type arguments that are not wildcards";
-    private static final String ACCESS = "the type arguments of a @Kept method must be accessible from the generated module"
-            + " bootstrap";
+    private static final String ACCESS = "the type arguments of a @Kept method must be accessible from the generated"
+            + " classes in the package web";
     private static final String PARAMETER = "a parameter of a @Kept method must be a record with @Config; a resource cannot use"
             + " other objects";
 
@@ -45,7 +46,7 @@ class KeptMethodTest {
     @Test
     void classOfTheMethodMustBeAccessible() throws URISyntaxException {
         assertOneError("private static class Outer {\n@Kept public static Timer open() { return null; } }", 8,
-                "the class of a @Kept method must be accessible from the generated module bootstrap");
+                "the class of a @Kept method must be accessible from the generated classes in the package web");
     }
 
     @Test
@@ -187,7 +188,7 @@ class KeptMethodTest {
         String source = "package web;\nimport java.util.*;\nimport jolt.api.*;\npublic class Web { public enum Mode { ONE }\n"
                 + "public interface Port {} public record Plain(int x) {}\n"
                 + "@Config(\"a\") public record Settings(Mode mode, Optional<Mode> other) {}\n" + declaration + "\n}";
-        SourceModule module = new SourceModule("web",
+        SourceModule module = ModuleFiles.module("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
         return ModuleCompiler.forDevelopment(framework, libraries).compile(module, directory.resolve("out"), List.of());
     }

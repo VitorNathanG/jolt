@@ -1,8 +1,5 @@
 package jolt.source;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -15,38 +12,26 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
-/** Source discovery and dependency-DAG operations. */
+/** Dependencies between modules, and operations on their graph. */
 public final class SourceGraph {
     private SourceGraph() {}
 
-    /** The sources of each directory that has any. */
-    static Map<String, List<SourceFile>> readModules(List<Path> entries, Map<Path, SourceFile> known)
-            throws IOException {
-        Map<String, List<SourceFile>> sources = new TreeMap<>();
-        for (Path directory : entries.stream().filter(Files::isDirectory).toList()) {
-            List<SourceFile> files = readSources(directory, known);
-            if (!files.isEmpty()) sources.put(directory.getFileName().toString(), files);
-        }
-        return sources;
-    }
-
     /** Modules with the given sources, whose imports are limited to each other. */
     static Map<String, SourceModule> connect(Map<String, List<SourceFile>> sources) {
-        PackageOwners owners = new PackageOwners(sources);
-        Map<String, SourceModule> modules = new TreeMap<>();
-        sources.forEach((name, files) ->
-                modules.put(name, new SourceModule(name, files, importsOf(name, files, sources.keySet(), owners))));
-        return modules;
+        Map<String, String> mainPackages = new TreeMap<>();
+        sources.forEach((name, files) -> mainPackages.put(name, SourceModule.mainPackageOf(files).orElseThrow(() ->
+                new IllegalArgumentException("the sources of " + name + " share no package"))));
+        return connect(sources, mainPackages);
     }
 
-    private static List<SourceFile> readSources(Path directory, Map<Path, SourceFile> known) throws IOException {
-        List<SourceFile> sources = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(directory)) {
-            for (Path path : files.filter(SourceFile::isSource).toList()) sources.add(SourceFile.read(path, known));
-        }
-        return sources;
+    /** Like the other method, for sources that do not decide the main packages of their modules. */
+    static Map<String, SourceModule> connect(Map<String, List<SourceFile>> sources, Map<String, String> mainPackages) {
+        PackageOwners owners = new PackageOwners(sources, mainPackages);
+        Map<String, SourceModule> modules = new TreeMap<>();
+        sources.forEach((name, files) -> modules.put(name,
+                new SourceModule(name, mainPackages.get(name), files, importsOf(name, files, sources.keySet(), owners))));
+        return modules;
     }
 
     private static Set<String> importsOf(String module, List<SourceFile> sources, Set<String> modules,
@@ -58,7 +43,7 @@ public final class SourceGraph {
             names.imported().forEach(name -> owners.ownerOfImport(name).ifPresent(result::add));
             names.qualified().forEach(name -> owners.ownerOfType(name).ifPresent(result::add));
             names.importedModules().stream().filter(isModule).forEach(result::add);
-            if (SourceModule.declares(source, module, sources))
+            if (SourceModule.declares(source, sources))
                 names.requiredModules().stream().filter(isModule).forEach(result::add);
         }
         result.remove(module);
@@ -125,7 +110,7 @@ public final class SourceGraph {
         CycleException(String message) { super(message); }
     }
 
-    /** Java files are directly in the source root. */
+    /** Java files belong to no module. */
     public static final class RootException extends RuntimeException {
         RootException(String message) { super(message); }
     }

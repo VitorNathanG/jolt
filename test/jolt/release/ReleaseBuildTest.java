@@ -19,6 +19,7 @@ import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
 import jolt.library.LibraryBuilder.Library;
 import jolt.library.LibraryRepository;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,7 +47,7 @@ class ReleaseBuildTest {
     void wiringErrorsKeepThePreviousTarget() throws Exception {
         write("web/Page.java", "package web;\n@jolt.api.Service public class Page { public Page(Runnable task) {} }\n");
 
-        assertEquals(List.of("compile error [web] " + root.resolve("web/Page.java") + ":2: error: "
+        assertEquals(List.of("compile error [web] " + ModuleFiles.source(root, "web/Page.java") + ":2: error: "
                         + "no bean implements java.lang.Runnable required by web.Page; declare a @Kept method with exactly this result"
                         + " type\n"
                         + "@jolt.api.Service public class Page { public Page(Runnable task) {} }\n"
@@ -83,7 +84,7 @@ class ReleaseBuildTest {
 
         write("state/inner/B.java", "package state.inner; class B {}");
 
-        assertEquals(List.of("compile error [state] " + root.resolve("state/inner/B.java")
+        assertEquals(List.of("compile error [state] " + ModuleFiles.source(root, "state/inner/B.java")
                 + ": package state.inner is in a library"), errorsOf(target.toString()));
         assertTargetIsUnchanged();
     }
@@ -126,7 +127,7 @@ class ReleaseBuildTest {
     void rootWithoutModulesIsAnError() throws Exception {
         Files.createDirectory(root.resolve("empty"));
 
-        assertEquals(List.of("no modules in " + root + " — each directory with Java files is a module"),
+        assertEquals(List.of("no modules in " + root + " — each directory with Java files in src/main/java is a module"),
                 errorsOf(target.toString()));
         assertTargetIsUnchanged();
     }
@@ -134,13 +135,16 @@ class ReleaseBuildTest {
     @Test
     void invalidTextIsReportedBeforeFilesOutsideOfModules() throws Exception {
         write("Main.java", "");
-        Files.createDirectory(root.resolve("state"));
-        Files.write(root.resolve("state/Store.java"), new byte[] {(byte) 0xff});
+        Path tool = Files.createDirectories(root.resolve("tools/scripts")).resolve("Tool.java");
+        Files.writeString(tool, "");
+        write("state/Store.java", "");
+        Files.write(ModuleFiles.source(root, "state/Store.java"), new byte[] {(byte) 0xff});
 
-        assertEquals(List.of("not valid UTF-8: " + root.resolve("state/Store.java")), errorsOf(target.toString()));
+        assertEquals(List.of("not valid UTF-8: " + ModuleFiles.source(root, "state/Store.java")), errorsOf(target.toString()));
 
-        Files.writeString(root.resolve("state/Store.java"), STORE);
-        assertEquals(List.of("Java files outside of a module: [Main.java] — each module is a directory in the source root"),
+        Files.writeString(ModuleFiles.source(root, "state/Store.java"), STORE);
+        assertEquals(List.of("Java files outside of a module: [Main.java, tools/scripts/Tool.java]"
+                + " — the sources of a module are in <module>/src/main/java"),
                 errorsOf(target.toString()));
         assertTargetIsUnchanged();
     }
@@ -180,21 +184,10 @@ class ReleaseBuildTest {
         build(target.toString());
 
         assertEquals(-1, Files.mismatch(target, root.resolve("state/app.jar")));
-        assertEquals(List.of("Store.java", "app.jar"), filesIn(root.resolve("state")));
+        assertEquals(List.of("app.jar", "src"), filesIn(root.resolve("state")));
         assertEquals(List.of("did not write the generated source to " + root.resolve("state/app-source")
                 + ", because the source root of the application is there"), notes);
         assertFalse(Files.exists(directory.resolve("missing")));
-    }
-
-    /** An interrupted build leaves its working directory. */
-    @Test
-    void generatedSourceInTheRootIsNoSourceOfTheApplication() throws Exception {
-        write("state/Store.java", STORE);
-        write(".jolt-release-1/module-0/" + SourceFile.GENERATED + "/state/JoltModuleBootstrap.java", "package state; class JoltModuleBootstrap {}");
-
-        build(target.toString());
-
-        assertTrue(Files.size(target) > 1_000);
     }
 
     @Test
@@ -223,10 +216,10 @@ class ReleaseBuildTest {
     @Test
     void sourceIsNotReplacedByTheTarget() throws Exception {
         write("state/Store.java", STORE);
-        String source = root.resolve("state/Store.java").toString();
+        String source = ModuleFiles.source(root, "state/Store.java").toString();
 
         assertEquals(List.of("the target has the name of a Java source: " + source), errorsOf(source));
-        assertEquals(STORE, Files.readString(root.resolve("state/Store.java")));
+        assertEquals(STORE, Files.readString(ModuleFiles.source(root, "state/Store.java")));
     }
 
     @ParameterizedTest
@@ -271,8 +264,7 @@ class ReleaseBuildTest {
         assertTrue(Files.readString(source.resolve("web/JoltModuleBootstrap.java")).contains("return new Page((Store) dependency0);"));
         Files.writeString(source.resolve("web/notes.txt"), "kept");
         Files.writeString(source.resolve("jolt/application/Module0.java"), "earlier");
-        Files.delete(root.resolve("web/Page.java"));
-        Files.delete(root.resolve("web"));
+        Files.delete(ModuleFiles.source(root, "web/Page.java"));
 
         build(target.toString());
 
@@ -286,16 +278,16 @@ class ReleaseBuildTest {
     void linksThatAreNotModulesAreNamed() throws Exception {
         write("state/Store.java", STORE);
         Files.createSymbolicLink(root.resolve("linked"), root.resolve("state"));
+        Files.createSymbolicLink(ModuleFiles.source(root, "state/again"), root.resolve("state"));
 
         build(target.toString());
 
-        assertEquals(List.of("ignored links to directories: [linked] — a module must be a directory itself"), notes);
+        assertEquals(List.of("ignored links to directories: [linked, state/src/main/java/state/again]"
+                + " — a module and its sources must be in directories themselves"), notes);
     }
 
     private void write(String path, String text) throws IOException {
-        Path file = root.resolve(path);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, text);
+        ModuleFiles.write(root, path, text);
     }
 
     private void build(String targetFile) throws Exception {

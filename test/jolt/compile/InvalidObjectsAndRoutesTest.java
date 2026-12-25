@@ -7,6 +7,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import jolt.source.ModuleFiles;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import org.junit.jupiter.api.Test;
@@ -54,12 +55,12 @@ class InvalidObjectsAndRoutesTest {
             "@Get(\"/\") @Produces(Codec.class) public <T> HttpResponse<T> get() { return null; }"
                     + " | HttpResponse body types must not contain unresolved type variables",
             "@Get(\"/\") @Produces(Codec.class) public HttpResponse<java.util.List<? extends Hidden[]>> get() { return null; }"
-                    + " | HttpResponse body types must be accessible from the generated module bootstrap",
+                    + " | HttpResponse body types must be accessible from the generated classes in the package web",
             "@Get(\"/\") public HttpResponse<String> get() { return null; } | an HttpResponse<String> needs @Produces: without a BodyCodec, use HttpResponse<byte[]> with HttpResponse.text",
             "@Get(\"/\") public HttpResponse<Void> get() { return null; }"
                     + " | an HttpResponse<Void> needs @Produces: without a BodyCodec, use HttpResponse<byte[]>",
             "@Get(\"/\") public HttpResponse<Secret> get() { return null; } | web.Web$Secret cannot be converted from and to JSON:"
-                    + " it must be accessible from the generated classes of the module, or @Produces must name a BodyCodec",
+                    + " it must be accessible from the generated classes in the package web, or @Produces must name a BodyCodec",
             "@Get(\"path\") public HttpResponse<byte[]> get() { return null; } | route path must start with '/'",
             "@Post(\"/\") public HttpResponse<byte[]> post(HttpRequest a, HttpRequest b) { return null; }"
                     + " | route methods accept only one HttpRequest",
@@ -78,7 +79,7 @@ class InvalidObjectsAndRoutesTest {
             "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") java.util.List<String> a) { return null; }"
                     + " | a path value must be a String, boolean, int, long, double, Duration, URI, UUID or enum",
             "@Get(\"/{a}\") public HttpResponse<byte[]> get(@PathValue(\"a\") Secret a) { return null; }"
-                    + " | the enum of a path value must be accessible from the generated module bootstrap",
+                    + " | the enum of a path value must be accessible from the generated classes in the package web",
             "@Get(\"/{a}\") @Get(\"/b\") @Post(\"/b\") public HttpResponse<byte[]> get(@PathValue(\"a\") String a) { return null; }"
                     + " | the path /b has no parameter named a",
             "@Get(\"/\") public HttpResponse<byte[]> get(@QueryValue(\"\") String a) { return null; }"
@@ -86,7 +87,7 @@ class InvalidObjectsAndRoutesTest {
             "@Get(\"/\") public HttpResponse<byte[]> get(@QueryValue(\"a\") java.nio.file.Path a) { return null; }"
                     + " | a query value must be a String, boolean, int, long, double, Duration, URI, UUID or enum, or a List or Optional of one of these",
             "@Get(\"/\") public HttpResponse<byte[]> get(@QueryValue(\"a\") Secret a) { return null; }"
-                    + " | the enum of a query value must be accessible from the generated module bootstrap",
+                    + " | the enum of a query value must be accessible from the generated classes in the package web",
             "@Get(\"/\") public HttpResponse<byte[]> get(@QueryValue(\"a\") @Default(\"x\") int a) { return null; }"
                     + " | the default of the query parameter a is not a valid int",
             "@Get(\"/\") public HttpResponse<byte[]> get(@QueryValue(\"a\") @Default(\"x\") java.util.List<String> a) { return null; }"
@@ -118,11 +119,11 @@ class InvalidObjectsAndRoutesTest {
             "@Post(\"/\") @Consumes(Codec.class) public <T> HttpResponse<byte[]> post(@Body T a) { return null; }"
                     + " | @Body types must not contain unresolved type variables",
             "@Post(\"/\") @Consumes(Codec.class) public HttpResponse<byte[]> post(@Body Hidden a) { return null; }"
-                    + " | @Body types must be accessible from the generated module bootstrap",
+                    + " | @Body types must be accessible from the generated classes in the package web",
             "@Get(\"/\") @Produces(AbstractCodec.class) public HttpResponse<String> get() { return null; }"
                     + " | format codec must be a concrete BodyCodec class",
             "@Post(\"/\") @Consumes(HiddenCodec.class) public HttpResponse<byte[]> post(@Body int a) { return null; }"
-                    + " | format codec must be accessible from the generated module bootstrap"})
+                    + " | format codec must be accessible from the generated classes in the package web"})
     void invalidRouteIsOneError(String method, String reason) throws URISyntaxException {
         assertOneError("@Controller\npublic class Web {\n" + method + "\nprivate static class Hidden {}\nprivate enum Secret {}\n" + CODEC + "}",
                 6, reason);
@@ -250,7 +251,7 @@ class InvalidObjectsAndRoutesTest {
     private ModuleCompiler.CompilationResult compile(String declaration) throws URISyntaxException {
         Path framework = Path.of(ModuleCompiler.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String source = "package web;\nimport jolt.api.*;\nimport jolt.web.*;\n" + declaration;
-        SourceModule module = new SourceModule("web",
+        SourceModule module = ModuleFiles.module("web",
                 List.of(new SourceFile(directory.resolve("web/Web.java"), source)), Set.of());
         return ModuleCompiler.forDevelopment(framework, List.of()).compile(module, directory.resolve("out"), List.of());
     }

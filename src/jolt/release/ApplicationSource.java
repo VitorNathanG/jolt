@@ -29,8 +29,8 @@ final class ApplicationSource {
     private final ObjectGraph graph;
     private final Map<String, Factory> factories = new HashMap<>();
     private final Map<String, String> sources = new TreeMap<>();
-    /** The names of the modules, which a variable would hide. */
-    private final Set<String> modules;
+    /** The first part of each main package, which a variable would hide. */
+    private final Set<String> packageStarts;
     private final StringBuilder methods = new StringBuilder();
     private final String objects;
     private final String settings;
@@ -39,12 +39,12 @@ final class ApplicationSource {
 
     private ApplicationSource(List<ModuleModel> modules, ObjectGraph graph) {
         this.graph = graph;
-        this.modules = modules.stream().map(ModuleModel::module).collect(Collectors.toCollection(HashSet::new));
+        this.packageStarts = modules.stream().map(ApplicationSource::packageStartOf).collect(Collectors.toCollection(HashSet::new));
         this.objects = free("objects");
         this.settings = free("settings");
         this.created = free("created");
         for (ModuleModel module : modules) {
-            String bootstrap = isHidden(module.module()) ? passOn(module) : ModuleModel.bootstrapOf(module.module());
+            String bootstrap = isHidden(packageStartOf(module)) ? passOn(module) : module.bootstrap();
             for (int index = 0; index < module.objects().size(); index++)
                 factories.put(module.objects().get(index).name(), new Factory(bootstrap + "." + ModuleModel.factoryOf(index), factories.size()));
         }
@@ -57,11 +57,13 @@ final class ApplicationSource {
         return source.sources;
     }
 
-    private String free(String name) { return modules.contains(name) ? free(name + "_") : name; }
+    private String free(String name) { return packageStarts.contains(name) ? free(name + "_") : name; }
 
-    /** Whether a class with the name of the module hides its package: one that Java imports everywhere, or a generated one. */
-    private static boolean isHidden(String module) {
-        return module.equals("Main") || module.startsWith("Module") || Object.class.getResource(module + ".class") != null;
+    private static String packageStartOf(ModuleModel module) { return module.mainPackage().split("\\.", 2)[0]; }
+
+    /** Whether a class hides packages that start with the name: one that Java imports everywhere, or a generated one. */
+    private static boolean isHidden(String packageStart) {
+        return packageStart.equals("Main") || packageStart.startsWith("Module") || Object.class.getResource(packageStart + ".class") != null;
     }
 
     /** Adds a class that passes calls to the bootstrap of the module. An import finds the bootstrap even if its package is hidden. */
@@ -79,8 +81,8 @@ final class ApplicationSource {
                     .append(IntStream.range(0, types.size()).mapToObj(number -> "argument" + number).collect(Collectors.joining(", ")))
                     .append(");\n    }\n");
         }
-        sources.put(PACKAGE + "." + name, "package " + PACKAGE + ";\n\nimport " + ModuleModel.bootstrapOf(module.module())
-                + ";\n\n/** Calls the module " + module.module() + ", whose name a class hides in other sources. */\nfinal class " + name
+        sources.put(PACKAGE + "." + name, "package " + PACKAGE + ";\n\nimport " + module.bootstrap()
+                + ";\n\n/** Calls the module " + module.module() + ", whose package a class hides in other sources. */\nfinal class " + name
                 + " {" + calls + "}\n");
         return name;
     }

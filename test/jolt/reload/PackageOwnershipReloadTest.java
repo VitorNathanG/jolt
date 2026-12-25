@@ -153,7 +153,8 @@ class PackageOwnershipReloadTest extends EngineTest {
                 "compile error [zoo] " + source("zoo/Mail.java") + ": the source declares no package",
                 "compile error [zulu] " + source("zulu/Date.java") + ": package java.mine is reserved for the JDK");
         assertEquals(errors, compileErrors(), log::toString);
-        assertEquals("change detected: [notes/Notes.java, zoo/Mail.java, zulu/Date.java, zulu/Mail.java]",
+        assertEquals("change detected: [notes/src/main/java/notes/Notes.java, zoo/src/main/java/zoo/Mail.java, "
+                + "zulu/src/main/java/zulu/Date.java, zulu/src/main/java/zulu/Mail.java]",
                 log.getFirst());
         assertTrue(log.stream().anyMatch(line -> line.startsWith("tier 1: ") && line.contains("notes")), log::toString);
         assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: [zoo, zulu]")), log::toString);
@@ -261,6 +262,72 @@ class PackageOwnershipReloadTest extends EngineTest {
 
         assertEquals("2", get("/"), log::toString);
         assertOutcome("tier-1");
+    }
+
+    /** The generated class moves with the main package, although no class of the sources changes. */
+    @Test
+    void newMainPackageRecreatesTheModule() throws Throwable {
+        write("shop/Shop.java", """
+                package com.example.shop.pages;
+                import jolt.web.*;
+                @Controller
+                public final class Shop {
+                    private int count;
+                    @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "" + ++count); }
+                }
+                """);
+        engine.initialize();
+        assertEquals("1", get("/"));
+        assertEquals("2", get("/"));
+
+        write("shop/package-info.java", "package com.example.shop;");
+        engine.reload();
+
+        assertOutcome("tier-2");
+        assertEquals("1", get("/"), log::toString);
+    }
+
+    @Test
+    void classThatOnlyItsOwnPackageCanUseIsRejectedNamingTheMainPackage() throws Throwable {
+        write("shop/Port.java", "package com.example.shop.api; public interface Port {}");
+        write("shop/Outer.java", """
+                package com.example.shop.inner;
+                class Outer { @jolt.api.Service public static class Store {} }
+                """);
+
+        assertThrows(IllegalStateException.class, engine::initialize);
+        assertEquals(1, compileErrors().size(), log::toString);
+        assertTrue(compileErrors().getFirst().contains("Jolt beans must be accessible from the generated classes in the package"
+                + " com.example.shop\n"), log::toString);
+    }
+
+    @Test
+    void classInTheMainPackageOfSeveralPackagesNeedsNoPublicOuterClass() throws Throwable {
+        write("shop/Port.java", "package com.example.shop.api; public interface Port {}");
+        write("shop/Outer.java", """
+                package com.example.shop;
+                import jolt.web.*;
+                class Outer {
+                    @Controller public static class Page { @Get("/") public HttpResponse<byte[]> get() { return HttpResponse.text(200, "page"); } }
+                }
+                """);
+        engine.initialize();
+
+        assertEquals("page", get("/"));
+    }
+
+    @Test
+    void moduleThatLosesItsMainPackageIsPending() throws Throwable {
+        start();
+        write("notes/Notes.java", NOTES.replace("return 1", "return 2"));
+        write("zoo/Other.java", "package org.other; class Other {}");
+        engine.reload();
+
+        assertEquals(1, compileErrors().size(), log::toString);
+        assertTrue(compileErrors().getFirst().startsWith("compile error [zoo] the packages com.acme.mail, org.other have no common start"),
+                log::toString);
+        assertTrue(log.stream().anyMatch(line -> line.startsWith("pending: [zoo]")), log::toString);
+        assertEquals("first", get("/mail"));
     }
 
     @Test

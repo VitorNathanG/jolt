@@ -1,24 +1,25 @@
 package jolt.source;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * The sources of each module, before their dependencies are known, and the names of the Java files in the source root,
- * which belong to no module.
+ * The sources of each module, before their dependencies are known, and the paths of the Java files that belong to no module,
+ * relative to the source root.
  */
 public record ApplicationSources(Map<String, List<SourceFile>> modules, List<String> outside) {
+    private static final int MOST_NAMED = 10;
+
     public ApplicationSources {
         modules = Collections.unmodifiableMap(new TreeMap<>(modules));
         outside = outside.stream().sorted().toList();
@@ -32,22 +33,22 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
     public ApplicationSources readAgain(Path root) throws IOException {
         Map<Path, SourceFile> known = modules.values().stream().flatMap(List::stream)
                 .collect(Collectors.toMap(SourceFile::path, source -> source));
-        try (Stream<Path> listing = Files.list(root)) {
-            List<Path> entries = listing.toList();
-            return new ApplicationSources(SourceGraph.readModules(entries, known), entries.stream()
-                    .filter(SourceFile::isSource)
-                    .map(entry -> entry.getFileName().toString())
-                    .toList());
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
+        SourceTree tree = SourceTree.of(root);
+        Map<String, List<SourceFile>> sources = new TreeMap<>();
+        for (var module : tree.modules().entrySet()) {
+            List<SourceFile> files = new ArrayList<>();
+            for (Path path : module.getValue()) files.add(SourceFile.read(path, known));
+            sources.put(module.getKey(), files);
         }
+        return new ApplicationSources(sources, tree.outside().stream().map(file -> root.relativize(file).toString()).toList());
     }
 
     /** Fails if a Java file belongs to no module. */
     public void requireOnlyModules() {
         if (!outside.isEmpty())
-            throw new SourceGraph.RootException("Java files outside of a module: " + outside
-                    + " — each module is a directory in the source root");
+            throw new SourceGraph.RootException("Java files outside of a module: " + outside.subList(0, Math.min(MOST_NAMED, outside.size()))
+                    + (outside.size() > MOST_NAMED ? " and " + (outside.size() - MOST_NAMED) + " more" : "")
+                    + " — the sources of a module are in <module>/" + SourceTree.MAIN);
     }
 
     static ApplicationSources of(ApplicationGraph graph) {
@@ -56,20 +57,21 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
     }
 
     /**
-     * Sources without a package or that cannot be parsed, and packages that are reserved or in a library, for each module
-     * that has any. They are errors of one module, unlike a package with several owners.
+     * Sources without a package or that cannot be parsed, packages that are reserved or in a library, and sources without a main package, for
+     * each module that has any. They are errors of one module, unlike a package with several owners.
      */
     public Map<String, List<String>> sourceErrors(Set<String> libraryPackages) {
         Map<String, List<String>> errors = new TreeMap<>();
         modules.forEach((module, sources) -> {
             List<String> found = sourceErrorsOf(module, sources, libraryPackages);
+            if (found.isEmpty()) found = mainPackageError(module, sources, libraryPackages).stream().toList();
             if (!found.isEmpty()) errors.put(module, found);
         });
         return errors;
     }
 
-    private static List<String> sourceErrorsOf(String module, List<SourceFile> sources,
-                                               Set<String> libraryPackages) {
+    /** The errors that need no main package. */
+    static List<String> sourceErrorsOf(String module, List<SourceFile> sources, Set<String> libraryPackages) {
         List<String> errors = new ArrayList<>();
         Map<String, SourceFile> declaring = new TreeMap<>();
         for (SourceFile source : sources.stream().sorted(Comparator.comparing(SourceFile::path)).toList()) {
@@ -83,10 +85,21 @@ public record ApplicationSources(Map<String, List<SourceFile>> modules, List<Str
             if (libraryPackages.contains(name))
                 errors.add("compile error [" + module + "] " + source.path() + ": package " + name + " is in a library");
         });
-        if (libraryPackages.contains(module) && !declaring.containsKey(module))
-            errors.add("compile error [" + module + "] package " + module
-                    + " is in a library, but Jolt generates a class of the module there");
         return errors;
+    }
+
+    /** Why Jolt cannot generate a class in the main package of a module without other errors. */
+    private static Optional<String> mainPackageError(String module, List<SourceFile> sources, Set<String> libraryPackages) {
+        String start = "compile error [" + module + "] ";
+        Set<String> declared = SourceModule.packagesOf(sources);
+        if (declared.isEmpty()) return Optional.of(start + "no source of the module declares a package");
+        Optional<String> main = SourceModule.mainPackageOf(sources);
+        if (main.isEmpty()) return Optional.of(start + "the packages " + String.join(", ", declared)
+                + " have no common start, but Jolt generates a class of the module in the package that they share");
+        Optional<String> owner = ReservedPackages.reservationOf(main.get()).map(name -> "reserved for " + name)
+                .or(() -> main.filter(libraryPackages::contains).map(_ -> "in a library"));
+        return owner.map(reason -> start + "package " + main.get() + " is " + reason
+                + ", but Jolt generates a class of the module there, because its sources share this package");
     }
 
     /** These sources, but with the running ones of some modules, or without those that are not running. */

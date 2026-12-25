@@ -30,14 +30,14 @@ final class BootstrapGenerator {
     /** The interface for each generated class, by the text that selects the implementation. */
     private final Map<String, ReferenceModel> references = new LinkedHashMap<>();
 
-    BootstrapGenerator(String module, ClassFinder classes, List<ConfigurationModel> configurations, List<ResourceModel> resources,
+    BootstrapGenerator(String module, String mainPackage, ClassFinder classes, List<ConfigurationModel> configurations, List<ResourceModel> resources,
                        List<BeanModel> beans, List<ControllerModel> controllers, Map<JsonType.OfRecord, List<JsonComponent>> jsonRecords) {
-        this.source = new GeneratedSource(module, ModuleModel.BOOTSTRAP, classes);
+        this.source = new GeneratedSource(mainPackage, ModuleModel.BOOTSTRAP, classes);
         this.json = new JsonGenerator(jsonRecords, source);
         this.routes = new RouteGenerator(module, controllers, json, source);
         this.objects = Stream.of(configurations.stream(), resources.stream(), beans.stream().map(BeanModel::object),
                 routes.objects().stream()).<GeneratedObject>flatMap(part -> part).toList();
-        this.model = new ModuleModel(module, objects.stream().map(GeneratedObject::model).toList());
+        this.model = new ModuleModel(module, mainPackage, objects.stream().map(GeneratedObject::model).toList());
     }
 
     /** The objects that the generated classes declare or create. */

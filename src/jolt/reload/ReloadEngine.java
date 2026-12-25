@@ -154,9 +154,9 @@ public final class ReloadEngine<V> {
 
     /**
      * Applies the differences between the sources and the configuration file on disk and the running application, except
-     * edits to modules that do not compile, cannot be parsed, or whose packages are missing, reserved or in a library, or
-     * changes nothing. Fails when a file cannot be read, in which case the caller can try again. Does nothing after the
-     * {@link #end} of the application.
+     * edits to modules that do not compile, cannot be parsed, or whose packages are missing, reserved, in a library or
+     * without a common start, or changes nothing. Fails when a file cannot be read, in which case the caller can try again.
+     * Does nothing after the {@link #end} of the application.
      */
     public void reload() throws IOException {
         if (versions.ended()) return;
