@@ -165,3 +165,166 @@ one, but a class file can have it. Reading then fails with an `IllegalAccessErro
 compilation. Convert such a record by hand.
 
 Impact 5, because the type cannot be read. Frequency 0, because no compiler is known that creates such records.
+
+## A module or class with the name of a Java class cannot always have tests
+
+The generated source for tests writes the names of packages. A class named like a module, in the package of the tests or in `java.lang`,
+hides this package. A module `Process` therefore cannot have tests, and neither can a class in a package that also has a class
+named like a module that it needs. Jolt reports both as errors. Give the class or the module another name.
+
+Impact 4, because something must be renamed. Frequency 1, because names of packages begin with a small letter and those of
+classes with a capital one.
+
+## Some mistakes in tests are reported in the generated source
+
+If the elements of a list for `@CasesFrom` do not fit the parameter because of their type arguments, or generated source cannot use a
+type or a constructor, such as one without a modifier in another package, the compiler reports it for the generated class, such as `VisitsTestRunner`. The message names the types, but not the line of
+the test. No test of the module runs until it is fixed. The same applies to a `@Case` whose values have more than 65535 bytes. Two
+messages of Jolt also name a wrong reason: one says that a public method must be public if its class is not, and one about the
+parameters of a constructor names the bootstrap instead of the runner.
+
+Impact 2, because the place must be found by the name of the class. Frequency 2, because the common mistakes are found before.
+
+## Stored test results of deleted applications stay in the work directory
+
+`jolt.Tests` keeps the results of each pair of source and test directory in its own directory in `work/tests`. Those of a pair that no
+longer exists stay there until `make clean`.
+
+Impact 1, because only space is lost. Frequency 2, because most working directories have one application.
+
+## A class with thousands of tests can be too large for Java
+
+One generated method declares all tests of a class, and Java limits a method to 64 KB. By an estimate, this is enough for about 3,000
+tests or values of `@Case`. The compiler then reports that the code of the generated class is too large. Divide the class, or
+use `@CasesFrom` or `@JsonCases`, whose cases do not count.
+
+Impact 4, because the tests must be divided. Frequency 1, because classes have far fewer tests.
+
+## An interruption can reach other parts of a test
+
+If a test ends with its thread interrupted, its teardowns start interrupted and can fail at their first blocking call. The same applies
+to a repeated run by an extension, to the next test that a `@Tests` method returned, and to the next `@BeforeAll` method after one that
+leaves an interruption. Jolt cannot remove the interruption there, because it could be the one of `@Limit`. Clear it in the test with
+`Thread.interrupted()`. Tests of different methods do not affect each other.
+
+Impact 4, because the failure is in the wrong place. Frequency 1, because few tests leave an interruption behind.
+
+## Classes whose names differ only in the case of letters can disturb tests
+
+On a file system that ignores case, such as the usual one of macOS, a class of the application, a test and a generated class can have
+names like `CartTest` and `Carttest`. The test process can then find the wrong file and is expected to fail with a missing class. This
+was not tried. A release rejects a class whose name differs from a generated one only in case, but tests do not. Give one of them
+another name.
+
+Impact 3, because the message does not name the cause. Frequency 1, because such names are confusing anyway.
+
+## The manifest of a library can name a file that Jolt does not check
+
+`Class-Path` in the manifest of a library can have an absolute path or one with `..`. If a JAR is there, Java uses it, also in tests of
+applications. A change of this JAR does not run the tests again. List such a JAR as a library, or use `ALL=1` after a change.
+
+Impact 10, because an old pass stays. Frequency 0, because no published library is known that has such a path.
+
+## A build of Jolt during `jolt.Tests` can disturb the command
+
+`make app-test` runs a copy of Jolt's JAR. If `jolt.Tests` is started directly from `work/jolt.jar` and a build replaces this file, the
+running command can fail, or generate source with parts of both versions. Two Make commands that build Jolt at the same time also
+disturb each other, because they share `work/tool-classes`, and `make app-test` can delete the copy of the JAR that another one is
+about to start. Start one after the other.
+
+Impact 4, because the command must be repeated. Frequency 2, because only people who work on Jolt itself build it often.
+
+## Killed tests of an application leave their processes behind
+
+If the command is ended with `kill -9`, it cannot end the processes with the tests. They run until their tests end, also beside a new
+run, and can use the same database or port. End them by hand.
+
+Impact 4, because results can be confusing until then. Frequency 1, because an ordinary interruption ends them.
+
+## Some valid parameters of tests with cases are rejected
+
+If a subclass overrides a test whose parameter has a type variable, such as `accepts(T value)` with `accepts(String value)`, Jolt sees
+two tests and rejects the one with the variable. `@CasesFrom` also rejects elements such as `String[]` for a parameter `Object[]`.
+Give the method in the subclass another name and the superclass no test, or use the exact type.
+
+Impact 3, because the tests must be written differently. Frequency 2, because generic superclasses with cases are rare.
+
+## The report can lack the second failure of a test
+
+If a teardown or an extension fails after the test, Jolt attaches this failure to the first one. Java ignores this for an exception
+that was created without support for attached ones. The test still fails, but the report shows only its first failure.
+
+Impact 2, because the second failure appears after the first is fixed. Frequency 1, because few exceptions are created like this.
+
+## Tests reject the import of an empty package with the name of a module
+
+A module can have all its classes in packages with other names. Its own package then has only generated code, which tests are compiled
+without. `import greeting.*` is an error in a test of such a module. The command for tests is also expected to reject an application with this
+import in another module, although a release accepts it. This was not tried. Remove the import.
+
+Impact 5, because no test runs until the import is removed. Frequency 1, because the import has no use.
+
+## Very many modules or unusual paths can stop the tests of an application
+
+Linux limits one argument of a process to 128 KB. By an estimate, the class path of a test process reaches this with about 400 modules.
+Under a locale without Unicode, such as `POSIX`, names of tests or files with other letters may also end the command. Neither was
+tried. Use fewer modules for a test, a short path, or a locale with UTF-8.
+
+Impact 8, because no test runs. Frequency 1, because both conditions are rare.
+
+## The report can blame the wrong part of a test
+
+- If a process ends in the teardown of a `@Tests` method, the report names the last test that the method returned.
+- If an extension repeats a `@Tests` method and an inner extension fails before the last run reaches it, the counts keep the results of the run before.
+- If a test that a `@Tests` method returned never ends, the report names only the method, and not the returned tests after it.
+- An object that a disabled class needs and nothing provides is an error only when the class is enabled again.
+- The number of tests that did not run counts a method with cases once.
+- If the process ends during a test, the report has the name of the method and the number of the case, but not its values.
+
+The module fails in each case. Impact 2, because the output shows the rest. Frequency 2, because few tests end their process.
+
+## A correct test can fail if an extension overlaps its runs
+
+If an extension starts two runs of a `@Tests` method in different threads at almost the same time, Jolt can disagree with itself about
+which one started last. The same happens if an outer extension gives up a run that an inner one delays, and starts another. The test can then fail although both runs were correct. If the main class is started directly, a run that did
+not finish could stay unnoticed. This was not observed. Let an extension start one run after another.
+
+Impact 5, because a correct test can fail. Frequency 1, because extensions rarely run a test in parallel.
+
+## The main class of tests differs from the command
+
+If a person starts `jolt.tests.TestMain` directly, a selected test that is disabled is an error, and the name `shop/` selects the module
+`shop`. `make app-test` reports the disabled test and rejects the name. Without the system property `jolt.test.settings`, the main class
+reads `application.properties` in the working directory, which can be the file for development. Start it in another directory, or set
+the property. If a test calls `Runtime.halt(0)`, the status is 0, and only the last line with the counts is missing. The status is also 0
+if a shutdown hook fails after the last test. The failure is then printed after the counts.
+
+Impact 6, because tests could use a database for development. Frequency 1, because the main class is rarely started directly.
+
+## Exported variables change the tests of an application
+
+Make also takes `JOBS`, `ALL`, `ONLY`, `TESTS` and `SILENCE` from the environment, like `SOURCE`. An exported `JOBS=max` of another tool
+makes `make app-test` fail with a message about a positive number. Remove the variable from the environment.
+
+Impact 3, because the message names the option. Frequency 1, because few people export such names.
+
+## A wrong key in the settings for tests gives no warning
+
+The development loop and a release warn about a key with the prefix of a record that no component reads. Tests do not. If the
+component has a `@Default`, the tests use it. Compare the key with the name of the component.
+
+Impact 3, because the wrong value must be found by hand. Frequency 2, because it needs a mistake in an optional setting.
+
+## A handler of static code gets exceptions of only one test class
+
+Jolt sets the default handler for uncaught exceptions anew for each test class. A handler that the application sets only once, in a
+static initializer, is not called for later classes. The exceptions still fail the module.
+
+Impact 3, because a test of this handler depends on the order of the classes. Frequency 1, because few applications set it there.
+
+## Loops in a container and on its host can delete each other's outputs
+
+Each start of the development loop deletes the outputs of loops whose file lock is free. Between a container and its host, or on some
+network file systems, a lock may not be visible to the other side. This was not tried. Use a working directory for each side.
+
+Impact 6, because the running loop could reject later reloads. Frequency 1, because both sides must use the same directory at the same time.

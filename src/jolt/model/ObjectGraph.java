@@ -1,7 +1,10 @@
 package jolt.model;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -31,7 +34,7 @@ public final class ObjectGraph {
 
         List<WiringException.Error> errors = new ArrayList<>();
         for (ObjectModel object : objects.values())
-            for (Dependency dependency : object.dependencies()) requireTargets(dependency, object, errors);
+            for (Dependency dependency : object.dependencies()) requireTargets(dependency, object, owners.get(object.name()), errors);
         requireDistinctVariables(errors);
         if (!errors.isEmpty()) throw new WiringException(errors);
 
@@ -39,7 +42,7 @@ public final class ObjectGraph {
         order.cycle().ifPresent(cycle -> {
             ObjectModel first = objects.get(cycle.names().getFirst());
             throw new WiringException(List.of(
-                    errorAt(first.dependencies().get(cycle.dependency()), first, cycle.toString())));
+                    errorAt(first.dependencies().get(cycle.dependency()), owners.get(first.name()), cycle.toString())));
         });
         creationOrder = Stream.concat(namesOf(ObjectModel.Resource.class).stream(), order.names().stream()
                 .filter(name -> objects.get(name).kind() instanceof ObjectModel.Component)).toList();
@@ -80,6 +83,34 @@ public final class ObjectGraph {
                 .map(dependency -> new Targets(dependency.kind() == Dependency.Kind.ALL, targetsOf(dependency)))
                 .toList();
     }
+
+    /**
+     * The objects for each parameter of a consumer that is no object of the application, such as a test. The module has the
+     * source with the consumer. Fails with a {@link WiringException} if an object is missing or not clear.
+     */
+    public List<Targets> targetsFor(ObjectModel consumer, String module) {
+        List<WiringException.Error> errors = new ArrayList<>();
+        for (Dependency dependency : consumer.dependencies()) requireTargets(dependency, consumer, module, errors);
+        if (!errors.isEmpty()) throw new WiringException(errors);
+        return consumer.dependencies().stream()
+                .map(dependency -> new Targets(dependency.kind() == Dependency.Kind.ALL, targetsOf(dependency)))
+                .toList();
+    }
+
+    /** The given objects and all that they need, in an order in which they can be created, with the records first. */
+    public List<String> closureOf(Collection<String> names) {
+        Set<String> needed = new HashSet<>();
+        Deque<String> pending = new ArrayDeque<>(names);
+        while (!pending.isEmpty()) {
+            String name = pending.pop();
+            if (needed.add(name)) targetsFor(name).forEach(targets -> pending.addAll(targets.names()));
+        }
+        return Stream.concat(configurations().stream(), creationOrder.stream()).filter(needed::contains).toList();
+    }
+
+    public String moduleOf(String name) { return owners.get(name); }
+
+    public boolean isConfiguration(String name) { return objects.get(name).kind() instanceof ObjectModel.Configuration; }
 
     /** For each module with direct parameters, the modules whose objects they receive, except resources. */
     public Map<String, Set<String>> directDependencies() {
@@ -130,35 +161,36 @@ public final class ObjectGraph {
             }
     }
 
-    private void requireTargets(Dependency dependency, ObjectModel consumer, List<WiringException.Error> errors) {
+    private void requireTargets(Dependency dependency, ObjectModel consumer, String module,
+                                List<WiringException.Error> errors) {
         String type = dependency.type();
         switch (dependency.kind()) {
             case CLASS -> {
                 if (objects.containsKey(type)) return;
                 List<String> found = resourcesByClass.getOrDefault(type, List.of());
                 if (found.isEmpty())
-                    errors.add(errorAt(dependency, consumer, "no bean of type " + type + " required by " + consumer.origin()
+                    errors.add(errorAt(dependency, module, "no bean of type " + type + " required by " + consumer.origin()
                             + dependency.remedyText()));
                 if (found.size() > 1)
-                    errors.add(errorAt(dependency, consumer, "several resources have the type " + type + " required by "
+                    errors.add(errorAt(dependency, module, "several resources have the type " + type + " required by "
                             + consumer.origin() + ": " + String.join(", ", found)
                             + "; give them different result types or keep only one"));
             }
             case INTERFACE, DIRECT -> {
                 List<String> found = implementationsOf(type);
                 if (found.isEmpty())
-                    errors.add(errorAt(dependency, consumer,
+                    errors.add(errorAt(dependency, module,
                             "no bean implements " + type + " required by " + consumer.origin() + dependency.remedyText()));
                 if (found.size() > 1)
-                    errors.add(errorAt(dependency, consumer, "several beans implement " + type + " required by "
+                    errors.add(errorAt(dependency, module, "several beans implement " + type + " required by "
                             + consumer.origin() + ": " + String.join(", ", found)));
             }
             case ALL -> {}
         }
     }
 
-    private WiringException.Error errorAt(Dependency dependency, ObjectModel consumer, String message) {
-        return new WiringException.Error(owners.get(consumer.name()), message, dependency.position());
+    private static WiringException.Error errorAt(Dependency dependency, String module, String message) {
+        return new WiringException.Error(module, message, dependency.position());
     }
 
     private List<String> targetsOf(Dependency dependency) {

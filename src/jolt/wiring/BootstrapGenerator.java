@@ -56,7 +56,7 @@ final class BootstrapGenerator {
                        List<BeanModel> beans, List<ControllerModel> controllers,
                        Map<JsonType.OfRecord, List<JsonComponent>> jsonRecords) {
         this.name = ModuleModel.bootstrapOf(module);
-        this.json = new JsonGenerator(module, jsonRecords, classes);
+        this.json = new JsonGenerator(ModuleModel.bootstrapOf(module) + "$JoltJson", jsonRecords, classes);
         this.routes = new RouteGenerator(module, controllers, json, classes);
         this.objects = Stream.of(configurations.stream(), resources.stream(), beans.stream().map(BeanModel::object),
                 routes.objects().stream()).<GeneratedObject>flatMap(part -> part).toList();

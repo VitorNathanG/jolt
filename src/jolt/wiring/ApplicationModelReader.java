@@ -115,7 +115,8 @@ final class ApplicationModelReader {
         }
     }
 
-    private DependencyModel dependencyOf(CompiledParameter parameter, TypeVariables variables) {
+    /** Returns null after reporting why no object can be selected. */
+    DependencyModel dependencyOf(CompiledParameter parameter, TypeVariables variables) {
         String user = parameter.method().owner().binaryName();
         ClassDesc erasure = parameter.erasure();
         if (parameter.has(Direct.class)) return directDependencyOf(parameter);

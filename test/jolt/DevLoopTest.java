@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
@@ -175,7 +176,7 @@ class DevLoopTest {
 
     /** The edited module only compiles against the output of its own process. */
     @Test
-    void anotherLoopInTheSameDirectoryKeepsTheOutputs() throws Exception {
+    void anotherLoopInTheSameDirectoryDeletesOnlyTheOutputsOfEndedOnes() throws Exception {
         Path root = directory.resolve("source");
         Files.createDirectories(root.resolve("state"));
         Files.createDirectories(root.resolve("web"));
@@ -184,6 +185,12 @@ class DevLoopTest {
         Path other = directory.resolve("other");
         Files.createDirectories(other.resolve("state"));
         Files.writeString(other.resolve("state/Store.java"), STORE.formatted(""));
+        List<Path> foreign = List.of(directory.resolve("work/tmp/app/Main.java"), directory.resolve("work/tmp/run-app/Main.java"),
+                directory.resolve("work/out/app/Main.java"));
+        for (Path file : foreign) {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "");
+        }
         try (JavaProcess process = start(root)) {
             process.await("sources match the running application");
             try (JavaProcess otherProcess = start(other)) {
@@ -191,7 +198,21 @@ class DevLoopTest {
                 Files.writeString(root.resolve("web/Web.java"), WEB.replace("first", "second"));
 
                 process.await("profile: tier-2");
+                assertEquals(1 + 2, entriesIn("work/out"));
+                assertEquals(2 + 2, entriesIn("work/tmp"));
             }
+        }
+        try (JavaProcess process = start(other)) {
+            process.await("sources match the running application");
+            assertEquals(1 + 1, entriesIn("work/out"));
+            assertEquals(2 + 1, entriesIn("work/tmp"));
+            for (Path file : foreign) assertTrue(Files.exists(file), file::toString);
+        }
+    }
+
+    private long entriesIn(String path) throws IOException {
+        try (Stream<Path> entries = Files.list(directory.resolve(path))) {
+            return entries.count();
         }
     }
 

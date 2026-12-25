@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /** Compiles a source module with one isolated, in-process javac task, and adds the classes that wire its objects. */
@@ -58,6 +59,15 @@ public final class ModuleCompiler {
     /** The output directory must be absent or empty. */
     public CompilationResult compile(SourceModule module, Path outputDirectory,
                                      Collection<Path> dependencyOutputs) {
+        return compile(module, outputDirectory, outputDirectory, dependencyOutputs);
+    }
+
+    /**
+     * Writes the classes that wire the objects to a directory of their own, so that the others can be read again. Both must be
+     * absent or empty.
+     */
+    public CompilationResult compile(SourceModule module, Path outputDirectory, Path generatedDirectory,
+                                     Collection<Path> dependencyOutputs) {
         List<String> structureErrors = structureErrors(module);
         if (!structureErrors.isEmpty()) return CompilationResult.failure(structureErrors);
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
@@ -78,21 +88,41 @@ public final class ModuleCompiler {
             JavaCompiler.CompilationTask task =
                     compiler.getTask(null, recorder, diagnostics, optionsFor(module.name(), dependencyOutputs), null, units);
             if (task.call()) {
-                CompilationResult result = wire(module, recorder.written, outputDirectory, dependencyOutputs);
+                CompilationResult result = wire(module, recorder.written, outputDirectory, generatedDirectory, dependencyOutputs);
                 if (!declared && result.errors().isEmpty()) ModuleDeclarations.exportAllPackages(outputDirectory);
                 return result;
             }
-            List<String> errors = diagnostics.getDiagnostics().stream()
-                    .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
-                    .map(diagnostic -> CompileErrors.in(module.name(), textOf(diagnostic)))
-                    .toList();
-            // javac can fail without a diagnostic, for example after overflowing its stack.
-            return CompilationResult.failure(errors.isEmpty()
-                    ? List.of(CompileErrors.in(module.name(), "javac failed without reporting an error"))
-                    : errors);
+            return CompilationResult.failure(errorsIn(diagnostics, module.name(), ModuleCompiler::textOf));
         } catch (IOException e) {
             return CompilationResult.failure(List.of(CompileErrors.in(module.name(), e.toString())));
         }
+    }
+
+    /** What a failed task reported. There is always an error. */
+    static List<String> errorsIn(DiagnosticCollector<JavaFileObject> diagnostics, String module,
+                                 Function<Diagnostic<? extends JavaFileObject>, String> text) {
+        List<String> errors = diagnostics.getDiagnostics().stream()
+                .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
+                .map(diagnostic -> CompileErrors.in(module, text.apply(diagnostic)))
+                .toList();
+        // javac can fail without a diagnostic, for example after overflowing its stack.
+        return errors.isEmpty() ? List.of(CompileErrors.in(module, "javac failed without reporting an error")) : errors;
+    }
+
+    /**
+     * The objects of a module that was compiled from the same sources with the same dependencies. The directory has only the
+     * classes of the compiler.
+     */
+    public CompilationResult read(SourceModule module, Path outputDirectory, Collection<Path> dependencyOutputs)
+            throws IOException {
+        return switch (wiring.read(module, CompiledClasses.byName(outputDirectory), List.copyOf(dependencyOutputs))) {
+            case ModuleWiring.Result.Rejected(List<ModuleWiring.Error> errors) -> rejected(module, errors);
+            case ModuleWiring.Result.Generated(ModuleModel model, var _) -> CompilationResult.success(model);
+        };
+    }
+
+    private static CompilationResult rejected(SourceModule module, List<ModuleWiring.Error> errors) {
+        return CompilationResult.failure(errors.stream().map(error -> CompileErrors.of(module.name(), error)).toList());
     }
 
     /**
@@ -110,22 +140,22 @@ public final class ModuleCompiler {
     }
 
     /** Reads no class before all have the file with their name, because another one could be there. */
-    private CompilationResult wire(SourceModule module, Set<String> written, Path outputDirectory,
+    private CompilationResult wire(SourceModule module, Set<String> written, Path outputDirectory, Path generatedDirectory,
                                    Collection<Path> dependencyOutputs) throws IOException {
         List<String> misnamed = misnamedErrors(module, written, outputDirectory);
         if (!misnamed.isEmpty()) return CompilationResult.failure(misnamed);
         return switch (wiring.read(module, CompiledClasses.byName(outputDirectory), List.copyOf(dependencyOutputs))) {
-            case ModuleWiring.Result.Rejected(List<ModuleWiring.Error> errors) -> CompilationResult.failure(
-                    errors.stream().map(error -> CompileErrors.of(module.name(), error)).toList());
+            case ModuleWiring.Result.Rejected(List<ModuleWiring.Error> errors) -> rejected(module, errors);
             case ModuleWiring.Result.Generated(ModuleModel model, Map<String, byte[]> classes) -> {
-                write(classes, outputDirectory);
-                List<String> errors = misnamedErrors(module, classes.keySet(), outputDirectory);
+                Files.createDirectories(generatedDirectory.resolve(module.name()));
+                write(classes, generatedDirectory);
+                List<String> errors = misnamedErrors(module, classes.keySet(), generatedDirectory);
                 yield errors.isEmpty() ? CompilationResult.success(model) : CompilationResult.failure(errors);
             }
         };
     }
 
-    private static void write(Map<String, byte[]> classes, Path outputDirectory) throws IOException {
+    static void write(Map<String, byte[]> classes, Path outputDirectory) throws IOException {
         for (Map.Entry<String, byte[]> generated : classes.entrySet()) {
             try {
                 Files.write(CompiledClasses.fileOf(generated.getKey(), outputDirectory), generated.getValue(),
@@ -137,7 +167,7 @@ public final class ModuleCompiler {
         }
     }
 
-    private static List<String> misnamedErrors(SourceModule module, Set<String> written, Path outputDirectory)
+    static List<String> misnamedErrors(SourceModule module, Set<String> written, Path outputDirectory)
             throws IOException {
         return CompiledClasses.withoutFile(written, outputDirectory).stream()
                 .map(name -> CompileErrors.in(module.name(), name
@@ -173,8 +203,8 @@ public final class ModuleCompiler {
     }
 
     /** Remembers the names of the classes that javac writes, also of those that it overwrites later. */
-    private static final class ClassRecorder extends CompilerFiles {
-        private final Set<String> written = new TreeSet<>();
+    static final class ClassRecorder extends CompilerFiles {
+        final Set<String> written = new TreeSet<>();
 
         ClassRecorder(JavaFileManager files) { super(files); }
 

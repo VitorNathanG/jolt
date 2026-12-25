@@ -10,6 +10,7 @@ import jolt.library.LibraryException;
 import jolt.library.LibraryFile;
 import jolt.lifecycle.ApplicationProcess;
 import jolt.lifecycle.EndLimits;
+import jolt.reload.LoopDirectories;
 import jolt.reload.ReloadEngine;
 import jolt.runtime.Agent;
 import jolt.source.SourceRoot;
@@ -17,7 +18,6 @@ import jolt.source.SourceWatcher;
 import jolt.web.runtime.Router;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +29,8 @@ public final class DevLoop {
 
     /** Missing until the start has read its arguments and settings. */
     private volatile Optional<ReloadEngine<Router>> application = Optional.empty();
+    /** Must stay reachable, because it has the lock of the directories. */
+    private LoopDirectories directories;
     private final ApplicationProcess process = new ApplicationProcess(
             DevLoop::report, _ -> application.ifPresent(ReloadEngine::end), DevLoop::log);
 
@@ -59,10 +61,11 @@ public final class DevLoop {
         ProcessSettings start = ProcessSettings.in(settings);
         EndLimits limits = new EndLimits(start.end().requestLimit(), start.end().closingLimit());
         process.limitEnd(limits);
+        directories = LoopDirectories.open(workRoot, DevLoop::log);
         ReloadEngine<Router> reloads = new ReloadEngine<>(
                 sourceRoot,
-                ownDirectory(workRoot.resolve("out")),
-                ownDirectory(workRoot.resolve("tmp")),
+                directories.output(),
+                directories.staging(),
                 frameworkJar,
                 libraries,
                 settings,
@@ -137,11 +140,6 @@ public final class DevLoop {
             current.changesSince(start, previous).forEach(key -> log(key + " changed; restart to apply it"));
             previous = current;
         }
-    }
-
-    /** Reloads read earlier outputs, which another loop in the same directory must not replace. */
-    private static Path ownDirectory(Path parent) throws IOException {
-        return Files.createTempDirectory(Files.createDirectories(parent), "run-");
     }
 
     private static void log(String message) { System.out.println("[jolt] " + message); }

@@ -10,9 +10,9 @@ import java.util.stream.Collectors;
 public final class CompileErrors {
     private CompileErrors() {}
 
-    static String in(String module, String text) { return "compile error [" + module + "] " + text; }
+    public static String in(String module, String text) { return "compile error [" + module + "] " + text; }
 
-    static String of(String module, ModuleWiring.Error error) {
+    public static String of(String module, ModuleWiring.Error error) {
         return error.position().map(position -> of(new WiringException.Error(module, error.message(), position)))
                 .orElseGet(() -> in(module, "error: " + error.message()));
     }

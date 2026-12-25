@@ -3,8 +3,17 @@ SHELL := /bin/bash
 
 SOURCE ?= examples/visitors
 RELEASE ?= work/release/app.jar
+TESTS ?= examples/visitors-tests
+# Names of modules, classes or tests that run, or nothing for all.
+ONLY ?=
+# Not empty to run unchanged tests too.
+ALL ?=
+# How many modules can run at the same time, or nothing for the default.
+JOBS ?=
+# Seconds after which a process without a report is ended, or nothing for the default.
+SILENCE ?=
 
-.PHONY: all build run release demo run-demo unit test clean check-java compile check-boundaries
+.PHONY: all build run release app-test demo run-demo unit test clean check-java compile check-boundaries
 
 JUNIT_VERSION := 6.1.3
 JUNIT_SHA256 := e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec
@@ -14,7 +23,7 @@ JUNIT_URL := https://repo1.maven.org/maven2/org/junit/platform/$(JUNIT_NAME)/$(J
 
 # Allowed dependencies between framework packages, as from:to.
 PACKAGE_EDGES := \
-  jolt:jolt.config jolt:jolt.http jolt:jolt.library jolt:jolt.lifecycle jolt:jolt.release jolt:jolt.reload jolt:jolt.runtime jolt:jolt.source jolt:jolt.spi jolt:jolt.web jolt:jolt.web.runtime \
+  jolt:jolt.config jolt:jolt.http jolt:jolt.library jolt:jolt.lifecycle jolt:jolt.release jolt:jolt.reload jolt:jolt.runtime jolt:jolt.source jolt:jolt.spi jolt:jolt.test jolt:jolt.testing jolt:jolt.web jolt:jolt.web.runtime \
   jolt.compile:jolt.model jolt.compile:jolt.source jolt.compile:jolt.wiring \
   jolt.config:jolt.spi \
   jolt.http:jolt.config jolt.http:jolt.web \
@@ -26,9 +35,12 @@ PACKAGE_EDGES := \
   jolt.reload:jolt.compile jolt.reload:jolt.config jolt.reload:jolt.library jolt.reload:jolt.lifecycle jolt.reload:jolt.model jolt.reload:jolt.runtime jolt.reload:jolt.source \
   jolt.reload:jolt.spi \
   jolt.runtime:jolt.compile jolt.runtime:jolt.model jolt.runtime:jolt.spi \
+  jolt.test:jolt.config jolt.test:jolt.json jolt.test:jolt.lifecycle jolt.test:jolt.spi \
+  jolt.testing:jolt.compile jolt.testing:jolt.library jolt.testing:jolt.model jolt.testing:jolt.release jolt.testing:jolt.source jolt.testing:jolt.test \
+  jolt.testing:jolt.wiring \
   jolt.web.runtime:jolt.config jolt.web.runtime:jolt.json jolt.web.runtime:jolt.spi jolt.web.runtime:jolt.web jolt.web.runtime:jolt.web.spi \
   jolt.web.spi:jolt.json jolt.web.spi:jolt.spi jolt.web.spi:jolt.web \
-  jolt.wiring:jolt.api jolt.wiring:jolt.cache jolt.wiring:jolt.config jolt.wiring:jolt.json jolt.wiring:jolt.model jolt.wiring:jolt.source jolt.wiring:jolt.spi jolt.wiring:jolt.web \
+  jolt.wiring:jolt.api jolt.wiring:jolt.cache jolt.wiring:jolt.config jolt.wiring:jolt.json jolt.wiring:jolt.model jolt.wiring:jolt.source jolt.wiring:jolt.spi jolt.wiring:jolt.test jolt.wiring:jolt.web \
   jolt.wiring:jolt.web.spi
 
 all: build
@@ -61,9 +73,10 @@ check-boundaries: compile
 	  END { if (!seen) { print "no framework package dependencies found" > "/dev/stderr"; exit 1 } exit failed }' \
 	  work/package-deps.txt
 
-# Build the dev loop, agent, and framework API into work/jolt.jar.
+# Build the dev loop, agent, and framework API into work/jolt.jar. With the fixed
+# date, equal content gives equal bytes.
 build: check-boundaries
-	@"$(JAVA_HOME)/bin/jar" cfm work/jolt.jar MANIFEST.MF -C work/tool-classes .
+	@"$(JAVA_HOME)/bin/jar" --create --file=work/jolt.jar --manifest=MANIFEST.MF --date=2000-01-01T00:00:00Z -C work/tool-classes .
 	@echo "built work/jolt.jar"
 
 # Watch SOURCE and reload it in the running JVM.
@@ -74,6 +87,21 @@ run: build
 release: build
 	@"$(JAVA_HOME)/bin/java" -cp work/jolt.jar jolt.Release "$(SOURCE)" "$(RELEASE)"
 	@echo "built $(RELEASE)"
+
+# Run the tests in TESTS of the application in SOURCE, as far as something
+# changed. They use a copy of the JAR, because another build can replace the
+# original meanwhile. Its name has the checksum of the copy itself. A command that
+# still runs keeps an earlier copy open, so its file can be deleted.
+app-test: build
+	@set -euo pipefail; \
+	mkdir -p work/tests; \
+	COPY="work/tests/copy-$$$$"; \
+	cp work/jolt.jar "$$COPY"; \
+	JAR="work/tests/jolt-$$(cksum < "$$COPY" | tr ' ' '-').jar"; \
+	mv "$$COPY" "$$JAR"; \
+	find work/tests -maxdepth 1 -name 'jolt-*.jar' ! -path "$$JAR" -delete; \
+	exec "$(JAVA_HOME)/bin/java" -cp "$$JAR" jolt.Tests $(if $(ALL),--all) $(if $(JOBS),--jobs=$(JOBS)) \
+	  $(if $(SILENCE),--silence=$(SILENCE)) "$(SOURCE)" "$(TESTS)" $(ONLY)
 
 # Whether the log reports matching sources after the bootstrap failure. The first
 # signal at startup logs the same line, so the position matters.
@@ -229,10 +257,11 @@ unit: build $(JUNIT_JAR)
 	  --config=junit.jupiter.execution.parallel.config.dynamic.factor=0.5 \
 	  --disable-banner --details=summary
 
-# Run the unit tests and the demo at the same time, and assert reload behavior,
-# state durability, and availability.
+# Run the unit tests, the demo and its tests at the same time, and assert reload
+# behavior, state durability, and availability.
 test:
-	@$(MAKE) --no-print-directory -j2 unit run-demo
+	@$(MAKE) --no-print-directory -j3 unit run-demo app-test \
+	  SOURCE=examples/visitors TESTS=examples/visitors-tests ONLY= ALL=1 JOBS= SILENCE=
 	@set -euo pipefail; \
 	LOG=work/demo.log; \
 	FAIL=0; \

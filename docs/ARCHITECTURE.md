@@ -460,7 +460,8 @@ dependencies, which can differ from the order of the modules, and finds cycles.
 
 [`SettingSources`](../src/jolt/config/SettingSources.java) is a snapshot of the system properties, the
 environment variables and the configuration file. It is taken once at the start, so an application
-that sets a property does not change its settings. A reload replaces only the content of the file.
+that sets a property does not change its settings. A reload replaces only the content of the file. For tests of
+applications, it has only their own file, without properties and variables.
 
 [`SettingsReader`](../src/jolt/config/SettingsReader.java) is the implementation of `Settings` for both forms
 of the wiring. All records are created before any other object. It collects the errors of all of them, and the
@@ -728,8 +729,10 @@ The JVM stays warm. `JavaCompiler` runs `javac` in-process, and the JDK
 class-file API reads the compiled classes for the wiring and for classification.
 
 Each process keeps its compilation output in its own directory under `work/out` and
-stages it in one under `work/tmp`. Both remain after it ends. Failed output never
-replaces the last good classes.
+stages it in one under `work/tmp`. Both remain after it ends, also if it was killed.
+Each start deletes those of processes that have ended, which no longer hold the lock in their directory, and nothing
+without such a lock file. Failed output
+never replaces the last good classes.
 
 ## 8. Module classloaders
 
@@ -1064,8 +1067,8 @@ sends 200 health probes while applying five fixtures.
 5. [`test/fixtures/5_cycle`](../test/fixtures/5_cycle) imports `web` from `state`. The cycle is
    rejected and the previous application keeps serving.
 
-The `test` target runs the JUnit tests in `test/jolt/` at the same time as this
-sequence. When both have succeeded, it also asserts generated method routing,
+The `test` target runs the JUnit tests in `test/jolt/` and the tests of the demo in `examples/visitors-tests` at the same
+time as this sequence. When all have succeeded, it also asserts generated method routing,
 route aliases, typed input and output, content negotiation failures, identity
 transitions, profiles, cycle rejection, and zero health failures.
 
@@ -1156,20 +1159,96 @@ The JVM loads each class at its first use. An error in the wiring still cannot a
 because the graph is resolved during the build and all objects exist before the first
 request. Loading every class at the start would find only missing supertypes in addition.
 
-## 15. Framework source responsibilities
+## 15. Tests of applications
+
+[`Tests`](../src/jolt/Tests.java) is a command that compiles and runs the tests of an application. It uses the discovery, the
+compiler and the wiring of a release, but not the development loop.
+[`TestCommand`](../src/jolt/testing/TestCommand.java) has its steps from the sources to the results.
+
+### 15.1 Compilation
+
+Test classes are in the package of the code that they test, so they are compiled as an addition to their module, like with the
+option `--patch-module` of javac. [`TestCompiler`](../src/jolt/compile/TestCompiler.java) gives javac the sources from memory and the
+finished classes of the module. The output of the module itself never contains tests, and its sources cannot use `jolt.test`.
+
+[`TestReader`](../src/jolt/wiring/TestReader.java) reads the annotations from the class files, as for services and routes.
+[`TestBuild`](../src/jolt/testing/TestBuild.java) resolves the objects of each test class with the `ObjectGraph` of the application, and
+generates Java source from the result:
+
+- A runner for each test class, in the same package. It creates the objects through the bootstraps of the release and
+  calls constructors, setups, tests and teardowns directly.
+- The class `JoltModuleTests` for each module, which lists its test classes.
+- The class `jolt.tests.TestMain`, which is the only main class. Its arguments select modules, classes or tests.
+
+Generated code for tests is source text, unlike that of the application. Everyone can read it in
+`work/tests`, and tests need no fast generation during a reload. Only the codecs for types of JSON files are class files, from the same `JsonGenerator` as
+for the application.
+
+This source is compiled on a class path, where it can reach bootstraps in packages that a module does not export. javac checks
+that the elements of a list of cases fit the parameter of the test.
+
+### 15.2 What is compiled and run again
+
+[`OutputStore`](../src/jolt/testing/OutputStore.java) keeps each output in a directory whose name ends with its key, such as `greeting/tests-<key>`:
+
+| Output | Its key covers |
+|---|---|
+| Classes of a module | Its sources, and the fingerprints of all modules below it |
+| Test classes of a module | Their sources, and the fingerprints of the module and all others that they use |
+| Generated source of a module | Its text, the classes of the tests, the JSON files, and the fingerprints of the module, the modules that the tests use, and those whose objects are created |
+| Pass of a module | The bytes of all classes of the application and the tests that the process can load, the test settings and the JSON files |
+
+Every key also covers the libraries, the JDK, and the content of the JAR of Jolt. The `ModuleFingerprint` is the one of reloads,
+so a change in the body of a method does not compile the modules above, but runs their tests.
+
+The class path of a test process has only what the key of its pass covers, and the main class, which only passes the selection
+on. A dependency that Jolt missed therefore fails with a missing class, instead of hiding that a result is old. The JARs of the
+libraries and of Jolt are stored copies too, each alone in its directory. Another program can replace the originals during a run,
+and the manifest of a library can name a file beside it.
+
+An output is written in a staging directory and moved to its place when it is complete, with digests of its files. A
+missing or damaged one is computed again. A lock lets a second command wait, which reads the sources only
+afterwards. Outputs without a use are deleted before the tests start, but only if all tests were asked for and everything
+compiled and connected, so an error that is undone compiles nothing.
+
+The stored pass is deleted before the process starts, and written after all tests of the module have passed. A selection of
+some tests never writes one.
+
+### 15.3 Test process
+
+Each module that must run has its own process with the main class, so a crash, `System.exit` or a static field affects no
+other module. [`TestRun`](../src/jolt/test/TestRun.java) runs in this process and writes each result to a file.
+[`TestProcess`](../src/jolt/testing/TestProcess.java) follows this file from outside and compares it with the generated tests. A module
+passes only if every selected test reported a pass and the end was reported, which comes after the objects are closed.
+The exit status alone proves nothing. A person can also start the main class directly. It then reads `application.properties`
+in the working directory and prints the results. Without the last line, which has the counts, the run is not complete.
+
+The results of tests that a method returns are reported at once, so that they survive a crash. If an extension repeats the
+method, a new count replaces them. Of several runs under an extension, the one that started last decides. For an outer extension,
+a run includes the extensions inside, so it cannot hide their failures.
+
+Before each step, the process reports what it does and how long it can take. If nothing arrives for longer, it is
+ended, and the report names the step. [`TimeLimit`](../src/jolt/test/TimeLimit.java) interrupts a test after its limit, and ends the process if the
+test does not end within a second.
+
+`jolt.test` contains both the annotations for tests and what runs in this process. It is not part of a release.
+
+## 16. Framework source responsibilities
 
 Compiled class references between framework packages follow only these
 directions:
 
 | Package | Depends on |
 |---|---|
-| `jolt` | `config`, `http`, `library`, `lifecycle`, `release`, `reload`, `runtime`, `source`, `spi`, `web`, `web.runtime` |
+| `jolt` | `config`, `http`, `library`, `lifecycle`, `release`, `reload`, `runtime`, `source`, `spi`, `test`, `testing`, `web`, `web.runtime` |
+| `jolt.testing` | `compile`, `library`, `model`, `release`, `source`, `test`, `wiring` |
 | `jolt.release` | `compile`, `launch`, `library`, `model`, `source`, `spi` |
 | `jolt.launch` | `config`, `http`, `lifecycle`, `spi`, `web`, `web.runtime`, `web.spi` |
 | `jolt.reload` | `compile`, `config`, `library`, `lifecycle`, `model`, `runtime`, `source`, `spi` |
 | `jolt.runtime` | `compile`, `model`, `spi` |
 | `jolt.compile` | `model`, `source`, `wiring` |
-| `jolt.wiring` | `api`, `cache`, `config`, `json`, `model`, `source`, `spi`, `web`, `web.spi` |
+| `jolt.wiring` | `api`, `cache`, `config`, `json`, `model`, `source`, `spi`, `test`, `web`, `web.spi` |
+| `jolt.test` | `config`, `json`, `lifecycle`, `spi` |
 | `jolt.http` | `config`, `web` |
 | `jolt.config` | `spi` |
 | `jolt.library` | `source` |
@@ -1192,6 +1271,7 @@ reference between them. `jdeps` cannot see the links that are strings:
   that name, and `ReleaseBuild` that of the reduced one.
 - `ReleaseJar` lists the framework packages of a release.
 - `ApplicationClass` names the methods of `Launcher`, `Application` and `CreatedObjects`.
+- `RunnerSource` and `MainSource` name the types and methods of `jolt.test` in source text.
 
 | Source | Responsibility |
 |---|---|
@@ -1203,7 +1283,17 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `ApplicationClass` / `ReleaseJar` | Main class of a release, and its JAR |
 | `LibraryCopies` / `PackagedLibraries` | Copies of the libraries beside a released JAR, and their check at its start |
 | `Launcher` / `Application` / `CreatedObjects` | Start of a released application, and the contracts with its main class |
+| `Tests` / `TestCommand` / `TestOptions` | Command that runs the tests of an application, and its steps |
+| `TestSources` | Files in the test directory, and the modules to which they belong |
+| `TestCompiler` | Compilation of tests as an addition to their module, and of the generated source |
+| `TestWiring` / `TestReader` / `TestModel` | Tests, setups and cases from class files, and their validation |
+| `SourceText` / `JavaText` | Types, values and texts as Java source |
+| `TestBuild` / `RunnerSource` / `MainSource` | What is compiled and what a pass depends on, and the generated source |
+| `OutputStore` / `Key` | Outputs and passes of earlier runs |
+| `TestProcess` / `ModuleResult` | Process for the tests of a module, and its result |
+| `TestRun` / `TestList` / `ReportFile` | Execution of the tests in that process, and its reports |
 | `ActiveState` | One atomically published graph, layer, container, view, fingerprint, output, and settings snapshot |
+| `LoopDirectories` | Output directories of each development loop, and deletion of those of ended ones |
 | `ReloadEngine` / `ReloadProfile` | Initial activation, reload transactions, and phase timing |
 | `ApplicationVersions` | Publication, requests of each version, and when to close replaced objects |
 | `ReplacedLoaders` / `ClassUnloading` | Report of modules whose replaced classloaders stay in memory, and the collection for it |
@@ -1250,6 +1340,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `GeneratedClasses` / `Bytecode` | Generated class files and their limits, and instructions for lambdas and casts |
 | `Agent` | Expose JVM instrumentation for Tier 1 and for libraries |
 | `jolt.api` | Annotations for objects and settings of all kinds of applications |
+| `jolt.test` | Annotations and checks for tests of applications, and what runs in a test process |
 | `jolt.cache` | Cache with limits of size and age, whose calls wait for a running load of their key |
 | `jolt.json` | JSON values, codecs for the types of applications, and the reader and writer of both |
 | `jolt.spi` | Contracts of the core with generated code and components |
@@ -1262,7 +1353,7 @@ state, staged compilation, versioned outputs, candidate layers, atomic
 `ActiveState` publication, and profiling without implementing
 those mechanisms itself.
 
-## 16. Invariants
+## 17. Invariants
 
 The development loop depends on these invariants:
 
@@ -1291,7 +1382,7 @@ The development loop depends on these invariants:
 Breaking any of these can cause stale references, linkage errors, incorrect
 state preservation, or listener downtime.
 
-## 17. Deliberate limitations and next steps
+## 18. Deliberate limitations and next steps
 
 The PoC does not yet provide qualifiers, scopes, maps or sets of beans, a method that
 runs after all objects are created, middleware, exception mappers, an XML codec, configuration profiles, persistence, or

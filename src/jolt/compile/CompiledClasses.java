@@ -34,7 +34,7 @@ public final class CompiledClasses {
     static boolean isClassFile(Path file) { return file.toString().endsWith(SUFFIX); }
 
     /** The files of the classes and of the module declaration, by the binary names of their classes. */
-    static Map<String, Path> byName(Path outputDirectory) throws IOException {
+    public static Map<String, Path> byName(Path outputDirectory) throws IOException {
         Map<String, Path> files = new TreeMap<>();
         for (Path file : withDeclaration(outputDirectory)) files.put(binaryName(outputDirectory, file), file);
         return files;

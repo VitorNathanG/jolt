@@ -18,7 +18,7 @@ experimentation, not production deployment.
 - macOS or Linux.
 - GNU Make and Bash.
 - `curl` for the demonstration and tests.
-- `sha256sum` or `shasum`, and network access to download JUnit when tests first
+- `sha256sum` or `shasum`, and network access to download JUnit when Jolt's own tests first
   run or run after `make clean`.
 - `JAVA_HOME` set to the JDK 25 installation.
 
@@ -592,7 +592,7 @@ These rules apply:
   requires the modules of the JDK whose types it uses through the library, such as `java.sql`.
 - Annotations of Jolt in a library have no effect. Its annotation processors and compiler plugins do not run.
 - Place no other files in the directory of a JAR. Java also uses a JAR that the manifest of a library names in `Class-Path`,
-  without a check, if it exists there.
+  without a check, if it exists there. Tests of applications use copies of the listed JARs and do not find it.
 
 `ServiceLoader` and `DriverManager` find the providers in libraries. Such a provider can also replace a service of the JDK, for
 example its HTTP server.
@@ -1221,6 +1221,176 @@ Jolt does not end a process while a thread of the application runs that is not a
 If the start fails, Jolt reports the error, closes the objects that were created, and ends the process with status 1. It does
 not wait for threads and does not run shutdown hooks.
 
+## Test An Application
+
+Jolt generates source code that calls your tests directly, compiles it, and runs it in ordinary Java processes. The next run
+compiles and runs only what a change can affect.
+
+Tests are in a directory of their own, because every directory in the source root is a module. A directory in it has the name of
+the module that it tests, and its classes can be in all packages of this module. They can use what the other modules export,
+and all packages of their own module. As usual in Java, members without a modifier are visible only in the same package:
+
+```text
+application-tests/
+  application.properties    settings for tests, optional
+  greeting/
+    VisitsTest.java         package greeting;
+    visits.json             cases for VisitsTest, optional
+```
+
+```java
+class VisitsTest {
+    record Visits(String visitor, int times) {}
+
+    private final GreetingService greetings;
+
+    VisitsTest(GreetingService greetings) { this.greetings = greetings; }
+
+    @Before
+    void greetAda() { greetings.greet("Ada", "web"); }
+
+    @Test
+    void visitorIsKnown() { assertTrue(greetings.stats("Ada", "web").visits() > 0); }
+
+    @Test
+    @Case({"Bob", "1"})
+    @Case({"Eve", "3"})
+    void visitsAreCounted(String visitor, int times) { ... }
+
+    @Test("Visits from the file are counted")
+    @JsonCases("visits.json")
+    void listedAreCounted(Visits visits) { ... }
+}
+```
+
+The annotations and the class `Checks` with `assertEquals`, `assertTrue` and `assertThrows` are in `jolt.test`. Releases and
+this command reject an application that uses the package itself.
+
+### Run the tests
+
+```bash
+make app-test SOURCE=/path/to/application-source TESTS=/path/to/application-tests
+```
+
+```text
+state     6 unchanged
+greeting  6 passed, 1 failed
+  GreetingServiceTest.visitsAreCounted("  Eve ", 3)
+    expected 3 but was 2
+    at GreetingServiceTest.java:30 (greeting.GreetingServiceTest.visitsAreCounted)
+web       2 passed
+```
+
+The command ends with an error if a test failed or did not finish, or if there is an error in a test or the application. If the
+application has an error, no test runs. An error in the tests of one module does not stop those of others, unless a file or directory
+is misplaced or cannot be read. What the tests of a
+module print is shown only if the module fails.
+
+| Variable | Meaning |
+|---|---|
+| `ONLY` | Modules, classes or tests to run, such as `greeting`, `greeting/VisitsTest` or `greeting/VisitsTest.visitorIsKnown`, separated by spaces. They always run. A name without a test is an error |
+| `ALL=1` | Runs unchanged tests too. Use it for continuous integration |
+| `JOBS` | How many modules run at the same time, by default one for every two processors. With `JOBS=1`, they run one after another |
+| `SILENCE` | Seconds, by default 60. A process that reports nothing for this time is ended. A test with a longer `@Limit` has the time of its limit |
+
+A test is selected by the name of its method, also if it has another name in the report. The name of a method selects all its
+cases and overloads. The class of a nested test is written as `VisitsTest.Inner`. A class in a package that is not named after the module
+needs its package, as in `greeting/com.acme.VisitsTest`.
+
+`java -cp work/jolt.jar jolt.Tests [--all] [--jobs=n] [--silence=seconds] <source root> <test directory> [names]` does the same without Make. The state of
+earlier runs is in `work/tests` of the working directory. A second run at the same time waits for the first.
+
+### Injected objects
+
+A constructor receives objects as in a release: by class or interface, all implementations as a `List`, a configuration record or
+a kept resource. A test of a lower module can also ask for objects of a higher one.
+
+- Jolt creates only the objects that a test class needs, once for each class. All tests of the class share them. They are closed
+  before the next class starts.
+- Every test, and every case, gets a new object of the test class itself.
+- To replace a dependency, create the object yourself: `new CartService(new FakeCatalog())`.
+- Settings come only from `application.properties` in the test directory. Environment variables, system properties and the file
+  of the development loop are ignored.
+
+### Setups, limits and nested tests
+
+| Annotation | Meaning |
+|---|---|
+| `@Before`, `@After` | Method that runs before or after each test. Teardowns run in reverse order, also if a setup or the test failed |
+| `@BeforeAll`, `@AfterAll` | Static method that runs once around all tests of the class |
+| `@Disabled("reason")` | The test or class does not run. Every report of the command shows the reason |
+| `@Limit(seconds = 2)` | The test fails if it takes longer, together with its setups, teardowns and extensions. Each case has the full time |
+| `@Nested` | Inner class with tests of its own. The setups of the outer class run first |
+| `@With(Logged.class)` | Extensions that run around each test. The first is the outermost |
+| `@EveryRun` | The tests of the module run every time, also without a change. Also possible on the class of an extension |
+
+- Tests run in the order of the source, and classes in the order of their names.
+- Annotated methods of a superclass count for each subclass. Its setups run first and its teardowns last. A method that overrides one of
+  them needs the annotation too. The others, such as `@Limit`, `@Disabled` and `@Case`, also count only if the overriding method has
+  them. `@With`, `@Disabled` and `@EveryRun` on a class also apply to subclasses and nested classes.
+- Injected objects exist before `@BeforeAll` runs, and are closed after `@AfterAll`.
+- Java cannot stop a thread by force. A test over its limit is interrupted. If it does not end within one second, its process
+  ends, and the remaining tests of the module are reported as not run.
+- A failure that belongs to no single test, such as one in `@AfterAll`, in another thread or while an object is closed, fails the module.
+
+An extension implements `TestExtension`. Jolt creates it once for a test class, and its constructor can receive objects:
+
+```java
+class Logged implements TestExtension {
+    @Override
+    public void around(TestInfo test, TestCall call) throws Throwable {
+        System.out.println("start of " + test.method());
+        call.run();
+        System.out.println("end of " + test.method());
+    }
+}
+```
+
+It can repeat the call, which creates new test objects, and the run that started last decides. A failure that the extension
+catches stays a failure, also one of another extension inside.
+An extension that never runs its test fails it.
+
+### Cases
+
+| Source | The test method has |
+|---|---|
+| `@Case({"Bob", "1"})`, repeatable | one parameter for each value, of a primitive type or its wrapper, `String` or an enum |
+| `@CasesFrom("regulars")` | one parameter with the type of the elements in the `List` that this static method of the class, or of a superclass among the tests, returns |
+| `@JsonCases("visits.json")` | one parameter of a type that Jolt can [read from JSON](#your-own-types). The file has an array and is in the directory of the test class |
+
+A record holds several values for the last two. Without any case, the test fails.
+
+A method with `@Tests` creates tests at run time and returns them as `List<NamedTest>`. They run one after another between one setup
+and one teardown, and each is reported on its own. `@Limit` counts for all of them together.
+
+### What runs again
+
+The tests of a module run or are skipped together. They are skipped if all of them passed before with the same classes of the
+tests, of the module, and of all modules that they or their injected objects use. The test settings, the JSON files, the
+libraries, the JDK and Jolt must be the same too. The settings count for the tests of all modules.
+
+Jolt does not know about files that a test opens itself, databases, the clock, or environment variables. Put `@EveryRun` on a class
+whose result depends on them.
+
+A selection of classes or tests never counts for later runs. After it, the whole module runs again.
+
+### Things to know
+
+- Modules run at the same time, each in its own process. If they use the same database or port, choose `JOBS=1`.
+- The directory of a module can have only Java sources and the JSON files that tests name. Hidden files are ignored.
+- Mistakes that would silently skip a test are errors: an annotation without effect, a private test, a wrong value of a case, a
+  directory without a module or without tests.
+- Tests can use the libraries of the application, but have none of their own.
+- Every class with tests that is not abstract must run them itself. Make a class abstract if only others extend it, and put
+  `@Nested` on one inside another.
+- Tests cannot add objects to the application, so `@Service`, `@Controller`, `@Config` and `@Kept` are errors in them.
+- An exception in another thread is reported through the default handler of Java for uncaught ones. Jolt also sees
+  it if an object of the application sets another handler, and calls that one too. A handler that is set
+  is alone until the object is created, or until the setup or test ends, because a test can expect an exception. A setup of a test
+  counts with its test. Each test that a `@Tests` method returns counts by itself, so it must set such a handler itself.
+- Do not run the command in the source root or in the directory with the tests, because it stores its state there.
+- A test cannot receive a `JsonCodec`.
+
 ## Release An Application
 
 Build one executable JAR and start it:
@@ -1303,7 +1473,7 @@ Run the framework's unit tests:
 make unit
 ```
 
-Run the unit tests and the complete integration suite:
+Run the unit tests, the tests of the demo and the complete integration suite:
 
 ```bash
 make test
@@ -1316,7 +1486,7 @@ make clean
 ```
 
 `make build` compiles the runtime only. Application sources are compiled when
-Jolt starts, when a release is built, or while the integration suite runs.
+Jolt starts, when a release is built, when their tests run, or while the integration suite runs.
 
 ## Current Boundaries
 

@@ -46,6 +46,12 @@ final class ClassFinder {
                 .toList();
     }
 
+    /** The classes of the module that are in method bodies. */
+    List<CompiledClass> classesInMethodBodies() {
+        return own.keySet().stream().map(name -> find(ClassDesc.of(name), name)).filter(CompiledClass::isInMethodBody)
+                .sorted(Comparator.comparing(CompiledClass::binaryName)).toList();
+    }
+
     boolean isOwn(CompiledClass type) { return own.containsKey(type.binaryName()); }
 
     /** Whether a class that was found belongs to a module of the application. */

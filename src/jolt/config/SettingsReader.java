@@ -54,8 +54,8 @@ public final class SettingsReader implements Settings {
                 .or(() -> setting.defaultText().map(text -> SettingText.ofDefault(text)));
         if (found.isEmpty()) {
             if (setting.shape() == Shape.OPTIONAL) return Optional.empty();
-            return error(type, key + " (" + setting.typeName() + ") is missing; looked at property " + key
-                    + ", variable " + VariableName.of(key) + " and " + sources.fileDescription());
+            return error(type, key + " (" + setting.typeName() + ") is missing; looked at "
+                    + sources.searchedFor(key));
         }
         SettingText text = found.get();
         if (text.isUndecodable()) return error(type, text.undecodable(key) + " or the file");

@@ -27,11 +27,15 @@ public final class SettingSources {
     private final Map<String, String> properties;
     private final Map<String, String> variables;
     private final SettingsFile file;
+    /** Whether the properties and variables of a process are left out. */
+    private final boolean onlyFile;
 
-    private SettingSources(Map<String, String> properties, Map<String, String> variables, SettingsFile file) {
+    private SettingSources(Map<String, String> properties, Map<String, String> variables, SettingsFile file,
+                           boolean onlyFile) {
         this.properties = properties;
         this.variables = variables;
         this.file = file;
+        this.onlyFile = onlyFile;
     }
 
     /** Reads the sources of this process. Fails with a {@link ConfigurationException} if the file cannot be used. */
@@ -45,7 +49,12 @@ public final class SettingSources {
     public static SettingSources read(Map<String, String> properties, Map<String, String> variables, Path defaultFile) {
         SettingsFile file = findInProcess(FILE, properties, variables).map(SettingSources::namedFile)
                 .orElseGet(() -> SettingsFile.read(defaultFile, Optional.empty()));
-        return new SettingSources(Map.copyOf(properties), Map.copyOf(variables), file);
+        return new SettingSources(Map.copyOf(properties), Map.copyOf(variables), file, false);
+    }
+
+    /** Reads only a file, which can be absent. */
+    public static SettingSources ofFile(Path file) {
+        return new SettingSources(Map.of(), Map.of(), SettingsFile.read(file, Optional.empty()), true);
     }
 
     private static SettingsFile namedFile(SettingText name) {
@@ -56,7 +65,7 @@ public final class SettingSources {
 
     /** The same properties and variables with the present content of the file. */
     public SettingSources readAgain() {
-        return new SettingSources(properties, variables, SettingsFile.read(file.path(), file.namedBy()));
+        return new SettingSources(properties, variables, SettingsFile.read(file.path(), file.namedBy()), onlyFile);
     }
 
     /** The text of the first source that has the key, also if it is empty. */
@@ -78,6 +87,12 @@ public final class SettingSources {
     }
 
     public Path file() { return file.path(); }
+
+    /** Where a setting was searched, for the message that it is missing. */
+    String searchedFor(String key) {
+        return onlyFile ? fileDescription()
+                : "property " + key + ", variable " + VariableName.of(key) + " and " + fileDescription();
+    }
 
     /** The absolute path of the file, and whether it is absent. */
     public String fileDescription() { return file.description(); }

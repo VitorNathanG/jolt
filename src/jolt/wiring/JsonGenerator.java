@@ -28,7 +28,6 @@ import jolt.json.JsonMembers;
 import jolt.json.JsonOutput;
 import jolt.json.JsonRecord;
 import jolt.json.JsonWriteException;
-import jolt.model.ModuleModel;
 
 /**
  * Generates a class for each record, enum, List, Map and Optional, and for each type that a codec is asked for. It is a codec, and has
@@ -69,9 +68,9 @@ final class JsonGenerator {
     private final Map<JsonType, ClassDesc> generated = new HashMap<>();
     private final Deque<JsonType> pending = new ArrayDeque<>();
 
-    /** Gets the components of all records that the types contain. */
-    JsonGenerator(String module, Map<JsonType.OfRecord, List<JsonComponent>> records, GeneratedClasses classes) {
-        this.prefix = ModuleModel.bootstrapOf(module) + "$JoltJson";
+    /** The names of the classes start with the prefix. Gets the components of all records that the types contain. */
+    JsonGenerator(String prefix, Map<JsonType.OfRecord, List<JsonComponent>> records, GeneratedClasses classes) {
+        this.prefix = prefix;
         this.records = records;
         this.classes = classes;
     }
@@ -87,8 +86,8 @@ final class JsonGenerator {
         while (!pending.isEmpty()) add(pending.remove());
     }
 
-    /** The classes have their numbers in the order of their first use. */
-    private ClassDesc classOf(JsonType type) {
+    /** The class of the codec for the type. The classes have their numbers in the order of their first use. */
+    ClassDesc classOf(JsonType type) {
         ClassDesc known = generated.get(type);
         if (known != null) return known;
         ClassDesc added = ClassDesc.of(prefix + generated.size());

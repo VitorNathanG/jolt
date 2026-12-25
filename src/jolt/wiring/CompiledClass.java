@@ -32,6 +32,11 @@ sealed interface Declaration {
         return find(type).map(annotation -> annotation.elements().getFirst().value());
     }
 
+    /** Like {@link #valueOf}, but also nothing if the annotation leaves its value out. */
+    default Optional<AnnotationValue> givenValueOf(Class<? extends Annotation> type) {
+        return find(type).flatMap(annotation -> annotation.elements().stream().findFirst()).map(element -> element.value());
+    }
+
     /** Like {@link #valueOf}, for an annotation whose element is a String. */
     default Optional<String> textOf(Class<? extends Annotation> type) {
         return valueOf(type).map(value -> ((AnnotationValue.OfString) value).stringValue());
@@ -195,9 +200,21 @@ record CompiledMethod(CompiledClass owner, MethodModel file, int index, int coun
 
     boolean isPublic() { return has(ClassFile.ACC_PUBLIC); }
     boolean isPrivate() { return has(ClassFile.ACC_PRIVATE); }
+    boolean isProtected() { return has(ClassFile.ACC_PROTECTED); }
     boolean isStatic() { return has(ClassFile.ACC_STATIC); }
 
     private boolean has(int flag) { return (file.flags().flagsMask() & flag) != 0; }
+
+    /**
+     * Whether it overrides the method of a superclass, also with a more specific result. One without a modifier is visible
+     * only in its package.
+     */
+    boolean overrides(CompiledMethod other) {
+        if (isStatic() || isPrivate() || other.isStatic() || other.isPrivate() || name().equals(ConstantDescs.INIT_NAME)) return false;
+        return name().equals(other.name()) && file.methodTypeSymbol().parameterList().equals(other.file.methodTypeSymbol().parameterList())
+                && (other.isPublic() || other.isProtected()
+                        || owner.packageName().equals(other.owner.packageName()));
+    }
 
     MethodSignature signature() {
         return file.findAttribute(Attributes.signature()).map(attribute -> attribute.asMethodSignature())

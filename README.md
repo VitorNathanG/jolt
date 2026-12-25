@@ -76,7 +76,7 @@ compilation error.
 - macOS or Linux
 - GNU Make and Bash
 - `curl` for the demo and tests
-- `sha256sum` or `shasum`, and network access to download JUnit when tests first
+- `sha256sum` or `shasum`, and network access to download JUnit when Jolt's own tests first
   run or run after `make clean`
 
 The build rejects other JDK versions. Set `JAVA_HOME` to a JDK 25 installation:
@@ -124,6 +124,32 @@ has no compiler, watcher, agent, or reload code. It starts the HTTP server only 
 the application has routes. Copies of the libraries that the application uses are in
 a directory beside it. [Using Jolt](docs/USAGE.md#release-an-application)
 explains the differences from development.
+
+## Test it
+
+```bash
+make app-test SOURCE=/path/to/application-source TESTS=/path/to/application-tests
+```
+
+```java
+class GreetingServiceTest {
+    private final GreetingService greetings;
+
+    GreetingServiceTest(GreetingService greetings) { this.greetings = greetings; }
+
+    @Test
+    @Case({"Bob", "1"})
+    @Case({"Eve", "3"})
+    void visitsAreCounted(String visitor, int times) {
+        for (int visit = 0; visit < times; visit++) greetings.greet(visitor, "web");
+        assertEquals(times, greetings.stats(visitor, "web").visits());
+    }
+}
+```
+
+Jolt generates source code that calls the tests directly, and runs each module in its own process. The next run compiles only
+what changed, and skips the tests of modules that a change cannot affect. By default the command runs the tests of the demo
+in `examples/visitors-tests/`. [Using Jolt](docs/USAGE.md#test-an-application) has the details.
 
 ## HTTP API
 
@@ -402,9 +428,9 @@ VM. No external `javac` process is spawned.
 make test
 ```
 
-This runs the JUnit tests of the framework and the integration suite at the same
+This runs the JUnit tests of the framework, the tests of the demo and the integration suite at the same
 time. Run only the JUnit tests with `make unit`. They also build releases and start them. JUnit is
-used only by tests and is not part of `work/jolt.jar`.
+used only by the tests of Jolt itself and is not part of `work/jolt.jar`.
 
 The integration suite verifies the stable listener, generated wiring, typed
 bodies, all supported HTTP methods, aliases, negotiation failures, both
@@ -423,9 +449,11 @@ examples/visitors/
   greeting/Greeting.java
   greeting/GreetingService.java
   web/DashboardController.java
+examples/visitors-tests/         tests of the demo
 src/jolt/
   DevLoop.java                   development loop
   Release.java                   command that builds a release
+  Tests.java                     command that tests an application
   source/                        discovery, module DAG, change detection, places of declarations
   compile/                       in-process javac and class fingerprints
   model/                         objects of modules, resolution of their dependencies
@@ -435,6 +463,8 @@ src/jolt/
   reload/                        reload transaction and active snapshot
   release/                       release build: main class, JAR and copies of libraries
   launch/                        start of a released application
+  test/                          annotations and checks for tests of applications, and their execution
+  testing/                       generated source, compilation and processes for these tests
   lifecycle/                     start and end of a process, closing of objects
   wiring/                        objects and routes from class files, and generated classes
   web/                           web component: annotations, HTTP values, router
@@ -447,7 +477,7 @@ test/jolt/                       framework unit tests
 test/fixtures/                   scripted reload fixtures
 test/json-test-suite/            third-party files for tests of the JSON parser
 docs/                            architecture, usage, and roadmap
-Makefile                         build, run, release, demo, unit, test, and clean targets
+Makefile                         build, run, release, app-test, demo, unit, test, and clean targets
 ```
 
 Generated artifacts and logs live under `work/`, which is ignored by Git.

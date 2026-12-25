@@ -34,6 +34,7 @@ public final class LibraryBuilder {
     private final String artifact;
     private final Map<String, byte[]> entries = new TreeMap<>();
     private final List<Path> classPath = new ArrayList<>();
+    private String manifestClassPath;
 
     /** Uses new directories in the given one. The group is com.acme and the version 1.0. */
     public LibraryBuilder(Path directory, String artifact) throws IOException {
@@ -69,6 +70,12 @@ public final class LibraryBuilder {
         return this;
     }
 
+    /** Names other JARs in the manifest, relative to the place of this one. */
+    public LibraryBuilder withClassPath(String files) {
+        manifestClassPath = files;
+        return this;
+    }
+
     public LibraryBuilder without(String entry) {
         assertTrue(entries.remove(entry) != null, entries.keySet()::toString);
         return this;
@@ -101,6 +108,7 @@ public final class LibraryBuilder {
         Files.createDirectories(jar.getParent());
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (manifestClassPath != null) manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, manifestClassPath);
         if (entries.keySet().stream().anyMatch(name -> name.startsWith(VERSIONED)))
             manifest.getMainAttributes().put(Attributes.Name.MULTI_RELEASE, "true");
         try (OutputStream file = Files.newOutputStream(jar); JarOutputStream content = new JarOutputStream(file, manifest)) {

@@ -41,7 +41,7 @@ in this file are provisional.
   or per-module classloader.
 - Jolt builds what it can reasonably build and validate itself, such as JSON. A
   third-party library is used only where that is unreasonable, as for database
-  drivers. JUnit is used only by Jolt's own tests.
+  drivers. JUnit is used only by Jolt's own tests, not by those of applications.
 
 ## Reliable Base
 
@@ -84,10 +84,14 @@ Done when a separate project can be created, tested, and released with Jolt's
 build command, without copying Jolt's code.
 
 - [ ] Provide Jolt's own build command. It validates, tests, and releases an
-  application, and exits without starting the watcher.
-- [ ] Provide a test mechanism for applications that runs only the tests of the
-  modules affected by an edit and reports the result together with the reload.
-- [ ] Allow application tests to run against the release build.
+  application, and exits without starting the watcher. Today, Make targets do the last two.
+- [ ] Run the tests that an edit affects in the development loop, and report the result
+  together with the reload.
+- [ ] Run application tests against the finished JAR of a release.
+- [ ] Inject a fake in place of an object of the application in a test. This needs rules in the object
+  graph.
+- [ ] Tests that send requests to the routes of an application.
+- [ ] Data files and libraries only for tests, and a `JsonCodec` as a constructor parameter of a test.
 - [ ] Define how files other than sources are packaged and reloaded.
 - [ ] Separate the core, the web component, code generation, and the development
   runtime and agent into clear artifacts.
@@ -98,8 +102,7 @@ build command, without copying Jolt's code.
 - [ ] Report why a candidate selected Tier 1 or Tier 2.
 - [ ] Add configurable JVM arguments, watcher interval, output root, and
   diagnostics options.
-- [ ] Define cleanup of retired output versions, the outputs of ended processes, and
-  abandoned staging directories.
+- [ ] Define cleanup of retired output versions in a running process.
 
 ## Other Kinds Of Applications
 

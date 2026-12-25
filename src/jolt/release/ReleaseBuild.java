@@ -36,7 +36,7 @@ public final class ReleaseBuild {
 
     /** Finds the libraries that a file lists. */
     @FunctionalInterface
-    interface LibraryReader {
+    public interface LibraryReader {
         Libraries read(LibraryFile file) throws LibraryException;
     }
 
@@ -75,7 +75,8 @@ public final class ReleaseBuild {
         }
     }
 
-    private static Path existingRoot(String sourceRoot) throws BuildException, IOException {
+    /** The real path of a source root. */
+    public static Path existingRoot(String sourceRoot) throws BuildException, IOException {
         try {
             return SourceRoot.of(sourceRoot);
         } catch (IllegalArgumentException e) {
@@ -89,6 +90,17 @@ public final class ReleaseBuild {
         } catch (LibraryException e) {
             throw new BuildException(e.errors());
         }
+    }
+
+    /** Writes a JAR with the packages of the framework that a release has, against which its modules are compiled. */
+    public static void writeFramework(Path frameworkJar, Path target) throws IOException {
+        ReleaseJar content = new ReleaseJar();
+        content.addFramework(frameworkJar);
+        content.write(target, frameworkAttributes());
+    }
+
+    private static SequencedMap<Attributes.Name, String> frameworkAttributes() {
+        return new LinkedHashMap<>(Map.of(MODULE_NAME, "jolt"));
     }
 
     /** Resolves links in the directory of the target, but not the target, so that a link is replaced itself. */
@@ -109,7 +121,8 @@ public final class ReleaseBuild {
         return Files.exists(resolved) ? resolved.toRealPath() : resolved;
     }
 
-    private static ApplicationGraph read(Path root, Set<String> libraryPackages) throws BuildException, IOException {
+    /** Reads the modules of an application, of which there must be one. */
+    public static ApplicationGraph read(Path root, Set<String> libraryPackages) throws BuildException, IOException {
         try {
             ApplicationSources sources = ApplicationSources.read(root);
             sources.requireOnlyModules();
@@ -132,7 +145,7 @@ public final class ReleaseBuild {
         ReleaseJar content = new ReleaseJar();
         content.addFramework(frameworkJar);
         Path framework = working.resolve("framework.jar");
-        content.write(framework, new LinkedHashMap<>(Map.of(MODULE_NAME, "jolt")));
+        content.write(framework, frameworkAttributes());
 
         Map<String, Path> outputs = new HashMap<>();
         List<ModuleModel> models =

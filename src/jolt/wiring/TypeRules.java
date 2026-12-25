@@ -22,8 +22,8 @@ import jolt.cache.Cache;
 import jolt.source.ReservedPackages;
 
 /**
- * Decides whether the generated bootstrap of a module can use a type, and writes the text that selects objects by it. A user
- * is the name of the class that needs the type.
+ * Decides whether generated classes in a package can use a type, and writes the text that selects objects by it. A user is
+ * the name of the class that needs the type.
  */
 final class TypeRules {
     /** What replaces a type variable: the name of its argument, and of a wildcard that has it as its upper bound. */
@@ -34,11 +34,11 @@ final class TypeRules {
 
     private static final ClassDesc CACHE = Bytecode.typeOf(Cache.class);
 
-    private final String module;
+    private final String generatedPackage;
     private final ClassFinder classes;
 
-    TypeRules(String module, ClassFinder classes) {
-        this.module = module;
+    TypeRules(String generatedPackage, ClassFinder classes) {
+        this.generatedPackage = generatedPackage;
         this.classes = classes;
     }
 
@@ -161,7 +161,7 @@ final class TypeRules {
     boolean isAccessible(CompiledClass type) {
         for (Optional<CompiledClass> current = Optional.of(type); current.isPresent(); current = current.get().enclosing()) {
             CompiledClass checked = current.get();
-            if (checked.isPrivate() || !checked.isPublic() && !checked.packageName().equals(module)) return false;
+            if (checked.isPrivate() || !checked.isPublic() && !checked.packageName().equals(generatedPackage)) return false;
         }
         return !PlatformClasses.isHidden(type);
     }
