@@ -55,6 +55,8 @@ public final class ModuleLayers {
     public CompiledModule compiledOf(String module) { return compiled.get(module); }
     public Path outputOf(String module) { return compiled.get(module).output(); }
     public ModuleLoader loaderOf(String module) { return loaders.get(module); }
+    /** The resource files of a loaded module by their names. */
+    public Map<String, Path> resourcesOf(String module) { return loaders.get(module).resources(); }
 
     public void record(String module, CompiledModule result) {
         requireMutable();
@@ -91,13 +93,16 @@ public final class ModuleLayers {
 
     public boolean sealed() { return sealed; }
 
-    /** Loads the classes of a module and collects its declarations. Its dependencies must be loaded before. */
-    public void load(String module, Set<String> dependencies) throws Exception {
+    /**
+     * Loads the classes of a module and collects its declarations. Its dependencies must be loaded before. The resource files have the
+     * names for lookups, and nothing may change them.
+     */
+    public void load(String module, Set<String> dependencies, Map<String, Path> resources) throws Exception {
         requireMutable();
         CompiledModule source = compiledOf(module);
         if (source == null) throw new IllegalStateException("no output recorded for module " + module);
         Path output = source.output();
-        ModuleLoader loader = new ModuleLoader(module, output, CompiledClasses.packagesIn(output),
+        ModuleLoader loader = new ModuleLoader(module, output, CompiledClasses.packagesIn(output), resources,
                 dependencies.stream().map(loaders::get).toList(), ModuleLayers.class.getClassLoader());
         for (Path classFile : CompiledClasses.under(output))
             loader.loadClass(CompiledClasses.binaryName(output, classFile));

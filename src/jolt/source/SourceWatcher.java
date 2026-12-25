@@ -1,10 +1,7 @@
 package jolt.source;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -13,12 +10,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 /**
- * Low-latency metadata watcher for Java source files and some other files, which can be absent. Some programs save by
+ * Low-latency metadata watcher for Java source files, resource files and some other files, which can be absent. Some programs save by
  * removing or emptying a file before writing it again, so a missing or empty file holds every signal until it returns or
- * has stayed so for a while.
+ * has stayed so for a while. Others write a temporary file beside the original, so a new resource file does the same until it
+ * has existed for a while or is gone.
  */
 public final class SourceWatcher {
     private static final long SETTLE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
@@ -91,7 +88,8 @@ public final class SourceWatcher {
         Set<Path> unsettled = new HashSet<>(previous.keySet());
         unsettled.removeAll(current.keySet());
         current.forEach((path, stamp) -> {
-            if (stamp.size() == 0 && !stamp.equals(previous.get(path))) unsettled.add(path);
+            if (stamp.size() == 0 && !stamp.equals(previous.get(path)) || accepted != null && !previous.containsKey(path) && isResource(path))
+                unsettled.add(path);
         });
         unsettledSince.keySet().retainAll(unsettled);
         unsettled.forEach(path -> unsettledSince.putIfAbsent(path, nowNanos));
@@ -99,37 +97,27 @@ public final class SourceWatcher {
     }
 
     private Map<Path, FileStamp> snapshot() throws IOException {
-        try {
-            Map<Path, FileStamp> stamps = SourceTree.of(sourceRoot).files().collect(Collectors.toMap(path -> path, FileStamp::of));
-            for (Path file : otherFiles) stampOf(file).ifPresent(stamp -> stamps.put(file, stamp));
-            return stamps;
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
+        Map<Path, FileStamp> stamps = new HashMap<>();
+        for (Path file : SourceTree.of(sourceRoot).files().toList()) {
+            // A temporary file beside a resource file can be gone since the search.
+            if (isResource(file)) stampOf(file).ifPresent(stamp -> stamps.put(file, stamp));
+            else stamps.put(file, FileStamp.of(file));
         }
+        for (Path file : otherFiles) stampOf(file).ifPresent(stamp -> stamps.put(file, stamp));
+        return stamps;
     }
+
+    private boolean isResource(Path file) { return SourceRoot.isInResources(sourceRoot, file); }
 
     /** A file without readable attributes counts as absent. The listener decides what that means. */
     private static Optional<FileStamp> stampOf(Path file) {
         try {
             return Optional.of(FileStamp.of(file));
-        } catch (UncheckedIOException e) {
+        } catch (IOException e) {
             return Optional.empty();
         }
     }
 
     /** Reacts to changed files. The watcher signals again if this fails. */
     public interface Listener { void sourcesChanged() throws IOException; }
-
-    /** The change time, which programs cannot set, reveals a write that restores the size and modification time. */
-    private record FileStamp(long size, FileTime modified, FileTime changed) {
-        static FileStamp of(Path path) {
-            try {
-                Map<String, Object> attributes = Files.readAttributes(path, "unix:size,lastModifiedTime,ctime");
-                return new FileStamp((Long) attributes.get("size"), (FileTime) attributes.get("lastModifiedTime"),
-                        (FileTime) attributes.get("ctime"));
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-    }
 }

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -90,7 +91,7 @@ class SourceWatcherTest {
         assertSignalsOnlyAfterSettling();
     }
 
-    /** Java files outside of modules reject a reload, which must notice when they come and go. */
+    /** Java files outside of modules and forbidden resource files reject a reload, which must notice when they come and go. */
     @Test
     void exactlyTheFilesThatAReloadReadsOrRejectsAreObserved() throws IOException {
         Path outside = root.resolve("notes/Outside.java");
@@ -100,22 +101,57 @@ class SourceWatcherTest {
         Files.delete(outside);
         assertFalse(signalsAt(2));
         assertTrue(signalsAt(102));
+        Path forbidden = resource("notes/Outside.class");
+        assertFalse(signalsAt(102));
+        assertTrue(signalsAt(202));
+        Files.delete(forbidden);
+        assertFalse(signalsAt(202));
+        assertTrue(signalsAt(302));
 
         for (String ignored : List.of("state/src/test/java/state/StoreTest.java", ".idea/Hidden.java", "state/src/main/java/.Hidden.java",
-                "state/src/main/resources/notes.txt", "work/" + SourceFile.GENERATED + "/Generated.java")) {
+                "state/src/main/resources/.notes.txt", "work/" + SourceFile.GENERATED + "/Generated.java")) {
             Path file = root.resolve(ignored);
             Files.createDirectories(file.getParent());
             for (String text : List.of("class A {}", "class Edited {}", "")) {
                 Files.writeString(file, text);
-                assertFalse(signalsAt(103), ignored);
-                assertFalse(signalsAt(300), ignored);
+                assertFalse(signalsAt(303), ignored);
+                assertFalse(signalsAt(500), ignored);
             }
             Files.writeString(store, "class Store { String after = \"" + ignored + "\"; }");
-            assertTrue(signalsAt(301), ignored);
+            assertTrue(signalsAt(501), ignored);
             Files.delete(file);
-            assertFalse(signalsAt(302), ignored);
-            assertFalse(signalsAt(500), ignored);
+            assertFalse(signalsAt(502), ignored);
+            assertFalse(signalsAt(700), ignored);
         }
+    }
+
+    private Path resource(String name) throws IOException { return ModuleFiles.writeResource(root, "state", name, "text"); }
+
+    /** A program can write a temporary file first, which is no resource file of the application. */
+    @Test
+    void newResourceFileWaitsAndOneThatReplacesAnotherDoesNot() throws IOException {
+        Path file = resource("notes.txt");
+        assertFalse(signalsAt(1));
+        assertFalse(signalsAt(100));
+        assertTrue(signalsAt(101));
+        Path temporary = resource("notes.txt~");
+        Files.writeString(temporary, "longer text");
+        assertFalse(signalsAt(102));
+
+        Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+
+        assertTrue(signalsAt(103));
+        assertFalse(signalsAt(104));
+        assertFalse(signalsAt(300));
+    }
+
+    @Test
+    void temporaryFileThatDisappearsGivesNoSignal() throws IOException {
+        Path temporary = resource("notes.txt~");
+        assertFalse(signalsAt(1));
+        Files.delete(temporary);
+        assertFalse(signalsAt(2));
+        assertFalse(signalsAt(300));
     }
 
     @Test

@@ -126,7 +126,7 @@ class ModuleGraphTest {
         ApplicationGraph after = candidate.application("app", edited);
         SourceChanges changes = active.application("app").changesTo(after);
 
-        assertEquals(new SourceChanges(changed, removed, files), changes, () -> "after editing " + edited);
+        assertEquals(new SourceChanges(changed, removed, Set.of(), files), changes, () -> "after editing " + edited);
         assertEquals(changed.isEmpty() && removed.isEmpty(), changes.isEmpty());
         Set<String> preserved = new TreeSet<>(candidate.names());
         preserved.removeAll(changes.changed());
@@ -226,7 +226,7 @@ class ModuleGraphTest {
         ApplicationGraph application(String root) { return application(root, Set.of()); }
 
         ApplicationGraph application(String root, Set<String> edited) {
-            return new ApplicationGraph(modules(root, edited), names);
+            return new ApplicationGraph(modules(root, edited), names, Map.of());
         }
 
         @Override

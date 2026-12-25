@@ -275,6 +275,15 @@ class ReleaseBuildTest {
     }
 
     @Test
+    void targetAmongTheResourceFilesIsAnError() throws Exception {
+        write("state/Store.java", STORE);
+        Path place = root.resolve("state/src/main/resources/app.jar");
+
+        assertEquals(List.of("the target would be a resource file of the application: " + place), errorsOf(place.toString()));
+        assertFalse(Files.exists(place.getParent()));
+    }
+
+    @Test
     void linksThatAreNotModulesAreNamed() throws Exception {
         write("state/Store.java", STORE);
         Files.createSymbolicLink(root.resolve("linked"), root.resolve("state"));
@@ -283,7 +292,7 @@ class ReleaseBuildTest {
         build(target.toString());
 
         assertEquals(List.of("ignored links to directories: [linked, state/src/main/java/state/again]"
-                + " — a module and its sources must be in directories themselves"), notes);
+                + " — a module, its sources and its resource files must be in directories themselves"), notes);
     }
 
     private void write(String path, String text) throws IOException {

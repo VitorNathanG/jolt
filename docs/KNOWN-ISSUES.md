@@ -8,7 +8,7 @@ development.
 
 While one source cannot be read, Jolt tries to read all sources again every few
 milliseconds. Each attempt parses the other changed files again and keeps a processor
-core busy. Make the file readable or remove it.
+core busy. The same applies to a resource file that cannot be read, which also delays all other edits. Make the file readable or remove it.
 
 Impact 2, because requests only compete for processor time until then. Frequency 1, because it needs an
 unreadable file and many changed files at the same time.
@@ -16,16 +16,24 @@ unreadable file and many changed files at the same time.
 ## A file that vanishes during a search is reported as an error
 
 If any file or directory in the source root vanishes at the moment in which Jolt lists it, such as a temporary file of an editor, the log
-says "ERROR watching sources" and Jolt compares the sources again. A release or the command for tests ends with an error instead and must be
+says "ERROR watching sources" and Jolt compares the sources again. A resource file is safe from this only between the search and the reading of its
+attributes. A reload that finds one missing when it reads it says the same. A release or the command for tests ends with an error instead and must be
 started again.
 
 Impact 2, because a command must be repeated. Frequency 2, by an estimate, because tools that create temporary files beside sources are common,
 but the moment is short.
 
+## Thousands of resource files slow down every reload
+
+Jolt reads the attributes of every resource file every 5 ms. With 10,000 files, this took 180 ms on one Mac, so an edit is noticed later, and one
+processor is busy all the time while Jolt runs. Keep large sets of files outside of `src/main/resources`, and read them from a directory that a setting names.
+
+Impact 4, because each edit takes some tenths of a second longer. Frequency 1, by an estimate, because few modules have that many files.
+
 ## A link that leads nowhere is not named
 
 If a directory in the source root, or its `src`, `src/main` or `src/main/java`, is a link whose target does not exist, Jolt ignores it
-without the note that it writes about other links.
+without the note that it writes about other links. The same applies to `src/main/resources` and to links in it, whose files are then missing.
 
 Impact 1, because links to directories are not followed anyway. Frequency 1, because it needs a broken link in one of these places.
 
@@ -34,7 +42,8 @@ Impact 1, because links to directories are not followed anyway. Frequency 1, bec
 The modules `State` and `state` can exist together if the file system of the sources
 distinguishes case. If that of `work/` ignores it, both have the same output directory at
 startup, and the application does not start. Rename one of them. The same is expected for the tests of two modules whose main packages
-differ only in case, because their generated classes are together on a class path. This was not tried.
+differ only in case, because their generated classes are together on a class path. This was not tried. Directories or files in the
+`src/main/resources` of one module whose names differ only in case are rejected in this situation.
 
 Impact 8, because the application does not start. Frequency 1, because it needs two such
 modules and two different file systems.
@@ -116,7 +125,8 @@ Impact 2, because other errors are not shown. Frequency 1, because it needs a br
 ## A conflict can name a module that has already given up the package
 
 If one edit moves a package from one module to another, and the first one does not compile, Jolt keeps its running version. This version
-still has the package, so the message about the conflict names both modules. The error of the compiler is logged before it. Fix it first.
+still has the package, so the message about the conflict names both modules. The same applies to a resource file, whose old place in the message no longer
+exists. The error of the compiler is logged before it. Fix it first.
 
 Impact 2, because the second message is confusing. Frequency 1, because both must be in the same edit.
 

@@ -18,6 +18,7 @@ import jolt.runtime.ClassRedefiner;
 import jolt.runtime.ModuleLayers;
 import jolt.source.ApplicationGraph;
 import jolt.source.ApplicationSources;
+import jolt.source.ChangedFileException;
 import jolt.source.SourceChanges;
 import jolt.source.SourceEncodingException;
 import jolt.source.SourceGraph;
@@ -110,6 +111,8 @@ public final class ReloadEngine<V> {
         requireNone(lastRead.sourceErrors(libraries.packages()).values().stream().flatMap(List::stream).toList());
         ApplicationGraph discovered = lastRead.graph();
         ModuleLayers initialLayers = new ModuleLayers(outputRoot);
+        ResourceCopies resources = newResourceCopies();
+        resources.create(discovered.order(), discovered, ApplicationGraph.empty(), initialLayers);
         for (String moduleName : discovered.order()) {
             SourceModule module = discovered.module(moduleName);
             Path output = Directories.recreate(initialLayers.initialOutputOf(moduleName));
@@ -122,7 +125,7 @@ public final class ReloadEngine<V> {
                 discovered.order().stream().map(module -> initialLayers.compiledOf(module).model()).toList();
         ObjectGraph objects = resolveInitial(models);
         for (String moduleName : discovered.order())
-            initialLayers.load(moduleName, discovered.dependenciesOf(moduleName));
+            initialLayers.load(moduleName, discovered.dependenciesOf(moduleName), resources.of(moduleName));
         SettingSources settings = versions.current().settings();
         unreadKeys.check(settings, models, Set.of());
         try {
@@ -155,8 +158,8 @@ public final class ReloadEngine<V> {
     /**
      * Applies the differences between the sources and the configuration file on disk and the running application, except
      * edits to modules that do not compile, cannot be parsed, or whose packages are missing, reserved, in a library or
-     * without a common start, or changes nothing. Fails when a file cannot be read, in which case the caller can try again.
-     * Does nothing after the {@link #end} of the application.
+     * without a common start, or changes nothing. Fails when a file cannot be read, or changed since it was read, in which case
+     * the caller can try again. Does nothing after the {@link #end} of the application.
      */
     public void reload() throws IOException {
         if (versions.ended()) return;
@@ -180,6 +183,11 @@ public final class ReloadEngine<V> {
                 log.accept(ABORTED);
             } catch (RejectedSettingsException e) {
                 rejectSettings(e.lines, profile);
+            } catch (ChangedFileException e) {
+                // The next attempt reads every file again.
+                lastRead = ApplicationSources.none();
+                profile.outcome("reload-error");
+                throw e;
             } catch (Throwable e) {
                 if (e instanceof VirtualMachineError fatal && Failures.isFatal(fatal)) throw fatal;
                 reject(e, profile);
@@ -382,7 +390,7 @@ public final class ReloadEngine<V> {
             if (!stage(module, current, candidate, staged, profile)) return Optional.of(module);
             compatible = staged.get(module).fingerprint().equals(current.layers().compiledOf(module).fingerprint());
         }
-        if (compatible && attempt.changedSettings(attempt.models(staged)).isEmpty()
+        if (compatible && changes.resourceFiles().isEmpty() && attempt.changedSettings(attempt.models(staged)).isEmpty()
                 && attempt.changedResources(staged).isEmpty()) {
             unreadKeys.check(attempt.settings(), attempt.models(staged), attempt.held());
             applyTierOne(attempt, changed, staged, profile);
@@ -475,6 +483,8 @@ public final class ReloadEngine<V> {
         Set<String> selected = new HashSet<>(rebuildOrder);
         selected.addAll(changedSettings.modules());
         selected.addAll(candidate.dependentsOf(changedSettings.modules()));
+        selected.addAll(attempt.changes().resourceFiles());
+        selected.addAll(candidate.dependentsOf(attempt.changes().resourceFiles()));
         ResourceChanges changedResources = attempt.changedResources(staged);
         Set<String> forResources = new TreeSet<>(objects.directConsumersOf(changedResources.opened()));
         forResources.addAll(candidate.dependentsOf(forResources));
@@ -484,15 +494,18 @@ public final class ReloadEngine<V> {
         addDirectConsumers(recreated, objects.directDependencies(), candidate);
         // The modules that receive these resources depend on a module of the type arguments, so they are recreated already.
         ResourceChanges resources = changedResources.recreating(recreated, models);
+        ResourceCopies resourceFiles = newResourceCopies();
         boolean committed = false;
         try {
+            resourceFiles.create(recreated, candidate, current.graph(), current.layers());
             for (String module : rebuildOrder) promoted.put(module, promote(staged.get(module), module));
-            ModuleLayers candidateLayers = load(recreated, resources.reused(), current, candidate, promoted);
+            ModuleLayers candidateLayers = load(recreated, resources.reused(), current, candidate, promoted, resourceFiles);
             publish(candidateLayers, objects, attempt, models);
             committed = true;
         } finally {
             if (!committed) {
                 for (CompiledModule module : promoted.values()) deleteFailedOutput(module.output());
+                resourceFiles.created().forEach(this::deleteFailedOutput);
             }
         }
         profile.appliedSince(phase);
@@ -504,7 +517,8 @@ public final class ReloadEngine<V> {
                 + (preserved.isEmpty() ? "" : " (their state survives untouched)")
                 + (attempt.changes().removed().isEmpty() ? "" : ", removed=" + attempt.changes().removed()));
         if (!changedSettings.isEmpty()) log.accept("recreated for changed settings: " + changedSettings);
-        if (!forResources.isEmpty()) log.accept("recreated for replaced resources: " + forResources);
+        if (!attempt.changes().resourceFiles().isEmpty()) log.accept("recreated for changed resource files: " + attempt.changes().resourceFiles());
+        if (!forResources.isEmpty()) log.accept("recreated for replaced kept resources: " + forResources);
         Set<String> added = new TreeSet<>(recreated);
         added.removeAll(selected);
         if (!added.isEmpty()) log.accept("recreated for direct parameters: " + added);
@@ -538,7 +552,8 @@ public final class ReloadEngine<V> {
 
     /** Loads the recreated modules above the preserved ones. Those that were not compiled use their running outputs. */
     private static ModuleLayers load(Set<String> recreated, Set<String> reusedResources, ActiveState<?> current,
-                                     ApplicationGraph candidate, Map<String, CompiledModule> compiled) throws Exception {
+                                     ApplicationGraph candidate, Map<String, CompiledModule> compiled,
+                                     ResourceCopies resourceFiles) throws Exception {
         Set<String> preserved = new HashSet<>(candidate.names());
         preserved.removeAll(recreated);
         ModuleLayers layers = current.layers().retaining(preserved, reusedResources);
@@ -546,7 +561,7 @@ public final class ReloadEngine<V> {
             if (!recreated.contains(module)) continue;
             layers.record(module, compiled.containsKey(module) ? compiled.get(module)
                     : current.layers().compiledOf(module));
-            layers.load(module, candidate.dependenciesOf(module));
+            layers.load(module, candidate.dependenciesOf(module), resourceFiles.of(module));
         }
         return layers;
     }
@@ -565,6 +580,8 @@ public final class ReloadEngine<V> {
             recreated.addAll(candidate.dependentsOf(consumers));
         } while (recreated.size() > previous);
     }
+
+    private ResourceCopies newResourceCopies() { return new ResourceCopies(outputRoot.resolve(".resources")); }
 
     private CompiledModule promote(CompiledModule staged, String module) throws IOException {
         Path output = outputRoot.resolve(".versions").resolve(module + "-" + System.nanoTime());

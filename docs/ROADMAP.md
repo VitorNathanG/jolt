@@ -93,7 +93,6 @@ build command, without copying Jolt's code.
   graph.
 - [ ] Tests that send requests to the routes of an application.
 - [ ] Data files and libraries only for tests, and a `JsonCodec` as a constructor parameter of a test.
-- [ ] Define how files other than sources are packaged and reloaded.
 - [ ] Separate the core, the web component, code generation, and the development
   runtime and agent into clear artifacts.
 - [ ] Document API, SPI, generated-code, and runtime compatibility rules.
@@ -125,11 +124,6 @@ supports the Java that applications need.
 - [ ] Integrate njavac behind that contract, isolated so that its failure cannot
   end the application.
 - [ ] Consider additions to the Java syntax.
-
-## Layout Of Applications
-
-- [ ] Support resources in `src/main/resources`. A module reads its own and those of the modules that it can use.
-  A changed file recreates the module and its dependents, the same path in two modules is an error, and releases and tests contain them.
 
 ## Continuous Work
 

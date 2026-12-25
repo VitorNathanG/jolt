@@ -279,7 +279,7 @@ class DevLoopTest {
         Files.createSymbolicLink(root.resolve("file"), directory.resolve("shared/Mail.java"));
         try (JavaProcess process = start(root)) {
             assertEquals(1, process.status(), process::log);
-            assertTrue(process.log().contains("ignored links to directories: [mail] — a module and its sources must be in directories "
+            assertTrue(process.log().contains("ignored links to directories: [mail] — a module, its sources and its resource files must be in directories "
                     + "themselves"),
                     process::log);
             assertTrue(process.log().contains("initial application compilation failed"), process::log);

@@ -161,6 +161,82 @@ class IncrementalTestsTest {
         assertEquals(List.of("state 1 passed", "greeting 1 passed", "web 1 passed"), application.run().counts());
     }
 
+    /** The module greeting receives the object that reads the file as an interface of state, and does not name the module other. */
+    @Test
+    void changedResourceFileRunsTheTestsOfAllThatUseItsModule() throws Exception {
+        application.module("greeting/Greeter.java", """
+                package greeting;
+                @jolt.api.Service public class Greeter {
+                    private final state.Port port;
+                    public Greeter(state.Port port) { this.port = port; }
+                    public int count() { return port.value(); }
+                }
+                """).module("other/Impl.java", """
+                package other;
+                @jolt.api.Service public class Impl implements state.Port {
+                    public int value() {
+                        try (var content = Impl.class.getResourceAsStream("count.txt")) {
+                            return Integer.parseInt(new String(content.readAllBytes()));
+                        } catch (java.io.IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                    }
+                }
+                """).module("loose/Loose.java", "package loose; class Loose {}")
+                .test("loose/LooseTest.java", """
+                        package loose;
+                        class LooseTest { @Test void unrelatedFileIsMissing() { assertTrue(Loose.class.getResource("/other/count.txt") == null); } }
+                        """)
+                .resource("other", "other/count.txt", "1");
+        assertTrue(application.run().requirePassed().counts().contains("loose 1 passed"));
+
+        application.resource("other", "other/count.txt", "2");
+        TestedApplication.Run run = application.run().requireFailed("  GreeterTest.counts\n    expected 1 but was 2");
+
+        assertEquals(List.of(), run.compilations());
+        assertEquals(List.of("loose 1 unchanged", "state 1 unchanged"),
+                run.counts().stream().filter(line -> !line.contains("failed")).sorted().toList());
+        application.resource("other", "other/count.txt", "1");
+        application.run().requirePassed();
+    }
+
+    /** Otherwise the new content would be stored as the result for the old one. */
+    @Test
+    void resourceFileThatChangesDuringTheRunIsAnError() throws Exception {
+        application.resource("state", "state/text.txt", "old").test("state/StoreTest.java", """
+                package state;
+                class StoreTest {
+                    @Test void hasTheText() throws java.io.IOException {
+                        try (var content = Store.class.getResourceAsStream("text.txt")) { assertEquals("old", new String(content.readAllBytes())); }
+                    }
+                }
+                """);
+        application.onNote = note -> {
+            if (!note.equals("compiled state")) return;
+            try {
+                application.resource("state", "state/text.txt", "new");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+        application.run().requireFailed(ModuleFiles.resource(application.source, "state", "state/text.txt") + " changed after it was read");
+
+        application.onNote = _ -> {};
+        application.resource("state", "state/text.txt", "old");
+        application.run().requirePassed();
+    }
+
+    @Test
+    void caseFileWithTheNameOfAResourceFileIsAnError() throws Exception {
+        application.testFile("web/numbers.json", "[1]").resource("state", "web/numbers.json", "[2]").test("web/PageTest.java", """
+                package web;
+                class PageTest { @Test @JsonCases("numbers.json") void isOne(int number) { assertEquals(1, number); } }
+                """);
+
+        application.run().requireFailed(application.testPath("web/numbers.json") + ": has the name of the resource file "
+                + ModuleFiles.resource(application.source, "state", "web/numbers.json"));
+    }
+
     @Test
     void changedLibraryRunsTheTestsAgain() throws Exception {
         Path neighbor = null;

@@ -12,6 +12,8 @@ import jolt.model.ObjectGraph;
 import jolt.model.WiringException;
 import jolt.source.ApplicationGraph;
 import jolt.source.ApplicationSources;
+import jolt.source.ChangedFileException;
+import jolt.source.ResourceFile;
 import jolt.source.SourceEncodingException;
 import jolt.source.SourceGraph;
 import jolt.source.SourceRoot;
@@ -61,6 +63,8 @@ public final class ReleaseBuild {
     public void build(String sourceRoot, String targetFile) throws BuildException, IOException {
         Path root = existingRoot(sourceRoot);
         Path target = targetFile(Path.of(targetFile).toAbsolutePath());
+        if (SourceRoot.isInResources(root, target))
+            throw new BuildException(List.of("the target would be a resource file of the application: " + target));
         SourceRoot.noteAboutLinks(root).ifPresent(notes);
         Libraries libraries = librariesOf(root);
         ApplicationGraph application = read(root, libraries.packages());
@@ -73,6 +77,8 @@ public final class ReleaseBuild {
             copies.publish();
             new SourceCopies(target, root, notes).publish(sources);
             Files.move(jar, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (ChangedFileException e) {
+            throw new BuildException(List.of(e.getMessage()));
         } finally {
             delete(working);
         }
@@ -100,6 +106,13 @@ public final class ReleaseBuild {
         ReleaseJar content = new ReleaseJar();
         content.addFramework(frameworkJar);
         content.write(target, frameworkAttributes());
+    }
+
+    /** Writes a JAR with only these resource files. Fails if one changed since it was read. */
+    public static void writeResources(List<ResourceFile> files, Path target) throws IOException {
+        ReleaseJar content = new ReleaseJar();
+        content.addResources(files);
+        content.write(target, new LinkedHashMap<>());
     }
 
     private static SequencedMap<Attributes.Name, String> frameworkAttributes() {
@@ -155,6 +168,7 @@ public final class ReleaseBuild {
         List<ModuleModel> models =
                 compile(application, ModuleCompiler.forRelease(framework, copies.files()), working, outputs);
         for (Path output : outputs.values()) content.addModule(output);
+        application.resources().values().forEach(content::addResources);
         Map<String, String> main = ApplicationSource.generate(models, resolve(models));
         Path mainOutput = working.resolve("main");
         List<String> errors = new GeneratedCompiler(framework, copies.files()).compile("release", main, mainOutput, outputs.values());

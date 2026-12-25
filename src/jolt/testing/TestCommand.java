@@ -22,6 +22,7 @@ import jolt.library.LibraryFile;
 import jolt.release.BuildException;
 import jolt.release.ReleaseBuild;
 import jolt.source.ApplicationGraph;
+import jolt.source.ChangedFileException;
 import jolt.source.SourceEncodingException;
 import jolt.source.SourceRoot;
 import jolt.source.TestSources;
@@ -83,6 +84,8 @@ public final class TestCommand {
             requireSelected(build, options.selection());
             if (options.selection().isEmpty() && build.errors().isEmpty()) store.deleteUnused(sources.modules().keySet());
             return run(build, sources, store, options);
+        } catch (ChangedFileException e) {
+            throw new BuildException(List.of(e.getMessage()));
         }
     }
 

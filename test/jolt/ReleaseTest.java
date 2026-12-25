@@ -188,9 +188,10 @@ class ReleaseTest {
             assertEquals("META-INF/MANIFEST.MF", entries.getFirst().getName());
             assertEquals("Manifest-Version: 1.0\r\nMain-Class: jolt.application.Main\r\n\r\n",
                     new String(content.getInputStream(entries.getFirst()).readAllBytes()));
-            List<String> classes = entries.stream().skip(1).map(ZipEntry::getName).toList();
-            assertEquals(classes.stream().sorted().toList(), classes);
-            assertTrue(classes.stream().allMatch(name -> name.endsWith(".class")), classes::toString);
+            List<String> names = entries.stream().skip(1).map(ZipEntry::getName).toList();
+            assertEquals(names.stream().sorted().toList(), names);
+            assertEquals(List.of("com/example/visitors/web/dashboard.html"), names.stream().filter(name -> !name.endsWith(".class")).toList());
+            List<String> classes = names.stream().filter(name -> name.endsWith(".class")).toList();
             assertEquals(PACKAGES_IN_THE_DEMO, classes.stream()
                     .map(name -> name.substring(0, name.lastIndexOf('/'))).collect(Collectors.toSet()));
             assertEquals(List.of("jolt/application/Main.class"),

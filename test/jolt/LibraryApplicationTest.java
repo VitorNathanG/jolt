@@ -118,6 +118,15 @@ class LibraryApplicationTest {
                             this.resources = System.identityHashCode(pool) + " " + System.identityHashCode(named);
                         }
                         @Get("/resources") public HttpResponse<byte[]> resources() { return HttpResponse.text(200, resources); }
+                        @Get("/names") public HttpResponse<byte[]> names() throws Exception {
+                            StringBuilder texts = new StringBuilder();
+                            for (java.net.URL found : java.util.Collections.list(Page.class.getClassLoader().getResources("base/name.txt")))
+                                try (var content = found.openStream()) { texts.append(new String(content.readAllBytes())).append(' '); }
+                            try (var first = Page.class.getResourceAsStream("/base/name.txt");
+                                 var special = Page.class.getResourceAsStream("/state/NAME")) {
+                                return HttpResponse.text(200, texts + new String(first.readAllBytes()) + " " + new String(special.readAllBytes()));
+                            }
+                        }
                         @Get("/") public HttpResponse<byte[]> index() throws Exception {
                             String names = ServiceLoader.load(base.Named.class).stream()
                                     .map(found -> found.type().getSimpleName()).collect(Collectors.joining(","));
@@ -128,7 +137,15 @@ class LibraryApplicationTest {
                                     versions.write(new driver.Version(2, versions.read("{\\"major\\":1}").major()))));
                         }
                     }
-                    """);
+                    """.replace("/state/NAME", "/state/" + nameOutsideOfAscii("größe.txt", "size.txt")));
+
+    /** Java cannot use other letters in the names of files if the locale has only ASCII. */
+    private static String nameOutsideOfAscii(String name, String replacement) {
+        return System.getProperty("sun.jnu.encoding").equals("UTF-8") ? name : replacement;
+    }
+
+    /** The first file is that of the module, which hides those of the libraries. */
+    private static final String NAMES = "module zbase driver module special";
 
     /** What a request for the page returns. */
     private static final String PAGE = "source first second ZFirst,AFirst plugins=1 timeout=7 driver.AcmeDriver"
@@ -146,6 +163,7 @@ class LibraryApplicationTest {
             process.await("sources match the running application");
 
             assertEquals(PAGE, process.get(client, "/"), process::log);
+            assertEquals(NAMES, process.get(client, "/names"), process::log);
 
             String resources = process.get(client, "/resources");
             Path source = ModuleFiles.source(directory.resolve("source"), "web/Page.java");
@@ -164,8 +182,7 @@ class LibraryApplicationTest {
     void releaseUsesItsOwnCopiesOfTheLibraries() throws Exception {
         List<Library> libraries = writeLibraries();
         Files.setPosixFilePermissions(libraries.getFirst().jar(), PosixFilePermissions.fromString("rw-------"));
-        // Java cannot use other letters in the names of files if the locale has only ASCII.
-        String name = System.getProperty("sun.jnu.encoding").equals("UTF-8") ? "my café #1%" : "my app #1%";
+        String name = nameOutsideOfAscii("my café #1%", "my app #1%");
         Path target = directory.resolve("target").resolve(name + ".jar");
         try (JavaProcess build = JavaProcess.start(directory, Map.of(), List.of("-Duser.home=" + directory.resolve("home"), "-cp",
                 JavaProcess.framework().toString(), "jolt.Release", JavaProcess.writeSources(directory, SOURCES).toString(),
@@ -185,6 +202,7 @@ class LibraryApplicationTest {
              HttpClient client = HttpClient.newHttpClient()) {
             process.await("HTTP ready at ");
             assertEquals(PAGE, process.get(client, "/"), process::log);
+            assertEquals(NAMES, process.get(client, "/names"), process::log);
         }
 
         Files.delete(files.getFirst());
@@ -239,13 +257,14 @@ class LibraryApplicationTest {
         }
     }
 
-    /** The names of the providers and of the libraries have opposite orders. */
+    /** The names of the providers and of the libraries have opposite orders. A module has a file with the name of theirs. */
     private List<Library> writeLibraries() throws Exception {
         Path stored = directory.resolve("home/.jolt/libraries");
         Library base = new LibraryBuilder(directory, "zbase")
                 .source("base/Named.java", "package base; public interface Named {}")
                 .source("base/ZFirst.java", "package base; public class ZFirst implements Named {}")
                 .source("base/Source.java", SOURCE)
+                .resource("base/name.txt", "zbase")
                 .resource("META-INF/services/base.Named", "base.ZFirst").install(stored);
         Library driver = new LibraryBuilder(directory, "driver").using(base)
                 .source("driver/Pooled.java", "package driver; public class Pooled extends base.Source {}")
@@ -256,11 +275,14 @@ class LibraryApplicationTest {
                 .source("driver/AcmeDriver.java", DRIVER)
                 .source("driver/Version.java", VERSION)
                 .source("driver/Noisy.java", PLUGIN)
+                .resource("base/name.txt", "driver")
                 .resource("META-INF/services/base.Named", "driver.AFirst")
                 .resource("META-INF/services/java.sql.Driver", "driver.AcmeDriver")
                 .resource("META-INF/services/com.sun.source.util.Plugin", "driver.Noisy").install(stored);
-        Files.createDirectories(directory.resolve("source"));
-        Files.writeString(directory.resolve("source/libraries.txt"), base.line() + "\n" + driver.line() + "\n");
+        Path root = Files.createDirectories(directory.resolve("source"));
+        ModuleFiles.writeResource(root, "state", "base/name.txt", "module");
+        ModuleFiles.writeResource(root, "state", "state/" + nameOutsideOfAscii("größe.txt", "size.txt"), "special");
+        Files.writeString(root.resolve("libraries.txt"), base.line() + "\n" + driver.line() + "\n");
         return List.of(base, driver);
     }
 }

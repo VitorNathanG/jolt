@@ -2,12 +2,19 @@ package jolt.source;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,7 +73,11 @@ class ModuleDiscoveryTest {
         assertEquals(Set.of("state"), sources.modules().keySet());
         assertEquals(List.of("App.java", "audit/Audit.java", "group/part/src/main/java/Part.java", "jobs/src/main/Jobs.java",
                 "jobs/src/main/resources/Template.java", "jobs/src/other/java/Jobs.java", "src/main/java/Main.java",
-                "zoo/Src/main/java/Zoo.java", "zulu/src/main/Java/Zulu.java"), sources.outside());
+                "zoo/Src/main/java/Zoo.java", "zulu/src/main/Java/Zulu.java"), pathsOf(sources.outside()));
+        assertEquals("Java files outside of a module: [App.java, audit/Audit.java, group/part/src/main/java/Part.java, "
+                + "jobs/src/main/Jobs.java, jobs/src/main/resources/Template.java, jobs/src/other/java/Jobs.java, src/main/java/Main.java, "
+                + "zoo/Src/main/java/Zoo.java, zulu/src/main/Java/Zulu.java] — the sources of a module are in <module>/src/main/java",
+                rejectionOf(sources));
     }
 
     @Test
@@ -101,7 +112,130 @@ class ModuleDiscoveryTest {
         ApplicationSources sources = ApplicationSources.read(root);
 
         assertEquals(Set.of("state"), sources.modules().keySet());
-        assertEquals(List.of("group/part/src/test/Part.java", "src/test/Store.java"), sources.outside());
+        assertEquals(List.of("group/part/src/test/Part.java", "src/test/Store.java"), pathsOf(sources.outside()));
+    }
+
+    private static List<String> pathsOf(List<MisplacedFile> files) { return files.stream().map(MisplacedFile::path).toList(); }
+
+    private static String rejectionOf(ApplicationSources sources) {
+        return assertThrows(SourceGraph.RootException.class, sources::requireOnlyModules).getMessage();
+    }
+
+    @Test
+    void resourceFilesHaveTheirPathsAsNames() throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web;");
+        List<String> names = List.of("META-INF/services/state.Store", "META-INF/x/y.SF", "notes.SF", "state/a b%20#1.txt", "state/notes.txt");
+        for (String name : names) resource("state", name, "text of " + name);
+        file("state/src/main/resources/.hidden/notes.txt", "");
+        file("state/src/main/resources/.DS_Store", "");
+        file("state/src/main/resources/" + SourceFile.GENERATED + "/notes.txt", "");
+        file("state/src/main/java/state/beside.txt", "");
+        file("group/part/src/main/resources/notes.txt", "");
+        file("web/src/main/resources", "a file and no directory");
+        file("audit/src/main/Resources/notes.txt", "");
+        file("state/src/main/resources/empty", "");
+        Files.createSymbolicLink(root.resolve("state/src/main/resources/linked.txt"), root.resolve("state/src/main/java/state/beside.txt"));
+
+        ApplicationSources sources = ApplicationSources.read(root);
+
+        assertEquals(List.of(), sources.outside());
+        assertEquals(Set.of("state"), sources.resources().keySet());
+        List<ResourceFile> files = sources.resources().get("state");
+        assertEquals(Stream.concat(names.stream(), Stream.of("empty", "linked.txt")).sorted().toList(), files.stream().map(ResourceFile::name).toList());
+        for (ResourceFile file : files) assertEquals(file.name(), file.relativePath().toString());
+    }
+
+    /** A release has its own manifest and signatures, and the names of such files count without case. */
+    @Test
+    void filesThatNoModuleCanHaveAreRejectedWithTheirReason() throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web;");
+        resource("web", "meta-inf/Manifest.mf", "");
+        List<String> reserved = List.of("META-INF/A.sf", "META-INF/B.RSA", "META-INF/C.dsa", "META-INF/D.EC", "state/Old.CLASS", "state/Store.class");
+        for (String name : reserved) resource("state", name, "");
+        String places = Stream.concat(reserved.stream().map(name -> "state/src/main/resources/" + name),
+                Stream.of("web/src/main/resources/meta-inf/Manifest.mf")).toList().toString();
+        assertEquals("resource files with a reserved name: " + places
+                + " — in a release, the JVM reads files with such names itself", rejectionOf(ApplicationSources.read(root)));
+
+        resource("alone", "notes.txt", "");
+        file("src/main/resources/notes.txt", "");
+        assertEquals("resource files without a module: [alone/src/main/resources/notes.txt, src/main/resources/notes.txt]"
+                + " — a module needs Java files in <module>/src/main/java", rejectionOf(ApplicationSources.read(root)));
+    }
+
+    @Test
+    void oneNameInTwoModulesIsAConflict() throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web;");
+        Path first = resource("state", "notes.txt", "equal");
+        Path second = resource("web", "notes.txt", "equal");
+
+        assertConflict("resource file notes.txt is in more than one module: " + first + ", " + second);
+    }
+
+    /** The time of the change must be long ago, or a second write could have the same one. */
+    @Test
+    void unchangedResourceFilesAreNotReadAgain() throws Exception {
+        write("state/Store.java", "package state;");
+        Path file = resource("state", "notes.txt", "first");
+        ApplicationSources recent = ApplicationSources.none().readAgain(root);
+        assertNotSame(only(recent), only(recent.readAgain(root)));
+        Thread.sleep(1100);
+        ApplicationSources settled = recent.readAgain(root);
+        assertSame(only(settled), only(settled.readAgain(root)));
+
+        FileTime time = Files.getLastModifiedTime(file);
+        Files.writeString(file, "other");
+        Files.setLastModifiedTime(file, time);
+
+        assertNotEquals(only(settled), only(settled.readAgain(root)));
+    }
+
+    @Test
+    void copyHasTheContentThatWasReadOrFails() throws IOException {
+        write("state/Store.java", "package state;");
+        Path file = resource("state", "notes.txt", "read");
+        ResourceFile read = only(ApplicationSources.read(root));
+        ByteArrayOutputStream copy = new ByteArrayOutputStream();
+        read.copyTo(copy);
+        assertEquals("read", copy.toString(StandardCharsets.UTF_8));
+
+        Files.writeString(file, "edit");
+        assertEquals(file + " changed after it was read",
+                assertThrows(ChangedFileException.class, () -> read.copyTo(OutputStream.nullOutputStream())).getMessage());
+        Files.delete(file);
+        assertThrows(ChangedFileException.class, () -> read.copyTo(OutputStream.nullOutputStream()));
+        Files.createDirectory(file);
+        assertThrows(ChangedFileException.class, () -> read.copyTo(OutputStream.nullOutputStream()));
+    }
+
+    private static ResourceFile only(ApplicationSources sources) { return sources.resources().get("state").getFirst(); }
+
+    @Test
+    void differentResourceFilesChangeTheirModuleButAreNoEdit() throws IOException {
+        write("state/Store.java", "package state;");
+        write("web/Web.java", "package web;");
+        Path changed = resource("state", "changed.txt", "a");
+        Path removed = resource("state", "removed.txt", "a");
+        resource("web", "same.txt", "a");
+        ApplicationGraph active = ApplicationGraph.scan(root);
+        Files.writeString(changed, "b");
+        Files.delete(removed);
+        Path added = resource("state", "added.txt", "a");
+        ApplicationGraph candidate = ApplicationGraph.scan(root);
+
+        SourceChanges changes = active.changesTo(candidate);
+
+        assertEquals(new SourceChanges(Set.of(), Set.of(), Set.of("state"), Set.of(changed, removed, added)), changes);
+        assertFalse(changes.isEmpty());
+        assertFalse(candidate.edits("state", active));
+        assertEquals(active.resources(), candidate.withoutEditsTo("state", active).resources());
+    }
+
+    private Path resource(String module, String name, String text) throws IOException {
+        return ModuleFiles.writeResource(root, module, name, text);
     }
 
     @Test
@@ -113,7 +247,8 @@ class ModuleDiscoveryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"linked", "state/src", "state/src/main", "state/src/main/java", "state/src/main/java/state"})
+    @ValueSource(strings = {"linked", "state/src", "state/src/main", "state/src/main/java", "state/src/main/java/state",
+            "state/src/main/resources", "state/src/main/resources/state"})
     void linkInPlaceOfADirectoryWithSourcesIsNotFollowed(String place) throws IOException {
         Path elsewhere = Files.createDirectory(root.resolve(".elsewhere"));
         file(".elsewhere/src/main/java/state/Store.java", "package state;");
@@ -122,7 +257,7 @@ class ModuleDiscoveryTest {
         Files.createSymbolicLink(link, elsewhere);
 
         assertEquals(ApplicationSources.none(), ApplicationSources.read(root));
-        assertEquals("ignored links to directories: [" + place + "] — a module and its sources must be in directories themselves",
+        assertEquals("ignored links to directories: [" + place + "] — a module, its sources and its resource files must be in directories themselves",
                 SourceRoot.noteAboutLinks(root).orElseThrow());
     }
 
@@ -604,7 +739,7 @@ class ModuleDiscoveryTest {
     }
 
     private void assertStateChanged(ApplicationGraph active, Path... files) throws IOException {
-        assertEquals(new SourceChanges(Set.of("state"), Set.of(), Set.of(files)),
+        assertEquals(new SourceChanges(Set.of("state"), Set.of(), Set.of(), Set.of(files)),
                 active.changesTo(ApplicationGraph.scan(root)));
     }
 

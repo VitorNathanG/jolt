@@ -17,6 +17,17 @@ public final class ModuleFiles {
 
     public static Path test(Path root, String file) { return in(root, file, file.endsWith(".java") ? "test/java" : "test/resources"); }
 
+    /** The name is that for lookups. */
+    public static Path resource(Path root, String module, String name) {
+        return root.resolve(module).resolve("src/main/resources").resolve(name);
+    }
+
+    public static Path writeResource(Path root, String module, String name, String text) throws IOException {
+        Path path = resource(root, module, name);
+        Files.createDirectories(path.getParent());
+        return Files.writeString(path, text);
+    }
+
     /** Creates the directories of a source and returns the file. */
     public static Path write(Path root, String file, String text) throws IOException {
         Path path = source(root, file);

@@ -30,7 +30,7 @@ class ClassRedefinerTest {
         active = new ModuleLayers(directory);
         for (String module : MODULES) {
             active.record(module, compile(module, "return 1;"));
-            active.load(module, dependenciesOf(module));
+            active.load(module, dependenciesOf(module), java.util.Map.of());
         }
         active.seal();
     }

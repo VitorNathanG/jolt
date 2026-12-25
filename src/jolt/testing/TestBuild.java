@@ -35,6 +35,7 @@ import jolt.model.WiringException;
 import jolt.release.BuildException;
 import jolt.release.ReleaseBuild;
 import jolt.source.ApplicationGraph;
+import jolt.source.ResourceFile;
 import jolt.source.SourceFile;
 import jolt.source.SourceModule;
 import jolt.source.TestSources;
@@ -50,6 +51,7 @@ final class TestBuild {
     private static final String DATA = "data";
     private static final String FINGERPRINT = "fingerprint";
     private static final String FRAMEWORK = "framework.jar";
+    private static final String RESOURCES = "resources.jar";
 
     /** A test that does not run, and why. */
     record DisabledTest(String type, String method, String name, String reason) {
@@ -60,7 +62,7 @@ final class TestBuild {
      * The tests of a module that can run. The key covers everything that decides their results. Selected are all tests of the
      * module, or only some.
      */
-    record Prepared(String module, String key, boolean needEveryRun, List<Path> classPath, List<RunnerSource.Expected> tests,
+    record Prepared(String module, String key, boolean needEveryRun, Path runners, List<Path> classPath, List<RunnerSource.Expected> tests,
                     List<DisabledTest> disabled) {}
 
     /** The main class, the modules in their order, and the errors of the others. */
@@ -89,6 +91,8 @@ final class TestBuild {
     private final String environment;
     private final Map<String, Compiled> modules = new LinkedHashMap<>();
     private final Map<String, RunnerSource.Factory> factories = new HashMap<>();
+    /** The JARs with the resource files of modules, each of which is read completely when it is asked for. */
+    private final Map<String, OutputStore.Output> resourceJars = new HashMap<>();
     private final TestCompiler compiler;
     private final GeneratedCompiler generatedCompiler;
     private final TestWiring wiring;
@@ -140,7 +144,7 @@ final class TestBuild {
                 if (packageErrors.containsKey(module)) throw new ModuleException(packageErrors.get(module));
                 Prepared tests = prepare(module, selection.in(module));
                 prepared.add(tests);
-                moduleClasses.put(module, tests.classPath().getFirst());
+                moduleClasses.put(module, tests.runners());
             } catch (ModuleException e) {
                 errors.put(module, e.errors);
             }
@@ -294,9 +298,17 @@ final class TestBuild {
         for (String name : created) needed.addAll(with(name, application.dependenciesOf(name)));
         OutputStore.Output runnerOutput = compileRunners(module, runners, found, compiled, needed);
 
-        List<Path> classPath = new ArrayList<>(List.of(runnerOutput.resolve(CLASSES), runnerOutput.resolve(DATA),
-                compiled.resolve(CLASSES)));
+        rejectNamesOfResources(module, caseFiles, needed);
         Key run = new Key("run").add(environment).add(runnerOutput.digest()).add(compiled.digest());
+        // A directory on a file system that ignores case would find names that differ from those in the JARs.
+        List<Path> classPath = new ArrayList<>();
+        for (String name : needed) {
+            if (application.resourcesOf(name).isEmpty()) continue;
+            OutputStore.Output resources = storeResources(name);
+            classPath.add(resources.resolve(RESOURCES));
+            run.add("resources").add(name).add(resources.digest());
+        }
+        classPath.addAll(List.of(runnerOutput.resolve(CLASSES), runnerOutput.resolve(DATA), compiled.resolve(CLASSES)));
         for (String name : needed) {
             Compiled used = modules.get(name);
             classPath.addAll(List.of(used.classes(), used.generated()));
@@ -305,8 +317,31 @@ final class TestBuild {
         classPath.addAll(libraries.jars());
         classPath.add(frameworkJar);
         sources.settings().ifPresentOrElse(settings -> run.add("settings").add(settings), () -> run.add("no settings"));
-        return new Prepared(module, run.value(), found.needEveryRun(), classPath,
+        return new Prepared(module, run.value(), found.needEveryRun(), runnerOutput.resolve(CLASSES), classPath,
                 expected.stream().filter(test -> selection.has(test.type(), test.method())).toList(), disabled(found.tests(), selection));
+    }
+
+    /** The class path has one file with each name. */
+    private void rejectNamesOfResources(String module, Map<Path, String> caseFiles, Set<String> needed) throws ModuleException {
+        List<String> errors = new ArrayList<>();
+        for (String name : needed)
+            for (ResourceFile resource : application.resourcesOf(name))
+                caseFiles.forEach((file, caseName) -> {
+                    if (caseName.equals(resource.name())) errors.add(file + ": has the name of the resource file " + resource.path());
+                });
+        if (!errors.isEmpty()) throw new ModuleException(errors);
+    }
+
+    /** The content in the output is that of the key, also if a file changed since it was read. */
+    private OutputStore.Output storeResources(String module) throws IOException {
+        OutputStore.Output known = resourceJars.get(module);
+        if (known != null) return known;
+        Key key = new Key("resources");
+        for (ResourceFile file : application.resourcesOf(module)) key.add(file.name()).add(file.digest());
+        OutputStore.Output stored = store.available(module + "/resources", key.value(),
+                directory -> ReleaseBuild.writeResources(application.resourcesOf(module), directory.resolve(RESOURCES)));
+        resourceJars.put(module, stored);
+        return stored;
     }
 
     private static Set<String> with(String name, Collection<String> others) {

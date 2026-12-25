@@ -224,7 +224,7 @@ class KeptReloadTest extends EngineTest {
 
         assertNotSame(resource, resource());
         assertResources("", "pool.Resources#stream", "");
-        assertTrue(log.contains("recreated for replaced resources: [app, user]"), log::toString);
+        assertTrue(log.contains("recreated for replaced kept resources: [app, user]"), log::toString);
     }
 
     @ParameterizedTest
@@ -370,7 +370,7 @@ class KeptReloadTest extends EngineTest {
                 """);
         reload("tier-2");
         assertResources("two.First#first", "one.One#text, two.Second#second", "");
-        assertTrue(log.contains("recreated for replaced resources: [direct]"), log::toString);
+        assertTrue(log.contains("recreated for replaced kept resources: [direct]"), log::toString);
         assertEquals(elements, List.copyOf(list));
         assertSame(reference, suppliedBy("single.User"));
         assertEquals("two", reference.toString());

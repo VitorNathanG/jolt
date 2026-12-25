@@ -165,8 +165,8 @@ public final class DashboardController {
 The controller also maps `POST`, `PUT`, `PATCH`, and `DELETE /api/echo` plus a
 repeatable `POST /api/echo-alias`. These routes exercise typed input, parameterized output, content
 negotiation, and request-body reuse. Generated code converts their types and `Greeting`.
-The root response embeds the HTML, CSS, and JavaScript dashboard so the PoC
-needs no static-resource subsystem or frontend build.
+The root response is `dashboard.html`, a resource file of the module with HTML, CSS, and JavaScript, so the PoC
+needs no frontend build.
 
 The browser schedules `/api/stats` again 1 ms after each response completes.
 Browsers can clamp that timer, but one serialized promise chain prevents polling
@@ -652,7 +652,12 @@ or `400` without invoking the controller when conversion cannot proceed.
 [`SourceGraph.java`](../src/jolt/source/SourceGraph.java) owns
 all graph algorithms. [`SourceTree`](../src/jolt/source/SourceTree.java) finds the files: a directory in the source root is a module if it
 has Java files in `src/main/java`, any other Java file is outside of a module, and hidden files, generated source and `src/test` are left
-out. `SourceWatcher` uses the same search, so it signals exactly for the files that a reload reads or rejects.
+out. All other regular files in its `src/main/resources` are resource files. `SourceWatcher` uses the same search, so it signals exactly for the
+files that a reload reads or rejects.
+
+A [`ResourceFile`](../src/jolt/source/ResourceFile.java) has the name for lookups, which comes from the names in the directories, and a digest of the content instead of the
+content. A file is read again only if its size, its modification time or its change time differs, or if it changed less than a second before it was
+read. `ApplicationSources.graph` rejects a name in two modules, because a release has one file with each name.
 
 A module owns the packages that its sources declare, and its main package, which contains the generated bootstrap. This is the
 longest package that is equal to or above all others of the module. `SourceModule` has it, derived once from the
@@ -714,8 +719,8 @@ module. `dependentsOf` computes the upward affected set for Tier 2, to which
 `ReloadEngine` adds the modules that use a recreated object or a newly opened resource
 directly, and their dependents.
 
-`changesTo` compares two graphs by module name, imports, and the path and text of
-every source file. Added modules count as changed. An importer of a removed module
+`changesTo` compares two graphs by module name, imports, the path and text of
+every source file, and the resource files, which are reported apart because they need no compilation. Added modules count as changed. An importer of a removed module
 loses that import, so it counts as changed too, and the dependents of the changed
 modules cover everything that must be compiled again. A parameter for a single
 implementation that loses it is found later, when `ObjectGraph` resolves the
@@ -769,6 +774,8 @@ source module. Its resolution policy is:
 2. Classes in the packages of its transitive dependencies delegate to the
    corresponding module loader.
 3. Classes of the framework, the JDK and libraries delegate to the parent system loader.
+4. Resource files are found by their exact names in a map: those of its own module, then those of its transitive dependencies, then those of the
+   parent. Loaders of dependencies are not asked for other files, so none of the parent is found twice.
 
 Each loader defines its classes in its unnamed module. The compiled declaration is
 never loaded, so exports are enforced only by the compiler.
@@ -830,7 +837,7 @@ complete, so a client that stalls does not delay the stop.
 
 ## 10. Change detection
 
-[`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans Java file metadata
+[`SourceWatcher`](../src/jolt/source/SourceWatcher.java) scans the metadata of Java and resource files
 every 5 ms, and that of the configuration file and of `libraries.txt`, which can be absent. A stamp contains the size, the modification time, and the change
 time, which programs cannot set. When the current map differs from the last
 accepted snapshot, it signals a reload.
@@ -849,7 +856,9 @@ the experiment.
 
 Some programs save by removing or emptying a file before writing it again. A path
 that vanished, or that is empty and new or changed, therefore holds every signal
-until it has content again or has stayed so for 100 ms. Each path has its own
+until it has content again or has stayed so for 100 ms. Others write a temporary file and move it over the original. A new path in
+`src/main/resources` therefore holds every signal in the same way, until it is gone or has existed for 100 ms, because every name can be one of a resource
+file there. Each path has its own
 wait. Other edits wait with it, because a reload reads the whole tree.
 
 A failure to list or read sources, or any unexpected error, keeps the accepted
@@ -862,7 +871,8 @@ application, which may never finish after such an error.
 `SourceRoot` resolves links in the source root once, at startup.
 
 Every poll lists all directories in the root that are not hidden, except those with tests. On one Mac, this took 0.8 ms for the demo and
-55 ms with 10,000 other files in 500 directories. Larger projects would require a native recursive watcher or incremental index.
+55 ms with 10,000 other files in 500 directories. With 10,000 small resource files and 100 MB in ten large ones, it took 180 ms, a reload of a method
+in another module 300 ms, and one for a changed resource file 340 ms. Larger projects would require a native recursive watcher or incremental index.
 
 ## 11. Change classification
 
@@ -874,7 +884,7 @@ module declaration, taken after removing the
 parts that can change while existing objects and compiled importers stay valid.
 
 - If the fingerprints of all changed modules are equal, they use Tier 1 together, unless a kept resource must be
-  opened again (section 11.3).
+  opened again (section 11.3), or a resource file or a setting changed.
 - The first different fingerprint selects Tier 2 for all changed modules and their
   dependents. The remaining ones are compiled against the staged outputs.
 
@@ -959,12 +969,12 @@ For any other change:
 3. If a compilation fails, hold the module back or abort without mutation.
 4. Resolve all dependencies from the models of the staged and the preserved modules. An
    error rejects the reload.
-5. Add the modules with changed settings and their transitive dependents. Decide which resources are
+5. Add the modules with changed settings or resource files and their transitive dependents. Decide which resources are
    reused, and add the modules that receive one of the others by its class or directly, with their transitive
    dependents. Then add every module with a direct parameter whose implementation, except a resource, belongs to a recreated
    module, and its transitive dependents, until none is missing. Last, open the resources again whose type
    arguments name a class of a recreated module (section 11.3).
-6. Move staged outputs to unique versioned output directories.
+6. Copy the changed resource files of recreated modules, and move staged outputs to unique versioned output directories.
 7. Copy preserved loaders, instances, reused resources, fingerprints, models, and outputs into a
    candidate snapshot, then create candidate loaders and collect the generated
    declarations, bottom-up.
@@ -977,7 +987,14 @@ For any other change:
 A greeting API edit affects `[greeting, web]` while preserving `[state]`. A
 state API edit affects `[state, greeting, web]` and resets the in-memory state.
 
-The modules added for settings, resources and direct parameters are not compiled. The candidate contains
+[`ResourceCopies`](../src/jolt/reload/ResourceCopies.java) gives a module with changed resource files a new complete directory below `.resources` in the output.
+Files and whole directories that are equal to those of the running version are linked to its copies, so relative addresses inside of a module
+work, and the cost depends on the files beside a change and not on all. The digest is computed again while a file is copied. If it
+differs, or the file is gone, the reload publishes nothing and fails like one that cannot read a source, so the watcher repeats it. A version therefore never has a
+mixture of files that were not read together, and later edits do not reach running requests. The start copies the files before the
+first compilation, because that takes the longest time.
+
+The modules added for settings, resource files, kept resources and direct parameters are not compiled. The candidate contains
 their running sources and those of their dependencies, so new loaders read their
 running outputs. The graph of the candidate decides which modules are added, because an
 edit can move an implementation to another module. All are known before the first loader
@@ -1018,14 +1035,14 @@ An error in the format of the configuration file ends a reload before the source
 is found when the records of the candidate are created. In both cases the running version keeps its
 snapshot, so the change stays pending.
 
-Java files outside of a module, graph cycles, packages with several owners and
+Java files outside of a module, forbidden resource files, graph cycles, packages and names of resource files with several owners and
 sources that are not valid UTF-8 are detected before Jolt adopts the new graph. A cycle or a second owner can also appear
 when an edited module is held back. Compilation errors in modules that were not edited, including those that
 still import a deleted one, and errors in the dependencies between objects occur against
 staging directories. Class loading, constructor, generated bootstrap, route, and
 output-promotion failures occur against a separate candidate. A stack overflow in
 application code counts as such a failure. In each case the active snapshot keeps serving.
-The objects of a failed candidate are closed and its output versions deleted.
+The objects of a failed candidate are closed, and its output versions and copies of resource files deleted.
 
 Application constructors can still cause arbitrary external side effects or
 mutate preserved objects. Jolt can make publication transactional,
@@ -1144,7 +1161,8 @@ of any other package is an error in the source. After an error, the modules that
 depend on a failed one are still compiled.
 
 [`ReleaseJar`](../src/jolt/release/ReleaseJar.java) sorts the entries and gives them one
-fixed local time, so equal content gives equal bytes. It leaves out `module-info.class`,
+fixed local time, so equal content gives equal bytes. Resource files are streamed into it, and one that no longer has the content that was read ends the
+build. A file with a name that the JVM reads itself, such as the manifest, a signature or a class, is rejected with the sources. The writer leaves out `module-info.class`,
 which has no meaning on a class path.
 
 The build works in a new directory beside the target and moves the finished JAR over the
@@ -1223,7 +1241,8 @@ that the elements of a list of cases fit the parameter of the test.
 | Classes of a module | Its sources, and the fingerprints of all modules below it |
 | Test classes of a module | Their sources, and the fingerprints of the module and all others that they use |
 | Generated source of a module | Its text, the classes of the tests, the JSON files, and the fingerprints of the module, the modules that the tests use, and those whose objects are created |
-| Pass of a module | The bytes of all classes of the application and the tests that the process can load, the test settings and the JSON files |
+| Resource files of a module, as a JAR | Their names and content |
+| Pass of a module | The bytes of all classes of the application and the tests that the process can load, their resource files, the test settings and the JSON files |
 
 Every key also covers the libraries, the JDK, and the content of the JAR of Jolt. The `ModuleFingerprint` is the one of reloads,
 so a change in the body of a method does not compile the modules above, but runs their tests.
@@ -1232,6 +1251,9 @@ The class path of a test process has only what the key of its pass covers, and t
 on. A dependency that Jolt missed therefore fails with a missing class, instead of hiding that a result is old. The JARs of the
 libraries and of Jolt are stored copies too, each alone in its directory. Another program can replace the originals during a run,
 and the manifest of a library can name a file beside it.
+
+The resource files are in JARs, whose names are exact on every file system. They are the first entries of the class path, before all directories, in which a file system that
+ignores case would find other names.
 
 An output is written in a staging directory and moved to its place when it is complete, with digests of its files. A
 missing or damaged one is computed again. A lock lets a second command wait, which reads the sources only
@@ -1330,6 +1352,7 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `CompiledClasses` | Names and files of compiled classes, and classes without a file of their name |
 | `ModuleDeclarations` | Java module declarations of modules whose sources contain none |
 | `ModuleFingerprint` / `ClassRedefiner` | Change classification and Tier 1 activation |
+| `ResourceCopies` | The resource files that the modules of a candidate read |
 | `ResourceChanges` / `SourceContent` | Which resources a reload keeps, and the comparison of what was compiled from one source file |
 | `ModuleLayers` | Active loaders, compiled modules, and generated bootstrap linking |
 | `HttpHost` / `ListenerSettings` | Stable HTTP transport and value adaptation, and its address and port |
@@ -1341,14 +1364,15 @@ reference between them. `jdeps` cannot see the links that are strings:
 | `LibraryRepository` | Download of a missing library |
 | `SourceWatcher` | Low-latency signal that the metadata of sources, the configuration file or the list of libraries changed |
 | `SourceRoot` | Validation of the source root, and links in it that are not followed |
-| `SourceTree` | Places of the sources of each module, and of Java files outside of one |
+| `SourceTree` / `MisplacedFile` | Places of the sources and resource files of each module, and files that no module can have |
+| `ResourceFile` / `FileStamp` | Name and digest of a resource file, and when it is read again |
 | `ApplicationGraph` / `SourceChanges` | One validated, immutable module-graph snapshot, and the differences between two |
-| `ApplicationSources` | Sources before their graph is known, the errors of single modules in them, and Java files outside of a module |
+| `ApplicationSources` | Sources before their graph is known, the resource files, the errors of single modules, and files that no module can have |
 | `SourceGraph` / `SourceModule` / `SourceFile` | Text and main package of the sources, cycle detection, dependency closures |
 | `SourceNames` / `SourceParser` / `CompilerFiles` | Names in one source, the tasks of the compiler's parser, and files for the compiler without its extensions |
 | `DeclarationPlaces` | Positions of compiled declarations in the sources of a module |
 | `PackageOwners` / `ReservedPackages` | Unique owner of each package, owners of names, reserved packages |
-| `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation |
+| `ModuleLoader` | Enforce the module graph, but not exports, through classloader delegation, and find resource files |
 | `RuntimeApplication` | Creation and ownership of the objects |
 | `Router` / `RequestValues` / `NegotiatedBodies` / `RequestFailure` | Route lookup and dispatch, conversion of values and typed bodies, and answers to mistakes in them |
 | `ModuleModel` / `ObjectModel` / `Dependency` / `Position` | Objects of a module, what they need, where the source says so, and the names of the generated class and its methods |
@@ -1386,7 +1410,7 @@ those mechanisms itself.
 
 The development loop depends on these invariants:
 
-1. The imports and requirements between modules form a DAG, and each package has one
+1. The imports and requirements between modules form a DAG, and each package and each name of a resource file has one
    owner.
 2. A module compiles against only stable APIs, libraries and lower dependencies.
 3. Loader delegation mirrors the compile graph.
@@ -1399,7 +1423,7 @@ The development loop depends on these invariants:
    Jolt gave to a preserved object. Only elements that left a list keep their last
    implementation.
 8. Failed staging never mutates active code.
-9. Each request uses the router, objects, references and lists of one version. The previous version
+9. Each request uses the router, objects, references, lists and resource files of one version. The previous version
    keeps the values of all references and lists of preserved objects before any of them changes, and
    the snapshot is published after all changes. Tier 1 keeps the version.
 10. The current version, its container and its loaders refer to nothing that only an earlier version uses, unless the
@@ -1479,8 +1503,10 @@ Change detection and reloads have these limits:
   way.
 - A source that stays empty for 100 ms is applied as an empty one, so its objects and routes are missing until it is
   written. If no source of the module declares a package any more, the module keeps its running version instead.
-- Paths that vanish one after another, less than 100 ms apart, postpone reloads
+- Paths that vanish, or new resource files that appear, one after another, less than 100 ms apart, postpone reloads
   until they stop.
+- An edit of a method that is detected together with a changed resource file recreates its module, which loses its state.
+- Each version of a changed resource file stays in the output directory until the next start.
 - Files created and removed between two polls, and writes that keep the size
   within one tick of the file system clock, may be missed until another change. Such
   a file can also cause a rejection that is not tried again until then.

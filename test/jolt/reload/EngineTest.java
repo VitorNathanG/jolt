@@ -19,6 +19,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -42,6 +43,8 @@ abstract class EngineTest {
     @TempDir
     private Path directory;
     final List<String> log = new CopyOnWriteArrayList<>();
+    /** Runs after each line of the log. */
+    Consumer<String> onLog = _ -> {};
     /** The settings that reloads published. */
     final List<SettingSources> published = new ArrayList<>();
     ReloadEngine<Router> engine;
@@ -72,7 +75,10 @@ abstract class EngineTest {
                                           Libraries libraries, Duration closingLimit) throws URISyntaxException {
         Path framework = Path.of(ReloadEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new ReloadEngine<>(directory.resolve("source"), directory.resolve("out"), directory.resolve("staging"),
-                framework, libraries, settings, closingLimit, component, published::add, log::add);
+                framework, libraries, settings, closingLimit, component, published::add, line -> {
+                    log.add(line);
+                    onLog.accept(line);
+                });
     }
 
     Path settingsFile() { return directory.resolve("application.properties"); }
@@ -81,6 +87,12 @@ abstract class EngineTest {
 
     void write(String file, String text) throws IOException {
         ModuleFiles.write(directory.resolve("source"), file, text);
+    }
+
+    Path resource(String module, String name) { return ModuleFiles.resource(directory.resolve("source"), module, name); }
+
+    void writeResource(String module, String name, String text) throws IOException {
+        ModuleFiles.writeResource(directory.resolve("source"), module, name, text);
     }
 
     void delete(String file) throws IOException { Files.delete(source(file)); }

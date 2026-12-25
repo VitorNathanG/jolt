@@ -135,7 +135,7 @@ final class OutputStore implements AutoCloseable {
         SortedMap<String, String> digests = new TreeMap<>();
         try (Stream<Path> files = Files.walk(content)) {
             for (Path file : files.filter(Files::isRegularFile).toList())
-                digests.put(content.relativize(file).toString(), Key.of(Files.readAllBytes(file)));
+                digests.put(content.relativize(file).toString(), Key.of(file));
         }
         return digests.entrySet().stream().map(entry -> entry.getValue() + " " + entry.getKey() + "\n")
                 .collect(Collectors.joining());

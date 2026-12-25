@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import jolt.library.Libraries;
 import jolt.library.LibraryBuilder;
@@ -48,6 +49,8 @@ final class TestedApplication {
     }
 
     final Path source;
+    /** Runs after each note. */
+    Consumer<String> onNote = _ -> {};
     private final Path directory;
     private final Path trace;
     private Path framework = framework();
@@ -86,6 +89,10 @@ final class TestedApplication {
     }
 
     TestedApplication testFile(String file, String text) throws IOException { return write(testPath(file), text); }
+
+    TestedApplication resource(String module, String name, String text) throws IOException {
+        return write(ModuleFiles.resource(source, module, name), text);
+    }
 
     /** Writes to the path from the source root. */
     TestedApplication file(String path, String text) throws IOException { return write(source.resolve(path), text); }
@@ -131,7 +138,10 @@ final class TestedApplication {
         List<String> report = new ArrayList<>();
         List<String> notes = new CopyOnWriteArrayList<>();
         try {
-            boolean passed = new TestCommand(framework, state, libraries, report::add, notes::add).run(source.toString(),
+            boolean passed = new TestCommand(framework, state, libraries, report::add, note -> {
+                notes.add(note);
+                onNote.accept(note);
+            }).run(source.toString(),
                     new TestOptions(options.all(), options.jobs(), options.silence(), new Selection(List.of(names))));
             return new Run(passed, List.copyOf(report), List.copyOf(notes));
         } catch (BuildException e) {
@@ -146,7 +156,7 @@ final class TestedApplication {
     Run startMain(String... names) throws IOException, InterruptedException {
         List<String> classPath = new ArrayList<>(List.of(framework.toString()));
         try (Stream<Path> files = Files.walk(state)) {
-            files.filter(file -> List.of("classes", "generated", "codecs", "data").contains(file.getFileName().toString()))
+            files.filter(file -> List.of("classes", "generated", "codecs", "data", "resources.jar").contains(file.getFileName().toString()))
                     .map(Path::toString).forEach(classPath::add);
         }
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",

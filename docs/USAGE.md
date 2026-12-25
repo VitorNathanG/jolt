@@ -65,6 +65,8 @@ application-source/
   greeting/
     src/main/java/com/example/visitors/greeting/
       GreetingService.java
+    src/main/resources/com/example/visitors/greeting/
+      words.txt
     src/test/java/com/example/visitors/greeting/
       GreetingServiceTest.java
     src/test/resources/com/example/visitors/greeting/
@@ -83,9 +85,10 @@ An application has one source root:
   [command for tests](#test-an-application).
 - Files and directories whose name starts with a dot are ignored, and so are directories with the name
   `jolt-generated-source`, which Jolt uses for its own source.
-- Files in `src/main/resources`, and other files beside the sources, have no effect. An application cannot read them as resources yet.
+- Files in `src/main/resources` of a module are its [resource files](#resource-files). Other files beside the
+  sources, such as in `src/main/java`, have no effect.
 - Links to directories are not followed at any depth. At the start, the log names
-  those in places where sources can be.
+  those in places where sources or resource files can be.
 - During development, Jolt lists every directory in the root that is not hidden, except `src/test` of the modules, every 5 ms. Keep large directories
   and those of other tools outside, and start Jolt in another directory, because its output is in `work`.
 - An empty root is valid. The log says that there are no modules, and the first one
@@ -161,6 +164,38 @@ implement an interface of the exported package and be injected into other module
 Modules with and without a declaration can depend on each other. One without can
 use every JDK module of the running process and every module that it reaches
 through its imports and qualified names, as far as those export their packages.
+
+### Resource files
+
+A module reads the files in its `src/main/resources` at run time, and those of the modules on which it depends:
+
+```java
+try (InputStream words = GreetingService.class.getResourceAsStream("words.txt")) { ... }
+```
+
+As usual in Java, the name is relative to the package of the class, so this file is
+`src/main/resources/com/example/visitors/greeting/words.txt`. A name that starts with a slash begins at `src/main/resources`.
+
+- The name of a file, with its path, can exist in only one module. Put files in directories with the name of the package.
+- Resource files create no dependency between modules. A module that only reads a file of another one needs `import module` in one of its sources, or
+  `requires` in its `module-info.java` if it has one.
+- Names distinguish upper and lower case on every file system. Hidden files are ignored, so a directory such as `.well-known` is not
+  available either.
+- These files are errors: Java sources, names that end with `.class`, the file `META-INF/MANIFEST.MF`, signatures of a JAR directly in
+  `META-INF`, names that are not valid UTF-8, files of a directory in the root without Java sources in `src/main/java`, and files in
+  `src/main/resources` directly in the root.
+- A changed, new or deleted file [recreates its module](#reload-behavior) and those that depend on it. A running request
+  keeps the files of its version. A kept resource stays open, also if its method read the file, and so do entries of a
+  [cache](#caches) that were computed from it. To read it again, change the compiled code of the source file with the `@Kept` method, or restart Jolt.
+- `getResource` returns an address that begins with `file:` during development and with `jar:` in a release and in tests, so read the
+  stream instead of making a path from it.
+- A directory cannot be listed. A library that searches one on the class path, for example for migrations of a database, finds nothing, also with the
+  loader of the application. Give it a list of names or a directory of the file system.
+- A library finds the files during development only if it receives a class, a loader, a stream or the content. In a release and in tests it also finds
+  them by itself, so a library that searches its own configuration, such as `logback.xml`, uses its defaults during development. Give it the path in
+  the system property that it has for this. The difference includes `ServiceLoader`, so do not rely on files in `META-INF/services` of a module.
+- If a library has a file with the same name, the one of the module comes first. The files of the JDK come before it in a release and in tests, but
+  after it during development.
 
 ## Services
 
@@ -408,6 +443,8 @@ public final class Weather {
   keep the old classes in memory, so it is rejected. A generic type needs type
   arguments that are not wildcards, and the main package of the module must have access to them.
 - The parameters are [configuration records](#configuration) of the own module or one below it.
+- The object must not get a class, the loader or the address of a [resource file](#resource-files) of the application, because it would keep a replaced version in use.
+  Give it a stream or the content.
 - The method can declare any exception. If it throws or returns null, the application does not start, or the reload
   is rejected and the running resource stays in use.
 - The class can be a class, record, enum or interface. It and those around it must be public or, in the
@@ -1093,7 +1130,7 @@ Jolt chooses the smallest safe reload for each source change.
   one of their objects through `@Direct`, and the modules that depend on those.
   The in-memory state of all of them is lost.
 - Edits to several modules detected together update the existing classes only if
-  every edit allows it. Otherwise the previous rule applies to all edited modules.
+  every edit allows it, and no resource file or setting changed with them. Otherwise the previous rule applies to all edited modules.
 - Some method-body edits also rebuild the module, because the JVM cannot apply
   them to existing classes or would not rerun the initialization they need. For
   example: adding or removing a lambda or anonymous class, changing which
@@ -1103,6 +1140,8 @@ Jolt chooses the smallest safe reload for each source change.
   the same, for example another order of two routes.
 - An edit of a source file with a [kept resource](#kept-resources) always rebuilds the module if it changes the
   compiled code of the file. The same applies to its records and their enums.
+- A changed, new or deleted [resource file](#resource-files) recreates its module, those that depend on it, and those that use one of their
+  objects through `@Direct`. Nothing is compiled for it. If the module has an edit that does not compile, it also keeps its running files.
 - State in unaffected lower modules remains alive. Kept resources stay the same objects also when their module is
   rebuilt, except [caches](#caches) whose type names a class of a rebuilt module.
 - Deleting a module that no other module uses removes it, and its
@@ -1120,12 +1159,13 @@ Jolt chooses the smallest safe reload for each source change.
   module, so their errors can appear when the last error of the compiler is fixed.
 - A compilation error in a module that you did not edit rejects the reload, for
   example when an edited API breaks a module that uses it. So does a dependency
-  cycle, a package in more than one module, a Java file outside of a module, a
+  cycle, a package or a name of a resource file in more than one module, a Java file outside of a module, a forbidden resource file, a
   missing or ambiguous dependency between objects of different modules, an invalid
   setting, a mistake in the format of the configuration file, or a failure while the new
   application starts. Every edit then waits for the fix.
 - A package can move to another module in one edit. If only its old module does
-  not compile, both modules have the package, and the reload is rejected.
+  not compile, both modules have the package, and the reload is rejected. The same applies to a resource file.
+  If only its new module does not compile, no module has the file until it does.
 - When you rename a module that no other module uses and its new version does
   not compile, the old one is still removed. Its routes return `404 Not Found`
   until the new version compiles. If the old one had the only implementation for a
@@ -1135,7 +1175,7 @@ Jolt chooses the smallest safe reload for each source change.
 - Saving a file without changing its content reloads nothing.
 
 When a file vanishes or becomes empty, Jolt waits up to 100 ms for new content,
-because some editors save that way. Other edits made meanwhile wait with it. An
+because some editors save that way. A new resource file also waits 100 ms, because it can be a temporary one. Other edits made meanwhile wait with it. An
 operation over many files, such as a branch switch, can be applied in parts, and
 a module may lose its state on the way.
 
@@ -1391,7 +1431,7 @@ and one teardown, and each is reported on its own. `@Limit` counts for all of th
 ### What runs again
 
 The tests of a module run or are skipped together. They are skipped if all of them passed before with the same classes of the
-tests, of the module, and of all modules that they or their injected objects use. The test settings, the JSON files, the
+tests, of the module, and of all modules that they or their injected objects use. The resource files of these modules, the test settings, the JSON files, the
 libraries, the JDK and Jolt must be the same too. The settings count for the tests of all modules.
 
 Jolt does not know about files that a test opens itself, databases, the clock, or environment variables. Put `@EveryRun` on a class
@@ -1406,7 +1446,8 @@ A selection of classes or tests never counts for later runs. After it, the whole
   an error. Hidden files are ignored.
 - Mistakes that would silently skip a test are errors: an annotation without effect, a private test, a wrong value of a case, files in
   `src/test` of a directory that is no module, or files there without a test. A module without files there needs no test.
-- Tests can use the libraries of the application, but have none of their own.
+- Tests can use the libraries of the application, but have none of their own. They read the resource files of the modules that they or their injected
+  objects use, and a JSON file with cases must not have the name of one.
 - Every class with tests that is not abstract must run them itself. Make a class abstract if only others extend it, and put
   `@Nested` on one inside another.
 - Tests cannot add objects to the application, so `@Service`, `@Controller`, `@Config` and `@Kept` are errors in them.
@@ -1482,7 +1523,7 @@ These limits apply to a release:
 - The HTTP server has no TLS and does not limit the size of request bodies. By default it accepts
   connections only from its own machine.
 - An application can have roughly 40,000 objects, and a module 10,000.
-- The JAR contains only classes. Other files in the source root, except `libraries.txt`, are ignored, also those in `src/main/resources`.
+- The JAR contains the classes and the resource files of all modules, so every module can read every file. Its target cannot be in `src/main/resources` of a module.
 
 ## Validate The Repository
 

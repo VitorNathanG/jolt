@@ -110,12 +110,12 @@ public final class SourceGraph {
         CycleException(String message) { super(message); }
     }
 
-    /** Java files belong to no module. */
+    /** There are files that no module can have. */
     public static final class RootException extends RuntimeException {
         RootException(String message) { super(message); }
     }
 
-    /** A package has more than one owner. */
+    /** A package or the name of a resource file has more than one owner. */
     public static final class ConflictException extends RuntimeException {
         ConflictException(String message) { super(message); }
     }

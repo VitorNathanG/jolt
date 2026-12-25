@@ -23,10 +23,13 @@ public final class SourceRoot {
         return "no modules in " + root + " — each directory with Java files in " + SourceTree.MAIN + " is a module";
     }
 
-    /** Names the links to directories where sources can be, which are not read. */
+    /** Whether a new file at this place would be a resource file. */
+    public static boolean isInResources(Path root, Path file) { return file.startsWith(root) && SourceTree.isInResources(root, file); }
+
+    /** Names the links to directories where sources or resource files can be, which are not read. */
     public static Optional<String> noteAboutLinks(Path root) throws IOException {
         List<String> links = SourceTree.of(root).links().stream().map(link -> root.relativize(link).toString()).sorted().toList();
         return links.isEmpty() ? Optional.empty() : Optional.of(
-                "ignored links to directories: " + links + " — a module and its sources must be in directories themselves");
+                "ignored links to directories: " + links + " — a module, its sources and its resource files must be in directories themselves");
     }
 }

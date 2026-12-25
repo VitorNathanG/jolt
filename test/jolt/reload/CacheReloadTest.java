@@ -126,8 +126,8 @@ class CacheReloadTest extends EngineTest {
         boolean resource = file.startsWith("pool");
         assertResources("cache.Caches#names" + (resource ? "" : ", pool.Texts#text"),
                 "cache.Caches#prices" + (resource ? ", pool.Texts#text" : ""));
-        assertEquals(resource ? List.of("recreated for replaced resources: [cache, price, shop]") : List.of(),
-                log.stream().filter(line -> line.startsWith("recreated for replaced resources")).toList());
+        assertEquals(resource ? List.of("recreated for replaced kept resources: [cache, price, shop]") : List.of(),
+                log.stream().filter(line -> line.startsWith("recreated for replaced kept resources")).toList());
         awaitRelease(replaced);
     }
 

@@ -1,6 +1,12 @@
 package jolt.testing;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -44,4 +50,13 @@ final class Key {
     String value() { return HexFormat.of().formatHex(digest.digest()); }
 
     static String of(byte[] content) { return new Key("content").add(content).value(); }
+
+    /** The digest of a file of any size, which is not equal to that of its bytes. */
+    static String of(Path file) throws IOException {
+        Key key = new Key("file");
+        try (InputStream content = Files.newInputStream(file)) {
+            content.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), key.digest));
+        }
+        return key.value();
+    }
 }

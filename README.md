@@ -366,9 +366,10 @@ reflective application discovery or invocation.
 | Class member, other constant, constructor, field or static initializer, class-file annotation, directive in `module-info.java`, or route, in at least one module | Tier 2: replace all changed modules, their transitive dependents, and the modules that use their objects through `@Direct`, with their own dependents | Lower unaffected layers survive |
 | Source file of a kept resource, of its records or of their enums, with other compiled code | Tier 2, also for a method body, and for the modules that receive the resource itself, with their dependents | The new resource is opened, then the old one is closed |
 | Module deleted, used by no other, and without the only implementation that a parameter for a single one needs | Remove it with its beans and routes | Other modules survive |
-| Dependency cycle, a missing or ambiguous dependency between objects, a package in several modules, or a Java file outside of a module | Reject before commit | Last good application continues serving |
+| Dependency cycle, a missing or ambiguous dependency between objects, a package or a resource file in several modules, a forbidden resource file, or a Java file outside of a module | Reject before commit | Last good application continues serving |
 | Compilation error, a source that cannot be parsed, a package that is missing, reserved or in a library, or packages without a common start, in an edited module | Keep its running version, or leave a new module out, and apply the other edits | The edit stays pending |
 | Compilation error in a module that was not edited | Discard staged output | Last good application continues serving |
+| Changed, new or deleted file in `src/main/resources` | Tier 2 for its module, its dependents, and those that use their objects through `@Direct` | All other modules and all kept resources survive, except caches with values of a recreated module, and nothing is compiled for it |
 | Changed value in the configuration file | Tier 2 for the modules whose records read it, those that receive a kept resource itself whose records read it, the dependents of both, and those that use their objects through `@Direct` | All other modules survive, nothing is compiled for it, and kept resources whose records read it are opened again |
 | Invalid setting, or a configuration file with a mistake in its format | Reject before commit | Last good application continues serving with its settings |
 | Bootstrap or activation error | Close the created objects and discard the candidate snapshot | Last good application continues serving |
@@ -450,6 +451,7 @@ examples/visitors/
   state/                         one directory for each module
   greeting/
     src/main/java/               packages below com.example.visitors
+    src/main/resources/          files that the module reads at run time
     src/test/java/               tests of the module
     src/test/resources/          JSON files with cases for them
   web/
